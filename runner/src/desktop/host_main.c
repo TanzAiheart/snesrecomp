@@ -10429,6 +10429,11 @@ error_reading:;
     }
   }
 
+  if (args.save_state_at_exit && run_frames && frameCtr >= run_frames) {
+    bool saved = RtlSaveSnapshot(args.save_state_at_exit);
+    host_report_breadcrumb("save state at exit %s: %s", saved ? "written" : "FAILED",
+                           args.save_state_at_exit);
+  }
 #if SNESRECOMP_STANDARD_REVIEW
   recomp_review_destroy(g_standard_review);g_standard_review=NULL;
 #endif
