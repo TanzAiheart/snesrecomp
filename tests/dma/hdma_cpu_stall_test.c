@@ -64,6 +64,10 @@ static uint64_t stall_walk(Snes *s) {
   return execute(s, 1);
 }
 
+static bool no_edge(uint64_t trigger, uint64_t *start, uint32_t *preempted) {
+  (void)trigger; (void)start; (void)preempted; return false;
+}
+
 int main(void) {
   Snes s; Dma d;
   setup(&s, &d);
@@ -198,6 +202,18 @@ int main(void) {
   d.channel[0].hdmaActive = true;
   s.vPos = 261; s.hPos = 1360;
   CHECK(snes_next_beam_stall(&s) == s.beamMasterLast + 4, "the field's HDMA set-up at its start");
+  /* A walk that stops at line 0's start leaves the set-up a few clocks
+   * ahead. The per-instruction bound must stop there too, or compiled code
+   * walks on only at H=1104 and pays the set-up's stall late. */
+  extern bool (*g_snes_hdma_edge_hook)(uint64_t, uint64_t *, uint32_t *);
+  g_snes_hdma_edge_hook = no_edge;  /* the bridge's hook: set-up is scheduled */
+  s.vPos = 261; s.hPos = 1360;
+  snes_sync_master_clock(&s, s.beamMasterLast + 4);
+  CHECK(s.vPos == 0 && s.hPos == 0 && s.hdmaSetupWork, "parked at line 0 with the set-up pending");
+  CHECK(snes_next_beam_point(&s) == s.beamMasterLast + s.hdmaSetupH &&
+        snes_next_beam_point(&s) == snes_next_beam_stall(&s),
+        "the per-instruction bound is the field's set-up point");
+  g_snes_hdma_edge_hook = NULL;
   s.hdmaBeamOff = true;
   CHECK(snes_next_beam_stall(&s) == UINT64_MAX && snes_next_beam_point(&s) == UINT64_MAX,
         "no beam-owned HDMA: no stall ahead");
