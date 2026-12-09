@@ -1657,25 +1657,26 @@ static void aot_resume_capture_tail(const CpuState *cpu, uint32_t pc24,
     if (!aot_resume_on() || !cpu) return;
     s_aot_captured = 1;
     AotResumeRec chain[AOT_RESUME_RECS];
-    int slot = g_recomp_stack_top - 1;
     uint16_t e; uint8_t h; int t;
-    if (slot >= 0 && cpu_entry_frame(slot, &e, &h, &t) && e == entry_s) {
-        aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
-        return;
-    }
     /* An instruction handed back in place (region pacing): its variant popped
      * its own slot just before the transfer, and that slot is still intact
-     * (g_recomp_yield_popped_top), as at a yield site. Record the frame
-     * itself, so once the interpreter has run that one instruction the frame
-     * continues compiled at the next (see handback_ran). */
-    slot = g_recomp_yield_popped_top;
+     * (g_recomp_yield_popped_top), as at a yield site. Record that frame, in
+     * its own variant -- a tail caller's slot below it shares its entry S --
+     * so once the interpreter has run the instruction the frame continues
+     * compiled at the next one (see handback_ran). */
+    int slot = g_recomp_yield_popped_top;
     if (slot == g_recomp_stack_top && s_aot_resume_skip == (pc24 & 0xFFFFFFu) &&
-        cpu_entry_frame(slot, &e, &h, &t) && e == entry_s && !t &&
-        cpu_entry_frame_fn(slot)) {
+        cpu_entry_frame(slot, &e, &h, &t) && e == entry_s &&
+        cpu_entry_frame_fn(slot) &&
+        cpu_aot_resume_variant((CpuState *)cpu, pc24, cpu_entry_frame_fn(slot))) {
         aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
         return;
     }
     slot = g_recomp_stack_top - 1;
+    if (slot >= 0 && cpu_entry_frame(slot, &e, &h, &t) && e == entry_s) {
+        aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
+        return;
+    }
     if (hrv != 2 && hrv != 3) return;
     /* The transferring variant's slot is gone; keep it interpreted. Preserve
      * the current actual-pop boundary when walking its caller frames. */
@@ -3682,9 +3683,16 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * past a deadline, the next one, not interpreted to its end. */
         if (handback_ran != 0xFFFFFFFFu && s_aot_resume_n && !in.e) {
             AotResumeRec *r = &s_aot_resume[s_aot_resume_n - 1];
-            if (r->s == sp_before && in.sp == sp_before && r->pc &&
-                cpu_dispatch_pc_matches(r->pc, handback_ran))
-                r->pc = ((uint32_t)in.k << 16) | in.pc;
+            if (r->s == sp_before && r->pc &&
+                cpu_dispatch_pc_matches(r->pc, handback_ran)) {
+                if (in.sp == sp_before)
+                    r->pc = ((uint32_t)in.k << 16) | in.pc;
+                /* A handed-back call (JSR (abs,X) through a table it could
+                 * not preview, say): the frame continues at the call's return
+                 * point, at this S, once the callee returns there. */
+                else if (is_call && (uint16_t)(sp_before - in.sp) == (op == 0x22 ? 3u : 2u))
+                    r->pc = (pc_before & 0xFF0000u) | ((pc_before + (uint32_t)call_len) & 0xFFFFu);
+            }
         }
         if (compiled_resume && is_ret)
             aot_resume_note_return(((uint32_t)in.k << 16) | in.pc, in.sp);

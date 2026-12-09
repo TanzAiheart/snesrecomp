@@ -300,3 +300,11 @@ int cosim_apu_shared_clock(void) { return shared_on; }
 
 def test_executed_native_pacing_matches_interpreter_bus_costs(tmp_path):
     run_region_cases(tmp_path)
+
+
+def test_stack_window_guard_admits_an_nmi_entered_at_1ffb():
+    # An NMI taken with S=$1FFF enters at S=$1FFB; S-3..S+4 then stays in
+    # WRAM, so neither the stack-op guard nor the prologue may hand it back.
+    source = _emit("48 68 60")
+    assert "cpu->S >= 0x1FFCu && cpu->S < 0x6005u" in source
+    assert "0x1FFBu" not in source

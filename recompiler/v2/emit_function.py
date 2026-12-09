@@ -2377,7 +2377,9 @@ def emit_function(rom: bytes, bank: int, start: int,
             f'cpu, {_transfer_target_expr(fn_entry_pc, False)}, 0x{fn_entry_pc:06X}u, _entry_s, _hrv, false); }}')
     src.append(f'  uint32 _host_return_pc24 = 0xFFFFFFFFu;')
     if region_paced:
-        src.append('  if (cpu->emulation || (cpu->S >= 0x1FFBu && cpu->S < 0x6005u)) { RecompStackPop();')
+        # Same stack window as region_pacing.mmio_guard: the prologue's own
+        # return-frame sample reads S+1..S+3.
+        src.append('  if (cpu->emulation || (cpu->S >= 0x1FFCu && cpu->S < 0x6005u)) { RecompStackPop();')
         if resume:
             # A resumed frame goes on at the instruction it stopped at, not at
             # the variant's entry, which it has already run past.
