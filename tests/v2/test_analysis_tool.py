@@ -365,3 +365,41 @@ def test_hle_overlay_contract_applies_to_lorom_execution_mirror():
         for entry in entries_by_bank[0x80]
         if entry.start == 0x9000
     } == {(0, 0), (0, 1), (1, 0), (1, 1)}
+
+
+def test_declared_never_returning_tail_adds_no_exit_to_caller():
+    # Root: LDA $10; BEQ +4; JML $009000; RTS. $9000 switches stacks (TCS)
+    # before its RTL, so its return is not provable; a task-kill style
+    # primitive. Declared `none`, the tail contributes nothing and the root's
+    # own RTS proves its exit.
+    rom = make_lorom_bank0({
+        0x8000: bytes([0xA5, 0x10, 0xF0, 0x04, 0x5C, 0x00, 0x90, 0x00, 0x60]),
+        0x9000: bytes([0x1B, 0x6B]),
+    })
+    results = []
+    for declare in (False, True):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg_dir = pathlib.Path(directory)
+            (cfg_dir / "bank00.cfg").write_text(
+                "bank = 00\n"
+                "func Root 8000 end:8009 entry_mx:1,1\n"
+                "func Kill 9000 end:9002 entry_mx:1,1\n"
+                + ("exit_mx_set 009000 M1X1 none\n" if declare else ""),
+                encoding="utf-8")
+            manifest, _helpers, _inline = analyze(
+                rom, _load_cfgs(cfg_dir), max_insns=128, max_nodes=128,
+                all_cfg_roots=True)
+            results.append(manifest)
+    root_key = VariantKey(0x008000, 1, 1)
+    kill_key = VariantKey(0x009000, 1, 1)
+    undeclared, declared = results
+    assert root_key not in undeclared.exit_modes
+    assert declared.exit_mode_sets[kill_key] == frozenset()
+    assert declared.exit_modes[root_key] == (1, 1)
+
+
+def test_exit_mx_set_none_parses_on_the_python_side(tmp_path):
+    from v2.cfg_loader import load_bank_cfg
+    path = tmp_path / "bankc0.cfg"
+    path.write_text("bank = c0\nexit_mx_set c00e65 M1X0 none\n", encoding="utf-8")
+    assert load_bank_cfg(str(path)).exit_mx_set == [(0xC0, 0x0E65, 1, 0, frozenset())]

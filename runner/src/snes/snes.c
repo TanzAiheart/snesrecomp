@@ -332,6 +332,9 @@ void snes_set_raster_irq_beam_enabled(bool enabled) {
 static SnesMasterClockChargeHook s_master_clock_charge_hook;
 static SnesWramWriteLogHook s_wram_write_log_hook;
 
+static SnesNmiEnableHook s_nmi_enable_hook;
+void snes_set_nmi_enable_hook(SnesNmiEnableHook hook) { s_nmi_enable_hook = hook; }
+
 void snes_set_master_clock_charge_hook(SnesMasterClockChargeHook hook) {
   s_master_clock_charge_hook = hook;
 }
@@ -1430,7 +1433,10 @@ static void snes_write_reg_apply(Snes *snes, uint16_t adr, uint8_t val) {
           nmi_log++;
         }
       }
+      const bool nmi_was_enabled = snes->nmiEnabled;
       snes->nmiEnabled = val & 0x80;
+      if (!nmi_was_enabled && snes->nmiEnabled && snes->rdnmiPending && s_nmi_enable_hook)
+        s_nmi_enable_hook();
       if(!snes->hIrqEnabled && !snes->vIrqEnabled) {
         snes->inIrq = false;
       }

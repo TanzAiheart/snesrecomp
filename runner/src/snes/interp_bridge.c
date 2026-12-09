@@ -1663,6 +1663,19 @@ static void aot_resume_capture_tail(const CpuState *cpu, uint32_t pc24,
         aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
         return;
     }
+    /* An instruction handed back in place (region pacing): its variant popped
+     * its own slot just before the transfer, and that slot is still intact
+     * (g_recomp_yield_popped_top), as at a yield site. Record the frame
+     * itself, so once the interpreter has run that one instruction the frame
+     * continues compiled at the next (see handback_ran). */
+    slot = g_recomp_yield_popped_top;
+    if (slot == g_recomp_stack_top && s_aot_resume_skip == (pc24 & 0xFFFFFFu) &&
+        cpu_entry_frame(slot, &e, &h, &t) && e == entry_s && !t &&
+        cpu_entry_frame_fn(slot)) {
+        aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
+        return;
+    }
+    slot = g_recomp_stack_top - 1;
     if (hrv != 2 && hrv != 3) return;
     /* The transferring variant's slot is gone; keep it interpreted. Preserve
      * the current actual-pop boundary when walking its caller frames. */
@@ -2424,6 +2437,12 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
     /* The instruction a JMP/JML just landed on, or all ones (compiled entry by
      * jump, below). */
     uint32_t jump_landing = 0xFFFFFFFFu;
+    /* Set until the run's first opcode executes (`steps` is not: progress
+     * checkpoints reset it). */
+    int first_step = 1;
+    /* The instruction compiled code handed back, while this step runs it;
+     * all ones otherwise. */
+    uint32_t handback_ran = 0xFFFFFFFFu;
     /* Local interpreter context → nesting (an AOT bounce that itself traps and
      * re-enters the bridge) gets its own frame; no shared mutable interp. */
     Interp816 in;
@@ -3566,6 +3585,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
              * fallback: unmodeled, MMIO, a pointer it cannot preview). Run it here
              * once; resuming at it again would hand it back again, forever. */
             const int resume_skip = aot_resume_take_handback(pc_before);
+            /* The frame that handed an instruction back was recorded at that
+             * instruction; once it has run, its record moves on (below). */
+            handback_ran = resume_skip ? (pc_before & 0xFFFFFFu) : 0xFFFFFFFFu;
             const uint32_t landed = jump_landing;
             jump_landing = 0xFFFFFFFFu;
             if (s_aot_resume_n && !in.e && !resume_skip) {
@@ -3598,7 +3620,18 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
              * (host_return_valid 0), its RTS/RTL dispatching on the popped PC.
              * It is then a frame a later yield or deadline can record, so it
              * resumes compiled too. */
-            if (landed == (pc_before & 0xFFFFFFu) && !in.e && !resume_skip) {
+            /* Likewise a run that STARTS on a compiled entry: compiled code
+             * reached a pacing deadline in that function's prologue and
+             * unwound to here (its callers recorded, the function itself
+             * not). Once the deadline is serviced, run it compiled again
+             * under the same no-frame ABI instead of interpreting all of it.
+             * Never while the deadline still stands: the prologue would
+             * unwind straight back here. */
+            const int entry_landing = first_step && !stop_on_rti &&
+                !lle_bounce_target_excluded(pc_before & 0xFFFFFFu);
+            if ((landed == (pc_before & 0xFFFFFFu) || entry_landing) &&
+                !in.e && !resume_skip &&
+                !interp_bridge_lle_master_deadline_reached(cpu)) {
                 sync_interp_to_cpu(&in, cpu);
                 resume_fn = cpu_dispatch_entry_resume_fn(cpu, pc_before);
                 if (resume_fn) {
@@ -3643,6 +3676,16 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         s_interp_running = &in;
         const uint8_t i_before = in.i;
         int _cyc = interp816_runOpcode(&in);   /* executes the opcode; pushes/pops frames */
+        first_step = 0;
+        /* A handed-back instruction has run: the frame that handed it back
+         * continues compiled at the instruction that follows, in this run or,
+         * past a deadline, the next one, not interpreted to its end. */
+        if (handback_ran != 0xFFFFFFFFu && s_aot_resume_n && !in.e) {
+            AotResumeRec *r = &s_aot_resume[s_aot_resume_n - 1];
+            if (r->s == sp_before && in.sp == sp_before && r->pc &&
+                cpu_dispatch_pc_matches(r->pc, handback_ran))
+                r->pc = ((uint32_t)in.k << 16) | in.pc;
+        }
         if (compiled_resume && is_ret)
             aot_resume_note_return(((uint32_t)in.k << 16) | in.pc, in.sp);
         if (compiled_resume && (op == 0x1B || op == 0x9A) && !in.e)

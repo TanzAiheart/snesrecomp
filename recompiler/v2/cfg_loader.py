@@ -1077,6 +1077,7 @@ def load_bank_cfg(path: str) -> BankCfg:
             # single entry variant -- see the field comment above.
             #
             #   exit_mx_set 028000 M0X0 M0X1,M1X1
+            #   exit_mx_set c00e65 M1X0 none     (never returns)
             if head == 'exit_mx_set' and len(tokens) >= 4:
                 try:
                     addr_24 = _parse_hex(tokens[1])
@@ -1091,14 +1092,19 @@ def load_bank_cfg(path: str) -> BankCfg:
                 # Join the tail before splitting so both `M0X1,M1X1` and
                 # `M0X1, M1X1` parse -- the tokenizer splits on whitespace.
                 exits = set()
-                for part in ''.join(tokens[3:]).split(','):
+                # `none`: the variant never returns to its caller (a context
+                # switch, a task kill). The empty set prunes call
+                # continuations and adds nothing to a tail-jumping caller.
+                never_returns = ''.join(tokens[3:]).lower() == 'none'
+                for part in ([] if never_returns else
+                             ''.join(tokens[3:]).split(',')):
                     mx = _parse_mx(part.strip())
                     if mx is None:
                         raise ValueError(
                             f"{path}: exit_mx_set bad exit variant {part!r} "
                             f"in {stripped!r} (want M0X0..M1X1)")
                     exits.add(mx)
-                if len(exits) < 2:
+                if len(exits) < 2 and not never_returns:
                     raise ValueError(
                         f"{path}: exit_mx_set needs two or more distinct exit "
                         f"widths in {stripped!r}; use exit_mx_at for a single one")

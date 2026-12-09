@@ -206,6 +206,12 @@ static inline bool snes_set_cpu_read_clocked(Snes *snes, bool clocked) {
  * scenario view: every 4th scanline one line late, issue #63). */
 void snes_set_master_clock_charge_hook(SnesMasterClockChargeHook hook);
 
+/* Called when a $4200 write raises NMITIMEN.7 while RDNMI is still set: the
+ * write that makes a late NMI due. A host that would otherwise single-step a
+ * field to catch that edge can instead end its slice here. */
+typedef void (*SnesNmiEnableHook)(void);
+void snes_set_nmi_enable_hook(SnesNmiEnableHook hook);
+
 /* Where a general DMA ($420B write) sits in the CPU's bus cycles. The DMA
  * becomes pending at the end of the write's bus cycle, the CPU's next bus
  * cycle still runs whole, and the DMA takes the bus before the one after it

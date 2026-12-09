@@ -2910,6 +2910,31 @@ pub fn classify_dispatch_helper(
 
 /// `classify_dispatch_helper` that refuses a classification whose scanned
 /// instructions include a cfg `mod_hook` / `mod_hook_target` PC past the entry.
+/// Whether a helper body pulls its caller's return address: a PLA/PLY taken
+/// while nothing the body pushed itself is still on the stack. A routine that
+/// saves its A index (PHA), calls out and restores it (PLA) before indexing its
+/// OWN jump table is an ordinary A-indexed dispatcher, not an inline-table
+/// helper; reading its callers' next instructions as a table fabricates targets.
+fn pulls_return_address(insns: &[Insn]) -> bool {
+    let mut local = 0u32;
+    for ins in insns {
+        match ins.mnem {
+            "PHA" | "PHX" | "PHY" | "PHP" | "PHB" | "PHD" | "PHK" | "PEA" | "PEI" | "PER" => {
+                local += 1
+            }
+            "PLA" | "PLX" | "PLY" | "PLP" | "PLB" | "PLD" => {
+                if local > 0 {
+                    local -= 1;
+                } else if ins.mnem == "PLA" || ins.mnem == "PLY" {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub fn classify_dispatch_helper_with_barrier(
     rom: &[u8],
     mapping: RomMapping,
@@ -2970,7 +2995,7 @@ pub fn classify_dispatch_helper_with_barrier(
     if insns.is_empty() {
         return None;
     }
-    if !insns.iter().any(|i| i.mnem == "PLA" || i.mnem == "PLY") {
+    if !pulls_return_address(&insns) {
         return None;
     }
     let last = insns.last().unwrap();

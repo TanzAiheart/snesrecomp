@@ -30,12 +30,14 @@ class HostContext(unittest.TestCase):
         for name in names:
             source+=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\b[^\n;]*;',bridge,re.M)[0]+'\n'
         start=bridge.index('typedef struct AotResumeRec')
+        source+='static void aot_resume_park_clear(void);\n'
         source+=bridge[start:bridge.index('void interp_bridge_with_host_context(',start)]
         source+='int g_interp_apu_driving; static unsigned flushes; static uint64_t pending;\n'
         source+='static void bridge_apu_flush(CpuState *cpu) { (void)cpu;flushes++;pending=0; }\n'
         source+=function(bridge,'bool interp_bridge_guest_scope_idle(')
         source+=function(bridge,'void interp_bridge_guest_scope_unwind(')
         source+=function(bridge,'void interp_bridge_with_host_context(')
+        source+=function(bridge,'static void aot_resume_park_clear(void) {')
         source+='static int aot_resume_on(void) { return 1; }\n'
         source+='int cpu_dispatch_pc_matches(uint32 a,uint32 b) { return a==b; }\n'
         source+=function(bridge,'static void aot_resume_note_handback(')
