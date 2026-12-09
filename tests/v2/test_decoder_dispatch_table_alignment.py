@@ -121,6 +121,22 @@ def test_ordinary_table_at_the_operand_keeps_bias_zero():
         assert entries == [0x009100, 0x009110], [hex(e) for e in entries]
 
 
+def test_entry_may_not_overlap_the_first_handler():
+    """A table that ends one byte before its first handler (a lone RTS
+    between them) must not read that byte plus the handler's first opcode
+    as one more entry ($60 $A9 -> $A960)."""
+    rom = make_lorom_bank0({
+        0x8000: bytes([0x7C, 0x00, 0x90]),                 # JMP ($9000,x)
+        0x9000: bytes([0x05, 0x90, 0x05, 0x90, 0x60]),     # $9005 x2, RTS
+        0x9005: bytes([0xA9, 0x00] + [0xEA] * 12 + [0x60]),
+        0xA960: bytes([0x60]),
+    })
+    insn = SimpleNamespace(operand=0x9000, mnem='JMP', length=3, opcode=0x7C)
+    entries, _bias = _autorecover_indirect_xtable(
+        rom, 0x00, insn, None, func_start=0x8000)
+    assert entries == [0x009005, 0x009005], [hex(e) for e in entries]
+
+
 def test_codegen_subtracts_the_bias_from_the_index_register():
     insn = SimpleNamespace(
         addr=0x008008, operand=0x800C, mnem='JSR', length=3, opcode=0xFC,

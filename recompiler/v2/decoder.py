@@ -233,8 +233,10 @@ def _autorecover_indirect_xtable(rom: bytes, bank: int, insn,
             break
         # Stop if the next entry's read range would overlap any already-
         # accepted in-bank handler at/above the table base. Equivalent
-        # to: table_top >= min(handler_pc for handler_pc >= base).
-        if any(tbl_pc >= h for h in inbank_handler_pcs):
+        # to: table_top + entry_size > min(handler_pc for handler_pc >= base)
+        # (a table ending one byte before its first handler must not read
+        # that byte and the handler's opcode as one more pointer).
+        if any(tbl_pc + entry_size > h for h in inbank_handler_pcs):
             break
         try:
             off = lorom_offset(bank, tbl_pc & 0xFFFF)

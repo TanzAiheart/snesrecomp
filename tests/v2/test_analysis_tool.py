@@ -398,6 +398,34 @@ def test_declared_never_returning_tail_adds_no_exit_to_caller():
     assert declared.exit_modes[root_key] == (1, 1)
 
 
+def test_declared_never_returning_loop_does_not_trap_its_tasks_in_its_scc():
+    # Loop ($8000) tail-jumps to Task or to Opaque, and is declared `none`
+    # (a main loop). Task ($9000) returns by RTL or restarts the loop by
+    # JML $8000, so Task and Loop form one recursive component. Opaque
+    # ($A000) switches stacks, so Loop's own equation never solves. The
+    # declared fact must cut the cycle: Task's exit is its RTL.
+    rom = make_lorom_bank0({
+        0x8000: bytes([0xA5, 0x10, 0xF0, 0x04, 0x5C, 0x00, 0xA0, 0x00,
+                       0x5C, 0x00, 0x90, 0x00]),
+        0x9000: bytes([0xA5, 0x10, 0xF0, 0x04, 0x5C, 0x00, 0x80, 0x00, 0x6B]),
+        0xA000: bytes([0x1B, 0x6B]),
+    })
+    with tempfile.TemporaryDirectory() as directory:
+        cfg_dir = pathlib.Path(directory)
+        (cfg_dir / "bank00.cfg").write_text(
+            "bank = 00\n"
+            "func Loop 8000 end:800c entry_mx:1,1\n"
+            "func Task 9000 end:9009 entry_mx:1,1\n"
+            "func Opaque a000 end:a002 entry_mx:1,1\n"
+            "exit_mx_set 008000 M1X1 none\n",
+            encoding="utf-8")
+        manifest, _helpers, _inline = analyze(
+            rom, _load_cfgs(cfg_dir), max_insns=128, max_nodes=128,
+            all_cfg_roots=True)
+    assert manifest.exit_mode_sets[VariantKey(0x008000, 1, 1)] == frozenset()
+    assert manifest.exit_modes[VariantKey(0x009000, 1, 1)] == (1, 1)
+
+
 def test_exit_mx_set_none_parses_on_the_python_side(tmp_path):
     from v2.cfg_loader import load_bank_cfg
     path = tmp_path / "bankc0.cfg"
