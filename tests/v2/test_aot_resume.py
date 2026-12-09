@@ -571,3 +571,59 @@ int main(void) {
     exe = tmp_path / 'park.exe'
     subprocess.run([cc, '-std=c11', str(main), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
+
+
+def test_resume_walk_records_innermost_dispatch_abi_frame(tmp_path):
+    """A frame with no return frame of its own (host_return_valid 0: entered
+    by a jump, as a task root a scheduler starts) is recorded when it is the
+    one that yielded, and ends the chain: nothing above it waits on it."""
+    from test_hle_func_seam import _compiler
+    from test_region_pacing import _c_function
+    cc = _compiler()
+    if not cc:
+        pytest.skip('C compiler required')
+    repo = Path(__file__).resolve().parents[2]
+    bridge = (repo / 'runner/src/snes/interp_bridge.c').read_text(encoding='utf-8')
+    source = r'''
+#include <stdint.h>
+#include <string.h>
+#include <assert.h>
+typedef int RecompReturn;
+typedef struct CpuState CpuState;
+typedef struct AotResumeRec {
+  uint32_t pc; uint16_t s, entry_s; uint8_t hrv;
+  RecompReturn (*fn)(CpuState *);
+} AotResumeRec;
+static RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {
+  (void)slot; return NULL;
+}
+#define AOT_RESUME_RECS 64
+static AotResumeRec s_aot_resume[64];
+static int s_aot_resume_n, s_interp_bounce_recomp_base;
+static uint8_t inner_hrv;
+/* slot 0: a paired caller; slot 1: the frame that yielded. */
+static int cpu_entry_frame(int slot, uint16_t *entry, uint8_t *hrv, int *tail) {
+  if (slot<0 || slot>1) return 0;
+  *entry=slot==1 ? 0x1fa : 0x1fd; *hrv=slot==1 ? inner_hrv : 2; *tail=0; return 1;
+}
+'''
+    at = bridge.index('static void aot_resume_push(', bridge.index('static void aot_resume_push(')+1)
+    source += _c_function(bridge[at:], 'aot_resume_push')
+    source += _c_function(bridge, 'aot_resume_walk')
+    source += r'''
+int main(void) {
+  AotResumeRec chain[64];
+  inner_hrv = 0;                      /* dispatch ABI: recorded, chain ends */
+  aot_resume_walk(1,0x039002,0x1f8,chain,0);
+  assert(s_aot_resume_n==1 && s_aot_resume[0].hrv==0 && s_aot_resume[0].pc==0x039002);
+  s_aot_resume_n = 0;
+  inner_hrv = 2;                      /* paired: its caller is recorded too */
+  aot_resume_walk(1,0x039002,0x1f8,chain,0);
+  assert(s_aot_resume_n==2);
+  return 0;
+}
+'''
+    main = tmp_path / 'walk_abi.c'; main.write_text(source)
+    exe = tmp_path / 'walk_abi.exe'
+    subprocess.run([cc, '-std=c11', str(main), '-o', str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)

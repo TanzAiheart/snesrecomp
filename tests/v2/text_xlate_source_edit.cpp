@@ -6,7 +6,6 @@ extern "C" {
 Snes *g_snes;
 Ppu *g_ppu;
 int g_recomp_stack_top;
-int cpu_entry_stub_frame(int slot,uint16_t *s,uint8_t *call_frame) { (void)slot;(void)s;(void)call_frame;return 0; }
 int cpu_entry_frame(int slot,uint16_t *s,uint8_t *hrv,int *tail) {(void)slot;(void)s;(void)hrv;(void)tail;return 0;}
 void sha256_compute(const uint8_t *p,size_t n,uint8_t out[32]) {rnet_sha256_compute(p,n,out);}
 }

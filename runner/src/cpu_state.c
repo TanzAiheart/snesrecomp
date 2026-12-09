@@ -1207,6 +1207,15 @@ static RecompReturn (*_cpu_dispatch_lookup(CpuState *cpu, uint32 pc24))(CpuState
     return NULL;
 }
 
+/* The guest PC a dispatch-ABI chain (host_return_valid = 0) last returned
+ * to with no compiled body there, or all ones: the continuation the chain's
+ * NORMAL return stands for, which a caller with no compiled continuation of
+ * its own (an interpreter that entered the chain) must resume at. */
+static uint32 g_dispatch_return_pc24 = 0xFFFFFFFFu;
+
+void cpu_dispatch_return_pc_reset(void) { g_dispatch_return_pc24 = 0xFFFFFFFFu; }
+uint32 cpu_dispatch_return_pc(void) { return g_dispatch_return_pc24; }
+
 RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24,
                                   uint16 entry_s_for_miss_restore,
                                   uint32 source_pc24) {
@@ -1272,6 +1281,7 @@ RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24,
         }
         cpu->S = entry_s_for_miss_restore;
         cpu->PB = (uint8)(pc24 >> 16);
+        g_dispatch_return_pc24 = pc24;
         return RECOMP_RETURN_NORMAL;
     }
     /* Option-1: a dispatched entry has no paired host-C caller. The target
@@ -1446,6 +1456,14 @@ RecompReturn (*cpu_aot_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) {
 RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32 pc24,
                                       RecompReturn (*fn)(CpuState *)))(CpuState *) {
     return fn ? aot_resume_find(cpu, pc24, fn) : NULL;
+}
+
+RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) {
+    pc24 &= 0xFFFFFFu;
+    RecompReturn (*fp)(CpuState *) = _cpu_dispatch_lookup(cpu, pc24);
+    if (!fp && dispatch_has_rom_mirror(pc24))
+        fp = _cpu_dispatch_lookup(cpu, pc24 ^ 0x800000u);
+    return fp ? aot_resume_find(cpu, pc24, fp) : NULL;
 }
 
 RecompReturn cpu_dispatch_resume_paired(CpuState *cpu, uint32 pc24,

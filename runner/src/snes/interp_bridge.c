@@ -1570,11 +1570,15 @@ static void aot_resume_walk(int slot, uint32_t pc, uint16_t at_s,
     uint16_t entry_s;
     uint8_t hrv;
     while (k < AOT_RESUME_RECS && slot >= base &&
-           cpu_entry_frame(slot, &entry_s, &hrv, &tail) && (hrv == 2 || hrv == 3)) {
+           cpu_entry_frame(slot, &entry_s, &hrv, &tail) &&
+           (hrv == 2 || hrv == 3 || (hrv == 0 && !k))) {
         /* A frame whose RTS/RTL already ran (S above its entry: a return to
          * the interpreter owner) continues nowhere; its caller does. */
         if (at_s <= entry_s)
             chain[k++] = (AotResumeRec){ pc, at_s, entry_s, hrv, cpu_entry_frame_fn(slot) };
+        /* A dispatch-ABI frame (no return frame: entered by a jump or a
+         * dispatched return) has no caller continuation to record. */
+        if (!hrv) break;
         /* A tail-entered frame shares its tail caller's guest frame, and the
          * tail caller has nothing left to run: skip to the frame that owns it. */
         while (tail && --slot >= base) {
@@ -2417,6 +2421,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                                  int stop_on_rti) {
     const int auto_quiescent = yield_pc == 0xFFFFFFFEu;
     const int compiled_resume = auto_quiescent && aot_resume_on();
+    /* The instruction a JMP/JML just landed on, or all ones (compiled entry by
+     * jump, below). */
+    uint32_t jump_landing = 0xFFFFFFFFu;
     /* Local interpreter context → nesting (an AOT bounce that itself traps and
      * re-enters the bridge) gets its own frame; no shared mutable interp. */
     Interp816 in;
@@ -3559,6 +3566,8 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
              * fallback: unmodeled, MMIO, a pointer it cannot preview). Run it here
              * once; resuming at it again would hand it back again, forever. */
             const int resume_skip = aot_resume_take_handback(pc_before);
+            const uint32_t landed = jump_landing;
+            jump_landing = 0xFFFFFFFFu;
             if (s_aot_resume_n && !in.e && !resume_skip) {
                 /* A suspended frame continues here (its record's S). */
                 while (s_aot_resume_n && in.sp > s_aot_resume[s_aot_resume_n - 1].s)
@@ -3581,6 +3590,25 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                             goto aot_bounce;
                         }
                     }
+                }
+            }
+            /* A jump (JMP/JML: a cooperative scheduler starting a task, say)
+             * onto a compiled function's entry: run it compiled, as compiled
+             * code runs a dispatched target -- no return frame of its own
+             * (host_return_valid 0), its RTS/RTL dispatching on the popped PC.
+             * It is then a frame a later yield or deadline can record, so it
+             * resumes compiled too. */
+            if (landed == (pc_before & 0xFFFFFFu) && !in.e && !resume_skip) {
+                sync_interp_to_cpu(&in, cpu);
+                resume_fn = cpu_dispatch_entry_resume_fn(cpu, pc_before);
+                if (resume_fn) {
+                    s_irq_hold = !steps;
+                    s_irq_hold_master = cpu->master_cycles;
+                    target = pc_before;
+                    resume_entry_s = in.sp;
+                    resume_hrv = 0;
+                    s_native_resumes++;
+                    goto aot_bounce;
                 }
             }
         }
@@ -3619,6 +3647,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             aot_resume_note_return(((uint32_t)in.k << 16) | in.pc, in.sp);
         if (compiled_resume && (op == 0x1B || op == 0x9A) && !in.e)
             aot_resume_switch_stack(sp_before, in.sp);
+        if (compiled_resume && (op == 0x4C || op == 0x5C || op == 0x6C ||
+                                op == 0x7C || op == 0xDC))
+            jump_landing = ((uint32_t)in.k << 16) | in.pc;
         s_interp_running = running_before;
         s_idle_poll_now = 0;
         if (s_interp_pctrace && steps < 4)
@@ -3865,6 +3896,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                                  (uint16_t)_sp_pre);
                 g_interp_wlog_pc24 = 0;
                 cpu_trace_event(cpu, target, CPU_TR_AOT_ENTER, _fs, resume_fn != NULL);
+                cpu_dispatch_return_pc_reset();
                 RecompReturn _air = resume_fn
                     ? cpu_dispatch_resume_paired(cpu, target, resume_entry_s, _fs, resume_fn)
                     : cpu_dispatch_pc_paired(cpu, target, _fs);
@@ -3888,11 +3920,22 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                             (unsigned)_sp_pre, (int)_air, (unsigned)in.sp);
                 /* Sequential code and inline arguments advance the 16-bit
                  * PC within the caller's program bank. */
-                const uint32_t ret = resume_fn
+                uint32_t ret = resume_fn
                     ? aot_resume_return_pc(cpu, resume_entry_s, _fs, pc_before)
                     : (pc_before & 0xFF0000u) |
                       ((pc_before + (uint32_t)call_len +
                         (uint32_t)cpu_dispatch_inline_arg_bytes(target)) & 0xFFFFu);
+                /* A frame with no return frame (dispatch ABI) continues where
+                 * its dispatched return chain ended, not at a call's return. */
+                if (resume_fn && !_fs) {
+                    ret = cpu_dispatch_return_pc();
+                    if (_air == RECOMP_RETURN_NORMAL && ret == 0xFFFFFFFFu) {
+                        fprintf(stderr, "[interp_bridge] dispatch-ABI body $%06X "
+                                "returned with no continuation (S=$%04X)\n",
+                                (unsigned)target, (unsigned)cpu->S);
+                        abort();
+                    }
+                }
                 cpu_trace_event(cpu, s_lle_unwind_active ? s_lle_unwind_pc24 : ret,
                                 CPU_TR_AOT_EXIT, _air != RECOMP_RETURN_NORMAL,
                                 resume_fn != NULL);
@@ -4000,7 +4043,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     const int _skip_crossed_owner =
                         interp_owner_crossed(in.sp);
                     if (_air != RECOMP_RETURN_SKIP_1 ||
-                        _skip_crossed_owner) {
+                        _skip_crossed_owner || !_fs) {
                         if (yield_pc) {
                             /* Nothing outside a scheduler frame can consume a
                              * multi-level skip: it IS the outermost guest
@@ -4038,7 +4081,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                 /* An RTS returns in the program bank in effect when it ran,
                  * which the callee may have changed by JML (in.k holds it
                  * from the sync above); an RTL's comes from its frame. */
-                if (_fs == 3) in.k = (uint8)((ret >> 16) & 0xFF);
+                if (_fs == 3 || !_fs) in.k = (uint8)((ret >> 16) & 0xFF);
                 in.pc = (uint16)(ret & 0xFFFF);
                 edge_expect = ((uint32_t)in.k << 16) | in.pc;
                 /* Resume-task mode: a successful bounce is forward progress

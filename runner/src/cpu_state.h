@@ -718,6 +718,14 @@ unsigned cpu_aot_resume_count(void);
 /* The variant that resumes at pc24 for the live (m,x); NULL when none (or in
  * emulation mode, or WRAM code, whose bodies are guarded per entry). */
 RecompReturn (*cpu_aot_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *);
+/* The variant dispatch enters at function entry pc24 with the live m/x, if it
+ * can also be entered there as a compiled resume (generate --aot-resume). */
+RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *);
+/* Where a dispatch-ABI chain's NORMAL return left the guest: the popped PC
+ * its last RTS/RTL dispatched to and found no body for (all ones: none since
+ * the reset). */
+void cpu_dispatch_return_pc_reset(void);
+uint32 cpu_dispatch_return_pc(void);
 /* fn when that variant holds the instruction at pc24 for the live (m,x), else
  * NULL (same exclusions). A variant's code after an instruction depends on
  * the path from its own entry (a PLP restores the flags its entry pushed), so
