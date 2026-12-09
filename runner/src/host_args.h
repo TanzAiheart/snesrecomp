@@ -63,6 +63,9 @@ typedef struct SnesrecompHostArgs {
   /* --load-state <path>: like --resume-state but the file is kept (capture). */
   const char *load_state;
   const char *resume_state;
+  /* --save-state-at-exit <path>: when --exit-at-frame ends the run, save a
+   * state there, so a long scripted route can run as resumable segments. */
+  const char *save_state_at_exit;
   int start_paused;           /* --paused */
   int force_launcher;         /* --launcher */
   int no_launcher;            /* --no-launcher */
@@ -85,6 +88,7 @@ typedef struct SnesrecompHostArgs {
   char framedump_buf[SNESRECOMP_HOST_ARGS_PATH_MAX];
   char resume_buf[SNESRECOMP_HOST_ARGS_PATH_MAX];
   char load_state_buf[SNESRECOMP_HOST_ARGS_PATH_MAX];
+  char save_state_at_exit_buf[SNESRECOMP_HOST_ARGS_PATH_MAX];
   char capture_out_buf[SNESRECOMP_HOST_ARGS_PATH_MAX];
   char capture_wav_buf[SNESRECOMP_HOST_ARGS_PATH_MAX];
   char input_script_buf[SNESRECOMP_HOST_ARGS_PATH_MAX];

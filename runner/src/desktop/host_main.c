@@ -5957,6 +5957,11 @@ error_reading:;
     }
   }
 
+  if (args.save_state_at_exit && run_frames && frameCtr >= run_frames) {
+    bool saved = RtlSaveSnapshot(args.save_state_at_exit);
+    host_report_breadcrumb("save state at exit %s: %s", saved ? "written" : "FAILED",
+                           args.save_state_at_exit);
+  }
   HostObserve(SNES_HOST_END,0,MonotonicSeconds(),0,-1,-1,NULL);
   g_observation_clock=NULL;g_observation_presentations=NULL;
   const double run_end = MonotonicSeconds();
