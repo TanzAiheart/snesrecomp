@@ -726,6 +726,14 @@ RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuStat
  * the reset). */
 void cpu_dispatch_return_pc_reset(void);
 uint32 cpu_dispatch_return_pc(void);
+/* The PC a paired frame's RTS/RTL popped when it host-returned NORMAL, keyed
+ * by that frame's entry S. A resumed frame that relocated its return frame
+ * (pulled it plus extra bytes, pushed it back higher) no longer has it at
+ * entry_s + 1, so its resumer takes the popped PC from here. */
+void cpu_note_host_return(uint32 pc24, uint16 entry_s);
+void cpu_host_return_reset(void);
+/* 1 and *pc24 when the last note is for a frame entered at entry_s. */
+int cpu_host_return_for(uint16 entry_s, uint32 *pc24);
 /* fn when that variant holds the instruction at pc24 for the live (m,x), else
  * NULL (same exclusions). A variant's code after an instruction depends on
  * the path from its own entry (a PLP restores the flags its entry pushed), so

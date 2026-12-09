@@ -178,6 +178,8 @@ int cpu_entry_frame(int slot, uint16_t *entry_s, uint8_t *hrv, int *tail) {
 RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) { (void)cpu; (void)pc24; return NULL; }
 void cpu_dispatch_return_pc_reset(void) {}
 uint32 cpu_dispatch_return_pc(void) { return 0xFFFFFFFFu; }
+void cpu_host_return_reset(void) {}
+int cpu_host_return_for(uint16 entry_s, uint32 *pc24) { (void)entry_s; (void)pc24; return 0; }
 int cpu_entry_stub_frame(int slot,uint16_t *s,uint8_t *call_frame) { (void)slot;(void)s;(void)call_frame;return 0; }
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {
     return g_s8r_frame && slot == g_recomp_stack_top ? s8r_variant : NULL;

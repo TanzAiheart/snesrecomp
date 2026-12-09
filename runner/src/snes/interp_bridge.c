@@ -3948,6 +3948,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                 g_interp_wlog_pc24 = 0;
                 cpu_trace_event(cpu, target, CPU_TR_AOT_ENTER, _fs, resume_fn != NULL);
                 cpu_dispatch_return_pc_reset();
+                cpu_host_return_reset();
                 RecompReturn _air = resume_fn
                     ? cpu_dispatch_resume_paired(cpu, target, resume_entry_s, _fs, resume_fn)
                     : cpu_dispatch_pc_paired(cpu, target, _fs);
@@ -3976,6 +3977,15 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     : (pc_before & 0xFF0000u) |
                       ((pc_before + (uint32_t)call_len +
                         (uint32_t)cpu_dispatch_inline_arg_bytes(target)) & 0xFFFFu);
+                /* A resumed frame whose RTS/RTL host-returned may have moved
+                 * its return frame before popping it (PLY; PLA; PHY; RTS
+                 * leaves a stale copy at entry_s + 1). Use the PC it popped. */
+                {
+                    uint32_t popped;
+                    if (resume_fn && _fs && _air == RECOMP_RETURN_NORMAL &&
+                        cpu_host_return_for(resume_entry_s, &popped))
+                        ret = popped;
+                }
                 /* A frame with no return frame (dispatch ABI) continues where
                  * its dispatched return chain ended, not at a call's return. */
                 if (resume_fn && !_fs) {

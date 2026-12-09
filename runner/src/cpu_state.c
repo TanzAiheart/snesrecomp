@@ -1216,6 +1216,20 @@ static uint32 g_dispatch_return_pc24 = 0xFFFFFFFFu;
 void cpu_dispatch_return_pc_reset(void) { g_dispatch_return_pc24 = 0xFFFFFFFFu; }
 uint32 cpu_dispatch_return_pc(void) { return g_dispatch_return_pc24; }
 
+static uint32 g_host_return_pc24 = 0xFFFFFFFFu;
+static uint16 g_host_return_entry_s;
+void cpu_note_host_return(uint32 pc24, uint16 entry_s) {
+    g_host_return_pc24 = pc24 & 0xFFFFFFu;
+    g_host_return_entry_s = entry_s;
+}
+void cpu_host_return_reset(void) { g_host_return_pc24 = 0xFFFFFFFFu; }
+int cpu_host_return_for(uint16 entry_s, uint32 *pc24) {
+    if (g_host_return_pc24 == 0xFFFFFFFFu || g_host_return_entry_s != entry_s)
+        return 0;
+    *pc24 = g_host_return_pc24;
+    return 1;
+}
+
 RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24,
                                   uint16 entry_s_for_miss_restore,
                                   uint32 source_pc24) {
