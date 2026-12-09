@@ -1049,6 +1049,7 @@ static uint32_t s_lle_bounce_exclusions[16];
 static size_t   s_lle_bounce_exclusion_count;
 
 static int s_aot_resume_n; /* compiled-resume records pending (AotResumeRec, below) */
+static void aot_resume_park_clear(void);
 
 bool interp_bridge_guest_scope_idle(void) {
     return !s_interp_bridge_depth && !s_lle_sched_depth &&
@@ -1065,6 +1066,7 @@ void interp_bridge_guest_scope_unwind(void) {
     s_lle_unwind_pc24 = 0;
     s_lle_unwind_is_deadline = s_lle_next_unwind_is_deadline = 0;
     s_aot_resume_n = 0;
+    aot_resume_park_clear();
     g_interp_wlog_pc24 = 0;
 }
 
@@ -1383,6 +1385,7 @@ void interp_bridge_rb_state_load(const void *in) {
     s_irq_poll_cycles             = s->irq_poll_cycles;
     s_irq_poll_state              = (uint8_t)s->irq_poll_state;
     s_aot_resume_n                = 0; /* host-side frames; the restored guest may not have them */
+    aot_resume_park_clear();
     memcpy(s_bridge_dynamic_values, s->dynamic_values,
            sizeof(s_bridge_dynamic_values));
 }
@@ -1464,6 +1467,26 @@ static int s_aot_resume_n;
 /* One instruction handed back by this guest call chain, or all ones. */
 static uint32_t s_aot_resume_skip = 0xFFFFFFFFu;
 
+/* Records of a stack the guest switched away from (TCS/TXS: a cooperative
+ * task scheduler swapping task stacks). Each group holds the frames that were
+ * pending on that stack, keyed by the S it was left at; a later switch back to
+ * exactly that S -- the task's saved stack pointer -- puts them back, so the
+ * task continues compiled after its yield instead of on the interpreter.
+ * Without this, the first instruction on a stack above them drops them. */
+#define AOT_PARK_GROUPS 8
+typedef struct AotParked {
+    uint16_t key;  /* S when the guest switched away */
+    uint8_t n;     /* 0 = free */
+    uint32_t age;
+    AotResumeRec r[AOT_RESUME_RECS];
+} AotParked;
+static AotParked s_aot_parked[AOT_PARK_GROUPS];
+static int s_aot_parked_used;
+static uint32_t s_aot_park_clock;
+/* Records below this index were pending before the guest switched onto the
+ * stack it is on: frames of other stacks, never this one's. */
+static int s_aot_stack_base;
+
 /* Live host progress, never part of a suspended guest's call-control state. */
 static uint64_t s_native_host_resume_epoch;
 
@@ -1485,6 +1508,11 @@ void interp_bridge_with_host_context(CpuState *cpu, void (*host)(void *), void *
     const int redirect_valid=s_pre_opcode_redirect_valid, redirect_return=s_pre_opcode_redirect_is_return;
     AotResumeRec resumes[AOT_RESUME_RECS];
     memcpy(resumes,s_aot_resume,sizeof resumes);
+    const int parked_used=s_aot_parked_used, stack_base=s_aot_stack_base;
+    static AotParked parked_save[16][AOT_PARK_GROUPS];
+    static int parked_depth;
+    const int parked_slot=parked_depth++;
+    if (parked_slot<16 && parked_used) memcpy(parked_save[parked_slot],s_aot_parked,sizeof s_aot_parked);
     interp_bridge_guest_scope_unwind();
     s_aot_resume_skip=0xFFFFFFFFu;
     g_interp_apu_driving=0;
@@ -1503,6 +1531,13 @@ void interp_bridge_with_host_context(CpuState *cpu, void (*host)(void *), void *
     s_lle_unwind_owner_depth=unwind_depth; s_lle_unwind_is_deadline=unwind_deadline;
     s_lle_next_unwind_is_deadline=next_deadline;
     memcpy(s_aot_resume,resumes,sizeof resumes); s_aot_resume_n=resume_n;
+    aot_resume_park_clear();
+    if (parked_slot<16 && parked_used) {
+        memcpy(s_aot_parked,parked_save[parked_slot],sizeof s_aot_parked);
+        s_aot_parked_used=1;
+    }
+    s_aot_stack_base=stack_base;
+    parked_depth--;
     s_aot_resume_skip=resume_skip;
     g_interp_apu_driving=apu_driving; g_interp_wlog_pc24=wlog_pc;
     s_pre_opcode_redirect_pc24=redirect_pc; s_pre_opcode_redirect_valid=redirect_valid;
@@ -1557,6 +1592,14 @@ static void aot_resume_walk(int slot, uint32_t pc, uint16_t at_s,
     aot_resume_push(chain, k);
 }
 
+/* Where a resumed frame's return went: its return frame, still in memory at
+ * entry_s + 1 after the RTS/RTL popped it (rewritten by an inline-argument
+ * callee, as the RTS saw it). An RTL takes its bank from that frame; an RTS
+ * keeps the program bank in effect when it ran, which is not the caller's when
+ * the callee left it by JML (a hook that JMLs back into the other half of a
+ * LoROM mirror, $01 <-> $81, and returns there: SlowROM vs FastROM). */
+static uint32_t aot_resume_return_pc(CpuState *cpu, uint16_t entry_s, uint8_t hrv,
+                                     uint32_t pc24);
 static void aot_resume_capture(const CpuState *cpu, uint32_t pc24) {
     if (!aot_resume_on() || !cpu) return;
     CpuTailcallContextSave tc;
@@ -1565,6 +1608,26 @@ static void aot_resume_capture(const CpuState *cpu, uint32_t pc24) {
     AotResumeRec chain[AOT_RESUME_RECS];
     const int slot = g_recomp_yield_popped_top == g_recomp_stack_top
         ? g_recomp_stack_top : g_recomp_stack_top - 1;
+    /* A yield primitive reached by JSR/JSL is an HLE stub: no prologue, so no
+     * paired frame of its own. Its caller is suspended in that call; the
+     * interpreter runs the primitive (which may switch to another task's
+     * stack, see aot_resume_switch_stack) and its RTS/RTL lands back in the
+     * caller. Record the caller at that landing: the return frame the call
+     * pushed, still at the stub's entry S. The caller's variant must hold the
+     * landing PC; a JMP-reached stub has no such frame and records nothing. */
+    uint16_t stub_s; uint8_t call_frame;
+    if (cpu_entry_stub_frame(slot, &stub_s, &call_frame)) {
+        if (call_frame != 2 && call_frame != 3) return;
+        uint16_t e; uint8_t h; int t;
+        if (!cpu_entry_frame(slot - 1, &e, &h, &t) || t) return;
+        const uint16_t land_s = (uint16_t)(stub_s + call_frame);
+        if (land_s > e) return;
+        const uint32_t land = aot_resume_return_pc((CpuState *)cpu, stub_s, call_frame, 0);
+        if (!cpu_aot_resume_variant((CpuState *)cpu, land, cpu_entry_frame_fn(slot - 1)))
+            return;
+        aot_resume_walk(slot - 1, land, land_s, chain, 0);
+        return;
+    }
     aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
 }
 
@@ -1632,14 +1695,67 @@ static void aot_resume_note_return(uint32_t pc24, uint16_t sp) {
     }
 }
 
-/* Where a resumed frame's return went: its return frame, still in memory at
- * entry_s + 1 after the RTS/RTL popped it (rewritten by an inline-argument
- * callee, as the RTS saw it). An RTL takes its bank from that frame; an RTS
- * keeps the program bank in effect when it ran, which is not the caller's when
- * the callee left it by JML (a hook that JMLs back into the other half of a
- * LoROM mirror, $01 <-> $81, and returns there: SlowROM vs FastROM). */
-static uint32_t aot_resume_return_pc(CpuState *cpu, uint16_t entry_s, uint8_t hrv,
-                                     uint32_t pc24);
+static void aot_resume_park_clear(void) {
+    s_aot_stack_base = 0;
+    if (!s_aot_parked_used) return;
+    for (int i = 0; i < AOT_PARK_GROUPS; i++) s_aot_parked[i].n = 0;
+    s_aot_parked_used = 0;
+}
+
+static void aot_resume_switch_stack(uint16_t old_s, uint16_t new_s) {
+    if (old_s == new_s || (!s_aot_resume_n && !s_aot_parked_used)) return;
+    /* Frames S already passed are gone, as at an instruction boundary. */
+    while (s_aot_resume_n && s_aot_resume[s_aot_resume_n - 1].s < old_s)
+        s_aot_resume_n--;
+    /* Park the frames the new S would drop that the old stack pushed. */
+    if (s_aot_stack_base > s_aot_resume_n) s_aot_stack_base = s_aot_resume_n;
+    int k = s_aot_resume_n;
+    while (k > s_aot_stack_base && s_aot_resume[k - 1].s < new_s) k--;
+    if (k < s_aot_resume_n) {
+        AotParked *g = NULL;
+        for (int i = 0; i < AOT_PARK_GROUPS && !g; i++)
+            if (s_aot_parked[i].n && s_aot_parked[i].key == old_s) g = &s_aot_parked[i];
+        for (int i = 0; i < AOT_PARK_GROUPS && !g; i++)
+            if (!s_aot_parked[i].n) g = &s_aot_parked[i];
+        if (!g) { /* evict the stack left longest ago */
+            g = &s_aot_parked[0];
+            for (int i = 1; i < AOT_PARK_GROUPS; i++)
+                if (s_aot_parked[i].age < g->age) g = &s_aot_parked[i];
+        }
+        g->key = old_s;
+        g->n = (uint8_t)(s_aot_resume_n - k);
+        g->age = ++s_aot_park_clock;
+        memcpy(g->r, s_aot_resume + k, sizeof g->r[0] * g->n);
+        s_aot_resume_n = k;
+        s_aot_parked_used = 1;
+    }
+    /* Older frames the new S is already above are gone (the stack it returns
+     * to moved past them), as at an instruction boundary. */
+    while (s_aot_resume_n && s_aot_resume[s_aot_resume_n - 1].s < new_s)
+        s_aot_resume_n--;
+    s_aot_stack_base = s_aot_resume_n;
+    /* Back on a stack left at exactly this S: its frames are pending again. */
+    for (int i = 0; i < AOT_PARK_GROUPS; i++) {
+        AotParked *g = &s_aot_parked[i];
+        if (!g->n || g->key != new_s) continue;
+        for (int j = 0; j < g->n; j++) {
+            /* Keep the list ordered as frames nest: highest S first. */
+            if (s_aot_resume_n == AOT_RESUME_RECS) break;
+            int at = s_aot_resume_n;
+            while (at && s_aot_resume[at - 1].s < g->r[j].s) at--;
+            memmove(s_aot_resume + at + 1, s_aot_resume + at,
+                    sizeof s_aot_resume[0] * (size_t)(s_aot_resume_n - at));
+            s_aot_resume[at] = g->r[j];
+            s_aot_resume_n++;
+            if (at < s_aot_stack_base) s_aot_stack_base = at;
+        }
+        g->n = 0;
+        break;
+    }
+    int used = 0;
+    for (int i = 0; i < AOT_PARK_GROUPS; i++) used |= s_aot_parked[i].n != 0;
+    s_aot_parked_used = used;
+}
 
 /* A region-paced compiled instruction that stays compiled, at its start: the
  * host's per-instruction hook, as the interpreter calls it (a frame driver that
@@ -3501,6 +3617,8 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         int _cyc = interp816_runOpcode(&in);   /* executes the opcode; pushes/pops frames */
         if (compiled_resume && is_ret)
             aot_resume_note_return(((uint32_t)in.k << 16) | in.pc, in.sp);
+        if (compiled_resume && (op == 0x1B || op == 0x9A) && !in.e)
+            aot_resume_switch_stack(sp_before, in.sp);
         s_interp_running = running_before;
         s_idle_poll_now = 0;
         if (s_interp_pctrace && steps < 4)

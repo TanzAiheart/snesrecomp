@@ -15,6 +15,7 @@ static uint8_t ram[0x20000], rom[64];
  * be unexpected; the source-selection fixtures exercise that path directly. */
 void sha256_compute(const uint8_t *data, size_t size, uint8_t out[32]) { (void)data;(void)size;(void)out;abort(); }
 int g_recomp_stack_top;
+int cpu_entry_stub_frame(int slot,uint16_t *s,uint8_t *call_frame) { (void)slot;(void)s;(void)call_frame;return 0; }
 int cpu_entry_frame(int slot,uint16_t *s,uint8_t *hrv,int *tail) { (void)slot;(void)s;(void)hrv;(void)tail;return 0; }
 const SnesProgramModule *snes_program_module_find(const char *id) { (void)id; return NULL; }
 void cpu_select_program(const DispatchEntry *p, unsigned n, const RamRoutineGuard *g, unsigned gn) { (void)p;(void)n;(void)g;(void)gn; }

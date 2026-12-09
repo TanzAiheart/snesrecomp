@@ -175,6 +175,7 @@ int cpu_entry_frame(int slot, uint16_t *entry_s, uint8_t *hrv, int *tail) {
     *entry_s = g_cpu_entry_s[slot]; *hrv = g_entry_frame_hrv[slot]; *tail = 0;
     return 1;
 }
+int cpu_entry_stub_frame(int slot,uint16_t *s,uint8_t *call_frame) { (void)slot;(void)s;(void)call_frame;return 0; }
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {
     return g_s8r_frame && slot == g_recomp_stack_top ? s8r_variant : NULL;
 }

@@ -16,6 +16,7 @@ static void failed(int line,const char *condition) {
 #define SIZE 65536
 int g_recomp_stack_top;
 static int native_frames = 1;
+int cpu_entry_stub_frame(int slot,uint16_t *s,uint8_t *call_frame) { (void)slot;(void)s;(void)call_frame;return 0; }
 int cpu_entry_frame(int slot,uint16_t *s,uint8_t *hrv,int *tail) { (void)slot;(void)s;(void)hrv;(void)tail;return native_frames; }
 void sha256_compute(const uint8_t *p,size_t n,uint8_t out[32]) {rnet_sha256_compute(p,n,out);}
 static RecompReturn a(CpuState *c) {(void)c;return 0;}

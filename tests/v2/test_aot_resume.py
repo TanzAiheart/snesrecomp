@@ -496,3 +496,78 @@ static int dispatch_has_rom_mirror(uint32 pc24) { (void)pc24; return 0; }
 """
     run_region_cases(tmp_path, cases=[], extra_emitted=helpers, extra_main=main,
                      harness_transform=instrument)
+
+
+def test_stack_switch_parks_and_restores_pending_frames(tmp_path):
+    """A cooperative scheduler yields a task by saving its S and loading the
+    scheduler's (TCS), then later loads the saved S back. The frames pending on
+    the task's stack must survive the time S spends above them, and come back
+    in nesting order when S returns to exactly where the task left it."""
+    from test_hle_func_seam import _compiler
+    from test_region_pacing import _c_function
+    cc = _compiler()
+    if not cc:
+        pytest.skip('C compiler required')
+    repo = Path(__file__).resolve().parents[2]
+    bridge = (repo / 'runner/src/snes/interp_bridge.c').read_text(encoding='utf-8')
+    rec = bridge[bridge.index('typedef struct AotResumeRec {'):]
+    park = bridge[bridge.index('#define AOT_PARK_GROUPS'):]
+    source = r'''
+#include <stdint.h>
+#include <string.h>
+#include <assert.h>
+typedef int RecompReturn;
+typedef struct CpuState CpuState;
+''' + rec[:rec.index('} AotResumeRec;') + len('} AotResumeRec;')] + r'''
+#define AOT_RESUME_RECS 64
+static AotResumeRec s_aot_resume[AOT_RESUME_RECS];
+static int s_aot_resume_n;
+''' + park[:park.index('static int s_aot_stack_base;') + len('static int s_aot_stack_base;')] + '\n'
+    # Skip the forward declaration when extracting the real implementation.
+    source += _c_function(bridge[bridge.index('static void aot_resume_park_clear(void) {'):],
+                          'aot_resume_park_clear')
+    source += _c_function(bridge, 'aot_resume_switch_stack')
+    source += r'''
+static void put(uint32_t pc, uint16_t s, uint16_t e) {
+  s_aot_resume[s_aot_resume_n++] = (AotResumeRec){ pc, s, e, 3, NULL };
+}
+int main(void) {
+  /* The scheduler, with a frame pending on its own stack, switches down to
+   * task A: nothing of the scheduler is parked. */
+  put(0x008100, 0x1ff0, 0x1ff2);
+  aot_resume_switch_stack(0x1fe0, 0x1ef2);
+  assert(s_aot_resume_n == 1);
+  put(0x018000, 0x1efc, 0x1efe);
+  put(0x018200, 0x1ef8, 0x1efa);
+  /* A yields: its frames are parked, and the scheduler is reloaded above its
+   * own old frame, which is gone. */
+  aot_resume_switch_stack(0x1ef2, 0x1ffd);
+  assert(s_aot_resume_n == 0);
+  /* Task B runs and yields. */
+  aot_resume_switch_stack(0x1ffd, 0x1f30);
+  assert(s_aot_resume_n == 0);
+  put(0x028000, 0x1f3a, 0x1f3c);
+  aot_resume_switch_stack(0x1f30, 0x1ffd);
+  assert(s_aot_resume_n == 0);
+  /* Only the exact S a task was left at brings its frames back. */
+  aot_resume_switch_stack(0x1ffd, 0x1ef3);
+  assert(s_aot_resume_n == 0);
+  aot_resume_switch_stack(0x1ef3, 0x1ffd);
+  aot_resume_switch_stack(0x1ffd, 0x1ef2);
+  assert(s_aot_resume_n == 2);
+  assert(s_aot_resume[0].pc == 0x018000 && s_aot_resume[1].pc == 0x018200);
+  aot_resume_switch_stack(0x1ef2, 0x1ffd);
+  aot_resume_switch_stack(0x1ffd, 0x1f30);
+  assert(s_aot_resume_n == 1 && s_aot_resume[0].pc == 0x028000);
+  /* A reload clears everything parked. */
+  aot_resume_park_clear();
+  s_aot_resume_n = 0;
+  aot_resume_switch_stack(0x1f30, 0x1ef2);
+  assert(s_aot_resume_n == 0);
+  return 0;
+}
+'''
+    main = tmp_path / 'park.c'; main.write_text(source)
+    exe = tmp_path / 'park.exe'
+    subprocess.run([cc, '-std=c11', str(main), '-o', str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)

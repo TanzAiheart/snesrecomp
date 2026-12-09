@@ -243,6 +243,9 @@ static uint8_t g_cpu_entry_s_valid[RECOMP_STACK_DEPTH];
 /* Expected positive S delta when a generated callee consumes the hardware
  * return frame that its generated caller pushed. */
 static uint8_t g_cpu_entry_return_frame[RECOMP_STACK_DEPTH];
+/* An HLE stub that swallowed a pending tail-call context was reached by a
+ * transfer (JMP/JML), not a call: no return frame of its own on the stack. */
+static uint8_t g_cpu_entry_stub_tail[RECOMP_STACK_DEPTH];
 /* Per-slot: this frame was entered by a guest TAIL call (JMP/JML), so it
  * shares its caller's guest frame and its caller returns its RecompReturn
  * VERBATIM rather than decrementing it. Set by cpu_take_tailcall_return_context
@@ -289,8 +292,11 @@ int cpu_take_tailcall_return_context(uint16_t *entry_s, uint8_t *hrv) {
   /* HLE forwarding stubs call this with NULL immediately after their stack
    * push. They deliberately have no generated prologue, so exclude their
    * seeded diagnostic baseline from production ancestor scans. */
-  if (!entry_s && g_recomp_stack_top > 0)
+  if (!entry_s && g_recomp_stack_top > 0) {
     g_cpu_entry_s_valid[g_recomp_stack_top - 1] = 0;
+    if (g_recomp_stack_top <= RECOMP_STACK_DEPTH)
+      g_cpu_entry_stub_tail[g_recomp_stack_top - 1] = g_tailcall_context_valid;
+  }
   if (!g_tailcall_context_valid) return 0;
   if (entry_s) *entry_s = g_tailcall_entry_s;
   if (hrv) *hrv = g_tailcall_hrv;
@@ -313,6 +319,15 @@ int cpu_entry_frame(int slot, uint16_t *entry_s, uint8_t *hrv, int *tail) {
   *entry_s = g_cpu_entry_s[slot];
   *hrv = g_cpu_entry_hrv[slot];
   *tail = g_cpu_entry_tailcall[slot];
+  return 1;
+}
+
+int cpu_entry_stub_frame(int slot, uint16_t *entry_s, uint8_t *call_frame) {
+  if (slot < 0 || slot >= RECOMP_STACK_DEPTH || slot >= g_recomp_stack_top ||
+      g_cpu_entry_s_valid[slot])
+    return 0;
+  *entry_s = g_cpu_entry_s[slot];
+  *call_frame = g_cpu_entry_stub_tail[slot] ? 0 : g_cpu_entry_return_frame[slot];
   return 1;
 }
 
@@ -802,6 +817,7 @@ void RecompStackPush(const char *name) {
     g_cpu_entry_s[slot] = g_cpu.S;
     g_cpu_entry_hrv[slot] = g_cpu.host_return_valid;
     g_cpu_entry_s_valid[slot] = 1;
+    g_cpu_entry_stub_tail[slot] = 0;
     g_cpu_entry_fn[slot] = NULL;     /* set by a resume-capable prologue */
     g_cpu_entry_tailcall[slot] = 0;  /* set only if this prologue adopts a
                                       * tailcall return context (below) */

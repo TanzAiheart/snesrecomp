@@ -729,6 +729,10 @@ RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32 pc24,
  * other frame. */
 extern RecompReturn (*g_cpu_entry_fn[])(CpuState *);
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *);
+/* A frame without a prologue (an HLE forwarding stub): the S it was entered
+ * at and the return frame its call pushed (2 = JSR, 3 = JSL, 0 = none known).
+ * 0 when the slot is out of range or is an ordinary paired frame. */
+int cpu_entry_stub_frame(int slot, uint16_t *entry_s, uint8_t *call_frame);
 /* Run `fn` from the instruction at pc24 as the frame (entry_s, hrv): a paired
  * call like cpu_dispatch_pc_paired, whose RTS/RTL host-returns once the
  * frame's own return frame (at entry_s + 1) is popped. */
