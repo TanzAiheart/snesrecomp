@@ -318,6 +318,19 @@ static struct {
     BridgeCycle cycles[kBridgeCycleMax];
 } s_last_insn;
 
+/* A region-paced compiled instruction's bus cycles, built from its credits
+ * (cpu_aot_insn_begin starts it) and published as s_last_insn so a line's
+ * HDMA request inside it is placed the way an interpreted one's is. The first
+ * credit is the opcode/operand fetch plus internal cycles; the paced accessors
+ * tag theirs. `total` must equal the clock the instruction ends at, or some of
+ * its time was charged elsewhere and the record is dropped. */
+static struct {
+    bool active;
+    uint8_t first_pending, mf, xf;
+    uint32_t pc24;
+    uint64_t total;
+} s_aot_insn;
+
 /* The clock of a step boundary `offset` clocks into the instruction that
  * started at `i0`, after the refresh stall a check there starts (once). */
 static uint64_t bridge_step_clock(uint64_t i0, uint32_t offset, uint64_t refresh, uint64_t *shift) {
@@ -958,6 +971,8 @@ static void bridge_aot_instruction_boundary(CpuState *cpu) {
  * check is snes_next_beam_point, not the exact snes_next_beam_stall: it runs
  * at every compiled instruction, and a walk that charges nothing is harmless. */
 static void bridge_aot_boundary_hook(CpuState *cpu) {
+    if (s_aot_insn.active && s_last_insn.valid && cpu->master_cycles != s_aot_insn.total)
+        s_last_insn.valid = false;
     if (g_snes && cpu->master_cycles >= snes_next_beam_point(g_snes))
         snes_sync_master_clock(g_snes, cpu->master_cycles);
     bridge_aot_instruction_boundary(cpu);
@@ -1775,6 +1790,52 @@ static void aot_resume_switch_stack(uint16_t old_s, uint16_t new_s) {
     s_aot_parked_used = used;
 }
 
+static unsigned interp_op_len(uint8_t op, int mf, int xf);
+static void bridge_aot_push_cycle(unsigned speed, bool read) {
+    const unsigned n = s_last_insn.n;
+    if (n >= kBridgeCycleMax) { s_last_insn.valid = false; return; }
+    const unsigned prev = n ? s_last_insn.cycles[n - 1].end : 0u;
+    s_last_insn.cycles[n] = (BridgeCycle){(uint16_t)(prev + speed), (uint8_t)speed, read};
+    s_last_insn.n = n + 1;
+}
+static void bridge_aot_note_credit(CpuState *cpu, uint64 clocks) {
+    const uint8_t kind = cpu->aot_charge_kind;
+    cpu->aot_charge_kind = 0;
+    if (!s_aot_insn.active) return;
+    s_aot_insn.total += clocks;
+    if (!s_last_insn.valid) return;
+    if (s_aot_insn.first_pending) {
+        s_aot_insn.first_pending = 0;
+        const uint32_t pc = s_aot_insn.pc24;
+        const unsigned len = interp_op_len(bridge_peek8(cpu, pc), s_aot_insn.mf, s_aot_insn.xf);
+        uint64_t left = clocks;
+        for (unsigned i = 0; i < len; i++) {
+            const unsigned sp = bridge_region_speed((pc & 0xFF0000u) | (uint16_t)(pc + i));
+            if (sp > left) { s_last_insn.valid = false; return; }
+            bridge_aot_push_cycle(sp, true);
+            left -= sp;
+        }
+        if (left % 6u) { s_last_insn.valid = false; return; }
+        for (; left; left -= 6u) bridge_aot_push_cycle(6u, false);
+        s_last_insn.next_pc = (pc & 0xFF0000u) | (uint16_t)(pc + len);
+        return;
+    }
+    if (kind) {
+        const bool rd = kind == 1;
+        bridge_aot_push_cycle(cpu->aot_charge_sp[0], rd);
+        if (cpu->aot_charge_sp[1]) bridge_aot_push_cycle(cpu->aot_charge_sp[1], rd);
+        return;
+    }
+    /* A dynamic internal penalty (direct-page low byte, page crossing). */
+    if (clocks % 6u) { s_last_insn.valid = false; return; }
+    for (uint64_t left = clocks; left; left -= 6u) bridge_aot_push_cycle(6u, false);
+}
+
+static void bridge_aot_credit_and_note(CpuState *cpu, uint64 clocks) {
+    bridge_aot_note_credit(cpu, clocks);
+    bridge_aot_credit_master(cpu, clocks);
+}
+
 /* A region-paced compiled instruction that stays compiled, at its start: the
  * host's per-instruction hook, as the interpreter calls it (a frame driver that
  * judges the last instruction before an interrupt needs every one), and
@@ -1782,6 +1843,16 @@ static void aot_resume_switch_stack(uint16_t old_s, uint16_t new_s) {
  * `start=`). */
 void cpu_aot_insn_begin(const CpuState *cpu, uint32_t pc16) {
     const uint32_t pc24 = ((uint32_t)cpu->PB << 16) | (pc16 & 0xFFFF);
+    s_aot_insn.active = true;
+    s_aot_insn.first_pending = 1;
+    s_aot_insn.pc24 = pc24;
+    s_aot_insn.mf = cpu->m_flag ? 1 : 0;
+    s_aot_insn.xf = cpu->x_flag ? 1 : 0;
+    s_aot_insn.total = cpu->master_cycles;
+    s_last_insn.valid = true;
+    s_last_insn.start = cpu->master_cycles;
+    s_last_insn.n = 0;
+    s_last_insn.next_pc = pc24;
     if (g_interp_bridge_pc_hook)
         g_interp_bridge_pc_hook(pc24, cpu->m_flag ? 1 : 0, cpu->x_flag ? 1 : 0);
     static int on = -1;
@@ -3654,7 +3725,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         s_interp_bus_cycles=0;
         s_interp_idle_master=0;
         s_ncycles=0;
-        s_last_insn.valid=false;
+        s_last_insn.valid=false; s_aot_insn.active=false;
         s_interp_bus_timing_active=1;
         s_access_adr=0;
         /* Optional first-divergence observability: bus callbacks receive only
@@ -4332,7 +4403,7 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
                                  int reset_cap_on_bounce,
                                  const uint32_t *stop_pcs, int n_stop,
                                  int stop_on_rti) {
-    g_cpu_aot_master_credit_hook = bridge_aot_credit_master;
+    g_cpu_aot_master_credit_hook = bridge_aot_credit_and_note;
     g_cpu_aot_instruction_boundary_hook = bridge_aot_boundary_hook;
     int _saved = g_interp_apu_driving;
 #ifdef SNES_COSIM

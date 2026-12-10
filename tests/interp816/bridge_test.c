@@ -2652,6 +2652,48 @@ int main(int argc, char **argv) {
       }
       g_hdma_probe_n = -1; }
 
+    /* S33: the same request inside the same instruction run compiled. A
+     * region-paced body charges the fetches and the index cycle as one credit
+     * and its write through the paced accessor; the bridge rebuilds the cycles
+     * from those, so the HDMA lands where S32 puts it, not at a fixed offset. */
+    { static const struct { uint64_t refresh; uint64_t at; bool ok; uint64_t start; uint32_t cc; } cases[] = {
+        { UINT64_MAX,  5, true, 16, 8 },
+        { UINT64_MAX, 26, true, 38, 8 },
+        { UINT64_MAX, 33, true, 46, 6 },
+        { UINT64_MAX, 39, false, 0, 0 },
+        { 10,         26, true, 64, 6 },
+      };
+      printf("S33 HDMA edge inside a compiled instruction\n");
+      CHECK(g_cpu_aot_master_credit_hook && g_snes_hdma_edge_hook, "bridge hooks installed");
+      for (unsigned k = 0; k < sizeof cases / sizeof *cases && g_cpu_aot_master_credit_hook; k++) {
+          memset(RAM, 0, MEMSZ); init_cpu();
+          g_c.emulation = 0; g_c.m_flag = 1; g_c.x_flag = 1; g_c.X = 1; g_c.PB = 0; cpu_mirrors_to_p(&g_c);
+          static const uint8_t code[] = {0x9E,0x48,0x7F, 0xCA, 0x60};
+          load(0x8000, code, sizeof code);
+          const uint64_t base = 1000;
+          g_c.master_cycles = base;
+          g_test_refresh_point = cases[k].refresh == UINT64_MAX ? UINT64_MAX : base + cases[k].refresh;
+          cpu_aot_insn_begin(&g_c, 0x8000);
+          g_c.aot_charge_kind = 0;                       /* fetch x3 + index */
+          g_c.master_cycles += 30; g_cpu_aot_master_credit_hook(&g_c, 30);
+          g_c.aot_charge_kind = 2; g_c.aot_charge_sp[0] = 8; g_c.aot_charge_sp[1] = 0;
+          g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
+          g_hdma_probe_n = 1; g_hdma_probe_at[0] = base + cases[k].at;
+          g_hdma_probe_ok[0] = !cases[k].ok;
+          g_test_stall_at = 0; g_test_stall_clocks = 0;
+          cpu_aot_instruction_boundary(&g_c);
+          g_test_stall_at = UINT64_MAX;
+          g_test_refresh_point = UINT64_MAX;
+          CHECK(g_hdma_probe_n == 0 && g_hdma_probe_ok[0] == cases[k].ok &&
+                (!cases[k].ok || (g_hdma_probe_start[0] == base + cases[k].start &&
+                                  g_hdma_probe_cc[0] == cases[k].cc)),
+                "compiled request +%llu: ok=%d start=+%llu cc=%u exp %d +%llu %u",
+                (unsigned long long)cases[k].at, g_hdma_probe_ok[0],
+                (unsigned long long)(g_hdma_probe_start[0] - base),
+                g_hdma_probe_cc[0], cases[k].ok, (unsigned long long)cases[k].start, cases[k].cc);
+      }
+      g_hdma_probe_n = -1; }
+
     printf("\n==== interp_bridge Phase-1: %d/%d checks passed ====\n", g_check - g_fail, g_check);
     if (g_fail) { printf("RESULT: FAIL (%d)\n", g_fail); return 1; }
     tier2_capture_close();

@@ -149,6 +149,13 @@ typedef struct CpuState {
      * latch, and every byte read or written replaces it. */
     uint8  open_bus;
 
+    /* What the next master credit is, for the bridge's bus-cycle record: the
+     * paced data accessors set it just before they charge (1 read, 2 write;
+     * 0 = fetch/internal), with each byte's speed. Fits the padding above
+     * `ram`; not guest state. */
+    uint8  aot_charge_kind;
+    uint8  aot_charge_sp[2];
+
     /* RAM. Points at the runtime's `g_ram[]` 128KB region — same bytes
      * the existing hand-written runtime reads/writes. v2 codegen will
      * issue cpu_readN / cpu_writeN against this pointer so DB / D / S
