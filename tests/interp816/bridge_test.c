@@ -2693,6 +2693,27 @@ int main(int argc, char **argv) {
                 (unsigned long long)(g_hdma_probe_start[0] - base),
                 g_hdma_probe_cc[0], cases[k].ok, (unsigned long long)cases[k].start, cases[k].cc);
       }
+      /* TSB $AC from slow ROM: fetch, operand, read, modify, write (8 8 8 6
+       * 8). The body credits the modify cycle with the fetches; it belongs
+       * between the read and the write. A request at +23 is seen at the
+       * read's end, so the modify runs and the HDMA starts at +30. */
+      { memset(RAM, 0, MEMSZ); init_cpu();
+        g_c.emulation = 0; g_c.m_flag = 1; g_c.x_flag = 1; g_c.PB = 0; g_c.D = 0; cpu_mirrors_to_p(&g_c);
+        static const uint8_t tsb[] = {0x04,0xAC, 0x60};
+        load(0x8000, tsb, sizeof tsb);
+        const uint64_t base = 1000;
+        g_c.master_cycles = base;
+        cpu_aot_insn_begin(&g_c, 0x8000);
+        g_cpu_aot_charge = 0;            g_c.master_cycles += 22; g_cpu_aot_master_credit_hook(&g_c, 22);
+        g_cpu_aot_charge = 1u | (1u << 3); g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
+        g_cpu_aot_charge = 2u | (1u << 3); g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
+        g_hdma_probe_n = 1; g_hdma_probe_at[0] = base + 23; g_hdma_probe_ok[0] = false;
+        g_test_stall_at = 0; g_test_stall_clocks = 0;
+        cpu_aot_instruction_boundary(&g_c);
+        g_test_stall_at = UINT64_MAX;
+        CHECK(g_hdma_probe_ok[0] && g_hdma_probe_start[0] == base + 30 && g_hdma_probe_cc[0] == 8,
+              "compiled TSB request +23: ok=%d start=+%llu cc=%u exp 1 +30 8", g_hdma_probe_ok[0],
+              (unsigned long long)(g_hdma_probe_start[0] - base), g_hdma_probe_cc[0]); }
       g_hdma_probe_n = -1; }
 
     printf("\n==== interp_bridge Phase-1: %d/%d checks passed ====\n", g_check - g_fail, g_check);

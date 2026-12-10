@@ -326,7 +326,7 @@ static struct {
  * its time was charged elsewhere and the record is dropped. */
 static struct {
     bool active;
-    uint8_t first_pending, mf, xf;
+    uint8_t first_pending, mf, xf, deferred;
     uint32_t pc24;
     uint64_t total;
 } s_aot_insn;
@@ -970,7 +970,9 @@ static void bridge_aot_instruction_boundary(CpuState *cpu) {
  * stall (refresh is already settled, as after an interpreted opcode). The
  * check is snes_next_beam_point, not the exact snes_next_beam_stall: it runs
  * at every compiled instruction, and a walk that charges nothing is harmless. */
+static void bridge_aot_flush_deferred(void);
 static void bridge_aot_boundary_hook(CpuState *cpu) {
+    if (s_aot_insn.active) bridge_aot_flush_deferred();
     if (s_aot_insn.active && s_last_insn.valid && cpu->master_cycles != s_aot_insn.total)
         s_last_insn.valid = false;
     if (g_snes && cpu->master_cycles >= snes_next_beam_point(g_snes))
@@ -1798,6 +1800,9 @@ static void bridge_aot_push_cycle(unsigned speed, bool read) {
     s_last_insn.cycles[n] = (BridgeCycle){(uint16_t)(prev + speed), (uint8_t)speed, read};
     s_last_insn.n = n + 1;
 }
+static void bridge_aot_flush_deferred(void) {
+    for (; s_aot_insn.deferred; s_aot_insn.deferred--) bridge_aot_push_cycle(6u, false);
+}
 static void bridge_aot_note_credit(CpuState *cpu, uint64 clocks) {
     const uint8_t tag = g_cpu_aot_charge, kind = tag & 3u;
     g_cpu_aot_charge = 0;
@@ -1816,12 +1821,22 @@ static void bridge_aot_note_credit(CpuState *cpu, uint64 clocks) {
             left -= sp;
         }
         if (left % 6u) { s_last_insn.valid = false; return; }
+        /* The credit holds every internal cycle, but a read-modify-write's
+         * modify cycle runs between its read and its write, and RTS's last
+         * one after its pulls: hold one back for the write or the end. */
+        const uint8_t op = bridge_peek8(cpu, pc);
+        const bool rmw = (op & 0x07) == 0x06 ? (op & 0xC0) != 0x80 && (op & 0xE0) != 0xA0
+                       : (op & 0x0F) == 0x0E ? (op & 0xE0) != 0x80 && (op & 0xE0) != 0xA0 && op != 0x9E
+                       : op == 0x04 || op == 0x0C || op == 0x14 || op == 0x1C;
+        s_aot_insn.deferred = (rmw || op == 0x60) && left ? 1u : 0u;
+        if (s_aot_insn.deferred) left -= 6u;
         for (; left; left -= 6u) bridge_aot_push_cycle(6u, false);
         s_last_insn.next_pc = (pc & 0xFF0000u) | (uint16_t)(pc + len);
         return;
     }
     if (kind) {
         const bool rd = kind == 1;
+        if (!rd) bridge_aot_flush_deferred();
         static const unsigned k_speed[4] = {6u, 8u, 12u, 12u};
         const unsigned sp0 = k_speed[(tag >> 3) & 3u];
         if (!(tag & 4u)) { bridge_aot_push_cycle((unsigned)clocks, rd); return; }
@@ -1849,6 +1864,7 @@ void cpu_aot_insn_begin(const CpuState *cpu, uint32_t pc16) {
     const uint32_t pc24 = ((uint32_t)cpu->PB << 16) | (pc16 & 0xFFFF);
     s_aot_insn.active = true;
     s_aot_insn.first_pending = 1;
+    s_aot_insn.deferred = 0;
     s_aot_insn.pc24 = pc24;
     s_aot_insn.mf = cpu->m_flag ? 1 : 0;
     s_aot_insn.xf = cpu->x_flag ? 1 : 0;
