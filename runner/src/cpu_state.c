@@ -787,6 +787,12 @@ void cpu_aot_instruction_boundary(CpuState *cpu) {
         g_cpu_aot_instruction_boundary_hook(cpu);
 }
 
+uint8 g_cpu_aot_charge;
+
+static uint8 cpu_aot_speed_code(uint32_t speed) {
+    return (uint8)((speed == 6u ? 0u : speed == 8u ? 1u : 2u) << 3);
+}
+
 void cpu_add_aot_master_cycles(CpuState *cpu, uint64 clocks) {
     cpu->master_cycles += clocks;
     if (g_cpu_aot_master_credit_hook)
@@ -795,8 +801,7 @@ void cpu_add_aot_master_cycles(CpuState *cpu, uint64 clocks) {
 
 uint8_t cpu_read8_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr);
-    cpu->aot_charge_kind = 1;
-    cpu->aot_charge_sp[0] = (uint8)_sp; cpu->aot_charge_sp[1] = 0;
+    g_cpu_aot_charge = (uint8)(1u | cpu_aot_speed_code(_sp));
     cpu_add_aot_master_cycles(cpu, _sp);
     {
         static int _pl = -1;
@@ -819,9 +824,7 @@ uint8_t cpu_read8_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
 uint16_t cpu_read16_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr) +
         cpu_region_speed(((uint32_t)bank << 16) | (uint16_t)(addr + 1));
-    cpu->aot_charge_kind = 1;
-    cpu->aot_charge_sp[0] = (uint8)cpu_region_speed(((uint32_t)bank << 16) | addr);
-    cpu->aot_charge_sp[1] = (uint8)(_sp - cpu->aot_charge_sp[0]);
+    g_cpu_aot_charge = (uint8)(1u | 4u | cpu_aot_speed_code(cpu_region_speed(((uint32_t)bank << 16) | addr)));
     cpu_add_aot_master_cycles(cpu, _sp);
     {
         static int _pl = -1;
@@ -843,8 +846,7 @@ uint16_t cpu_read16_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
 
 void cpu_write8_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint8_t v) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr);
-    cpu->aot_charge_kind = 2;
-    cpu->aot_charge_sp[0] = (uint8)_sp; cpu->aot_charge_sp[1] = 0;
+    g_cpu_aot_charge = (uint8)(2u | cpu_aot_speed_code(_sp));
     cpu_add_aot_master_cycles(cpu, _sp);
     {
         static int _pl = -1;
@@ -861,9 +863,7 @@ void cpu_write8_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint8_t v) {
 void cpu_write16_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint16_t v) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr) +
         cpu_region_speed(((uint32_t)bank << 16) | (uint16_t)(addr + 1));
-    cpu->aot_charge_kind = 2;
-    cpu->aot_charge_sp[0] = (uint8)cpu_region_speed(((uint32_t)bank << 16) | addr);
-    cpu->aot_charge_sp[1] = (uint8)(_sp - cpu->aot_charge_sp[0]);
+    g_cpu_aot_charge = (uint8)(2u | 4u | cpu_aot_speed_code(cpu_region_speed(((uint32_t)bank << 16) | addr)));
     cpu_add_aot_master_cycles(cpu, _sp);
     {
         static int _pl = -1;

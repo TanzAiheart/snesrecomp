@@ -45,6 +45,7 @@
 CpuState g_cpu;
 void (*g_cpu_aot_master_credit_hook)(CpuState *cpu, uint64 clocks);
 void (*g_cpu_aot_instruction_boundary_hook)(CpuState *cpu);
+uint8 g_cpu_aot_charge;
 
 /* This fixture supplies the CPU runtime surface itself. Keep the nullable
  * boundary relay identical to cpu_state.c so the real bridge callback still
@@ -2674,9 +2675,9 @@ int main(int argc, char **argv) {
           g_c.master_cycles = base;
           g_test_refresh_point = cases[k].refresh == UINT64_MAX ? UINT64_MAX : base + cases[k].refresh;
           cpu_aot_insn_begin(&g_c, 0x8000);
-          g_c.aot_charge_kind = 0;                       /* fetch x3 + index */
+          g_cpu_aot_charge = 0;                            /* fetch x3 + index */
           g_c.master_cycles += 30; g_cpu_aot_master_credit_hook(&g_c, 30);
-          g_c.aot_charge_kind = 2; g_c.aot_charge_sp[0] = 8; g_c.aot_charge_sp[1] = 0;
+          g_cpu_aot_charge = 2u | (1u << 3);                /* 8-bit write, 8 clocks */
           g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
           g_hdma_probe_n = 1; g_hdma_probe_at[0] = base + cases[k].at;
           g_hdma_probe_ok[0] = !cases[k].ok;

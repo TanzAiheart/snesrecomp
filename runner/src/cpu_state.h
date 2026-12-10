@@ -149,12 +149,6 @@ typedef struct CpuState {
      * latch, and every byte read or written replaces it. */
     uint8  open_bus;
 
-    /* What the next master credit is, for the bridge's bus-cycle record: the
-     * paced data accessors set it just before they charge (1 read, 2 write;
-     * 0 = fetch/internal), with each byte's speed. Fits the padding above
-     * `ram`; not guest state. */
-    uint8  aot_charge_kind;
-    uint8  aot_charge_sp[2];
 
     /* RAM. Points at the runtime's `g_ram[]` 128KB region — same bytes
      * the existing hand-written runtime reads/writes. v2 codegen will
@@ -443,6 +437,12 @@ uint32_t  cpu_region_speed(uint32_t adr);
  * refresh, DMA and interpreted instructions must not call this helper. */
 extern void (*g_cpu_aot_master_credit_hook)(CpuState *cpu, uint64 clocks);
 void cpu_add_aot_master_cycles(CpuState *cpu, uint64 clocks);
+/* What the next master credit is, for the bridge's bus-cycle record: the
+ * paced data accessors set it just before they charge. Bits 0-1: 1 read,
+ * 2 write (0 = fetch/internal); bit 2: two bytes; bits 3-4: the first byte's
+ * speed (0 = 6, 1 = 8, 2 = 12 clocks). Kept out of CpuState, which snapshots
+ * save whole. */
+extern uint8 g_cpu_aot_charge;
 /* A region-paced instruction that stays compiled, at its start: reported as
  * the interpreter reports each of its instructions (g_interp_bridge_pc_hook). */
 void cpu_aot_insn_begin(const CpuState *cpu, uint32_t pc16);

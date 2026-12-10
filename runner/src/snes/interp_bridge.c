@@ -1799,8 +1799,8 @@ static void bridge_aot_push_cycle(unsigned speed, bool read) {
     s_last_insn.n = n + 1;
 }
 static void bridge_aot_note_credit(CpuState *cpu, uint64 clocks) {
-    const uint8_t kind = cpu->aot_charge_kind;
-    cpu->aot_charge_kind = 0;
+    const uint8_t tag = g_cpu_aot_charge, kind = tag & 3u;
+    g_cpu_aot_charge = 0;
     if (!s_aot_insn.active) return;
     s_aot_insn.total += clocks;
     if (!s_last_insn.valid) return;
@@ -1822,8 +1822,12 @@ static void bridge_aot_note_credit(CpuState *cpu, uint64 clocks) {
     }
     if (kind) {
         const bool rd = kind == 1;
-        bridge_aot_push_cycle(cpu->aot_charge_sp[0], rd);
-        if (cpu->aot_charge_sp[1]) bridge_aot_push_cycle(cpu->aot_charge_sp[1], rd);
+        static const unsigned k_speed[4] = {6u, 8u, 12u, 12u};
+        const unsigned sp0 = k_speed[(tag >> 3) & 3u];
+        if (!(tag & 4u)) { bridge_aot_push_cycle((unsigned)clocks, rd); return; }
+        if (clocks <= sp0) { s_last_insn.valid = false; return; }
+        bridge_aot_push_cycle(sp0, rd);
+        bridge_aot_push_cycle((unsigned)(clocks - sp0), rd);
         return;
     }
     /* A dynamic internal penalty (direct-page low byte, page crossing). */
