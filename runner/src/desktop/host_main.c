@@ -1401,6 +1401,39 @@ static int HostPadSeats(void) {
 
 /* Hand seats 2.. to the multitap model. Netplay publishes remote seats
  * through the same door, so a session leaves them to it. */
+/* SNESRECOMP_RAM_WATCH="000B,0079": WRAM offsets (hex) to log, one
+ * "[ramwatch] f=<frame> 000B=01 ..." line on stderr whenever any of them
+ * changes between frames. Lets a fuzz harness see game state (in battle,
+ * on a menu) without screenshots. Diagnostic only; off when unset. */
+static void HostRamWatch(uint32 frame) {
+  static int n = -1;
+  static uint32 adr[16];
+  static uint8 last[16];
+  static bool have;
+  if (n < 0) {
+    n = 0;
+    const char *e = getenv("SNESRECOMP_RAM_WATCH");
+    while (e && *e && n < 16) {
+      char *end;
+      unsigned long v = strtoul(e, &end, 16);
+      if (end == e) break;
+      adr[n++] = (uint32)(v & 0x1FFFF);
+      e = *end == ',' ? end + 1 : end;
+    }
+  }
+  if (!n) return;
+  bool changed = !have;
+  for (int i = 0; i < n; i++) changed |= g_ram[adr[i]] != last[i];
+  if (!changed) return;
+  have = true;
+  fprintf(stderr, "[ramwatch] f=%u", (unsigned)frame);
+  for (int i = 0; i < n; i++) {
+    last[i] = g_ram[adr[i]];
+    fprintf(stderr, " %05X=%02X", (unsigned)adr[i], last[i]);
+  }
+  fputc('\n', stderr);
+}
+
 static void PushExtraSeats(uint32 frame) {
   if (g_netplay_session) return;
   const int seats = HostPadSeats();
@@ -5845,6 +5878,7 @@ error_reading:;
     HostProfileToken profile_start = ProfileStart();
     double guest_start = MonotonicSeconds();
     PushExtraSeats(frameCtr + 1);
+    HostRamWatch(frameCtr);
     if (game->before_run_frame) game->before_run_frame();
     g_audio_producer_active = paced_realtime && g_audio_device != 0;
     /* Run-ahead owns the whole frame when it is on: it advances the guest
