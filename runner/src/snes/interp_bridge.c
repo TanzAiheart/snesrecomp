@@ -327,6 +327,7 @@ static struct {
 static struct {
     bool active;
     uint8_t first_pending, mf, xf, deferred;
+    uint8_t jsl_bank_speed;  /* JSL: its bank fetch and internal cycle follow the PB push */
     uint32_t pc24;
     uint64_t total;
 } s_aot_insn;
@@ -973,6 +974,7 @@ static void bridge_aot_instruction_boundary(CpuState *cpu) {
 static void bridge_aot_flush_deferred(void);
 static void bridge_aot_boundary_hook(CpuState *cpu) {
     if (s_aot_insn.active) bridge_aot_flush_deferred();
+    if (s_aot_insn.active && s_aot_insn.jsl_bank_speed) { s_aot_insn.jsl_bank_speed = 0; s_last_insn.valid = false; }
     if (s_aot_insn.active && s_last_insn.valid && cpu->master_cycles != s_aot_insn.total)
         s_last_insn.valid = false;
     if (g_snes && cpu->master_cycles >= snes_next_beam_point(g_snes))
@@ -1813,18 +1815,25 @@ static void bridge_aot_note_credit(CpuState *cpu, uint64 clocks) {
         s_aot_insn.first_pending = 0;
         const uint32_t pc = s_aot_insn.pc24;
         const unsigned len = interp_op_len(bridge_peek8(cpu, pc), s_aot_insn.mf, s_aot_insn.xf);
+        const uint8_t op = bridge_peek8(cpu, pc);
         uint64_t left = clocks;
         for (unsigned i = 0; i < len; i++) {
             const unsigned sp = bridge_region_speed((pc & 0xFF0000u) | (uint16_t)(pc + i));
             if (sp > left) { s_last_insn.valid = false; return; }
-            bridge_aot_push_cycle(sp, true);
+            /* JSL is fetch, two address fetches, the PB push, an internal
+             * cycle, then the bank fetch: hold the last two for the push. */
+            if (op == 0x22 && i == 3) s_aot_insn.jsl_bank_speed = (uint8_t)sp;
+            else bridge_aot_push_cycle(sp, true);
             left -= sp;
         }
         if (left % 6u) { s_last_insn.valid = false; return; }
+        if (op == 0x22) {
+            if (left < 6u) { s_last_insn.valid = false; return; }
+            left -= 6u;
+        }
         /* The credit holds every internal cycle, but a read-modify-write's
          * modify cycle runs between its read and its write, and RTS's last
          * one after its pulls: hold one back for the write or the end. */
-        const uint8_t op = bridge_peek8(cpu, pc);
         const bool rmw = (op & 0x07) == 0x06 ? (op & 0xC0) != 0x80 && (op & 0xE0) != 0xA0
                        : (op & 0x0F) == 0x0E ? (op & 0xE0) != 0x80 && (op & 0xE0) != 0xA0 && op != 0x9E
                        : op == 0x04 || op == 0x0C || op == 0x14 || op == 0x1C;
@@ -1837,6 +1846,14 @@ static void bridge_aot_note_credit(CpuState *cpu, uint64 clocks) {
     if (kind) {
         const bool rd = kind == 1;
         if (!rd) bridge_aot_flush_deferred();
+        if (!rd && s_aot_insn.jsl_bank_speed) {
+            const unsigned bank = s_aot_insn.jsl_bank_speed;
+            s_aot_insn.jsl_bank_speed = 0;
+            bridge_aot_push_cycle((unsigned)clocks, false);
+            bridge_aot_push_cycle(6u, false);
+            bridge_aot_push_cycle(bank, true);
+            return;
+        }
         static const unsigned k_speed[4] = {6u, 8u, 12u, 12u};
         const unsigned sp0 = k_speed[(tag >> 3) & 3u];
         if (!(tag & 4u)) { bridge_aot_push_cycle((unsigned)clocks, rd); return; }
@@ -1865,6 +1882,7 @@ void cpu_aot_insn_begin(const CpuState *cpu, uint32_t pc16) {
     s_aot_insn.active = true;
     s_aot_insn.first_pending = 1;
     s_aot_insn.deferred = 0;
+    s_aot_insn.jsl_bank_speed = 0;
     s_aot_insn.pc24 = pc24;
     s_aot_insn.mf = cpu->m_flag ? 1 : 0;
     s_aot_insn.xf = cpu->x_flag ? 1 : 0;

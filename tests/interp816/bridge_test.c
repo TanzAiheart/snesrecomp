@@ -2714,6 +2714,30 @@ int main(int argc, char **argv) {
         CHECK(g_hdma_probe_ok[0] && g_hdma_probe_start[0] == base + 30 && g_hdma_probe_cc[0] == 8,
               "compiled TSB request +23: ok=%d start=+%llu cc=%u exp 1 +30 8", g_hdma_probe_ok[0],
               (unsigned long long)(g_hdma_probe_start[0] - base), g_hdma_probe_cc[0]); }
+      /* JSL $C3AC20 from fast ROM with the stack in WRAM: fetch, two
+       * address fetches, PB push, internal, bank fetch, PCH and PCL pushes
+       * (6 6 6 8 6 6 8 8). The body credits the four fetches and the
+       * internal cycle together. A request at +25 is seen at the PB push's
+       * end (+26): the internal cycle runs and the HDMA starts at +32,
+       * before the 6-clock bank fetch. */
+      { memset(RAM, 0, MEMSZ); init_cpu(); g_memsel = 1;
+        g_c.emulation = 0; g_c.m_flag = 1; g_c.x_flag = 1; g_c.PB = 0xC0; g_c.S = 0x1F00; cpu_mirrors_to_p(&g_c);
+        static const uint8_t jsl[] = {0x22,0x20,0xAC,0xC3};
+        load(0xC08000, jsl, sizeof jsl);
+        const uint64_t base = 1000;
+        g_c.master_cycles = base;
+        cpu_aot_insn_begin(&g_c, 0x8000);
+        g_cpu_aot_charge = 0; g_c.master_cycles += 30; g_cpu_aot_master_credit_hook(&g_c, 30);
+        for (int k = 0; k < 3; k++) {
+            g_cpu_aot_charge = 2u | (1u << 3); g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
+        }
+        g_hdma_probe_n = 1; g_hdma_probe_at[0] = base + 25; g_hdma_probe_ok[0] = false;
+        g_test_stall_at = 0; g_test_stall_clocks = 0;
+        cpu_aot_instruction_boundary(&g_c);
+        g_test_stall_at = UINT64_MAX; g_memsel = 0;
+        CHECK(g_hdma_probe_ok[0] && g_hdma_probe_start[0] == base + 32 && g_hdma_probe_cc[0] == 6,
+              "compiled JSL request +25: ok=%d start=+%llu cc=%u exp 1 +32 6", g_hdma_probe_ok[0],
+              (unsigned long long)(g_hdma_probe_start[0] - base), g_hdma_probe_cc[0]); }
       g_hdma_probe_n = -1; }
 
     printf("\n==== interp_bridge Phase-1: %d/%d checks passed ====\n", g_check - g_fail, g_check);
