@@ -4681,6 +4681,7 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
         snprintf(g_mod_state_path, sizeof(g_mod_state_path), "%s/state.toml", mods_dir);
     }
   }
+#if defined(RECOMP_LAUNCHER)
   if (game->required_mod_packages) {
     if (!g_mods_ready) {
       char reason[1024];
@@ -4702,6 +4703,12 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
       if (!found) Die("Required mod files are missing. Extract the complete download into a new folder and try again. Keep your existing saves and settings.");
     }
   }
+#else
+  /* Without the launcher (Android) the provider type is not available, so
+   * the package list cannot be checked; refuse rather than run without them. */
+  if (game->required_mod_packages && game->required_mod_packages[0] && !g_mods_ready)
+    Die("Required mod files are missing.");
+#endif
 #endif
 
   if (game->mods_initialized) game->mods_initialized();
