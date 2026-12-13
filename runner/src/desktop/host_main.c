@@ -4408,6 +4408,16 @@ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **ar
 #ifndef SNESRECOMP_APPLICATION_ID
 #define SNESRECOMP_APPLICATION_ID "snesrecomp"
 #endif
+#ifdef __ANDROID__
+  /* The session log lives in the data directory (host_paths.c resolves
+   * "beside the executable" there), so name it before logging starts;
+   * otherwise the log has nowhere writable to go and is silently lost. */
+  {
+    const char *storage = getenv("SNESRECOMP_DATA_DIR");
+    if (!storage || !storage[0]) storage = SDL_AndroidGetInternalStoragePath();
+    if (storage && storage[0]) setenv("SNESRECOMP_DATA_DIR", storage, 1);
+  }
+#endif
   SnesDesktopStartupLogging(SNESRECOMP_APPLICATION_ID, game ? game->env_prefix : NULL);
   int result = desktop_main(game, argc, argv);
   if (game && game->replay_session) {
