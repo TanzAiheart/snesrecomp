@@ -332,6 +332,9 @@ void snes_set_raster_irq_beam_enabled(bool enabled) {
 static SnesMasterClockChargeHook s_master_clock_charge_hook;
 static SnesWramWriteLogHook s_wram_write_log_hook;
 
+static SnesNmiEnableHook s_nmi_enable_hook;
+void snes_set_nmi_enable_hook(SnesNmiEnableHook hook) { s_nmi_enable_hook = hook; }
+
 void snes_set_master_clock_charge_hook(SnesMasterClockChargeHook hook) {
   s_master_clock_charge_hook = hook;
 }
@@ -1030,6 +1033,12 @@ static void snes_sync_clock(Snes *snes, uint64_t master_clock, bool executing,
 uint64_t snes_next_beam_point(const Snes *snes) {
   if (snes->hdmaBeamOff) return UINT64_MAX;
   const uint32_t h = snes->hPos;
+  /* The field's HDMA set-up, a few clocks into line 0. A walk that stopped
+   * at the line start has it still ahead; without it here, compiled code
+   * would not walk again until H=1104 or a register sync, and pay the
+   * set-up's stall there instead of where the interpreter pays it. */
+  if (snes->hdmaSetupWork && snes->vPos == 0u && h < snes->hdmaSetupH)
+    return snes->beamMasterLast + (snes->hdmaSetupH - h);
   if (snes->vPos < 225u && h < 1104u) return snes->beamMasterLast + (1104u - h);
   const uint32_t len = snes_line_clocks(snes, snes->vPos, snes->fieldParity);
   return snes->beamMasterLast + (h < len ? len - h : 0u);
@@ -1430,7 +1439,10 @@ static void snes_write_reg_apply(Snes *snes, uint16_t adr, uint8_t val) {
           nmi_log++;
         }
       }
+      const bool nmi_was_enabled = snes->nmiEnabled;
       snes->nmiEnabled = val & 0x80;
+      if (!nmi_was_enabled && snes->nmiEnabled && snes->rdnmiPending && s_nmi_enable_hook)
+        s_nmi_enable_hook();
       if(!snes->hIrqEnabled && !snes->vIrqEnabled) {
         snes->inIrq = false;
       }

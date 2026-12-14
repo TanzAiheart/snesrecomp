@@ -526,7 +526,10 @@ fn autorecover_indirect_xtable(
                 break;
             }
         }
-        if inbank_handler_pcs.iter().any(|&h| tbl_pc >= h) {
+        // An entry may not overlap a handler's first byte (a table ending
+        // one byte before its first handler, e.g. across a lone RTS, would
+        // read that byte and the handler's opcode as one more pointer).
+        if inbank_handler_pcs.iter().any(|&h| tbl_pc + entry_size > h) {
             break;
         }
         let off = match try_rom_offset(mapping, bank, tbl_pc & 0xFFFF, reloc) {
@@ -2910,6 +2913,31 @@ pub fn classify_dispatch_helper(
 
 /// `classify_dispatch_helper` that refuses a classification whose scanned
 /// instructions include a cfg `mod_hook` / `mod_hook_target` PC past the entry.
+/// Whether a helper body pulls its caller's return address: a PLA/PLY taken
+/// while nothing the body pushed itself is still on the stack. A routine that
+/// saves its A index (PHA), calls out and restores it (PLA) before indexing its
+/// OWN jump table is an ordinary A-indexed dispatcher, not an inline-table
+/// helper; reading its callers' next instructions as a table fabricates targets.
+fn pulls_return_address(insns: &[Insn]) -> bool {
+    let mut local = 0u32;
+    for ins in insns {
+        match ins.mnem {
+            "PHA" | "PHX" | "PHY" | "PHP" | "PHB" | "PHD" | "PHK" | "PEA" | "PEI" | "PER" => {
+                local += 1
+            }
+            "PLA" | "PLX" | "PLY" | "PLP" | "PLB" | "PLD" => {
+                if local > 0 {
+                    local -= 1;
+                } else if ins.mnem == "PLA" || ins.mnem == "PLY" {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub fn classify_dispatch_helper_with_barrier(
     rom: &[u8],
     mapping: RomMapping,
@@ -2970,7 +2998,7 @@ pub fn classify_dispatch_helper_with_barrier(
     if insns.is_empty() {
         return None;
     }
-    if !insns.iter().any(|i| i.mnem == "PLA" || i.mnem == "PLY") {
+    if !pulls_return_address(&insns) {
         return None;
     }
     let last = insns.last().unwrap();
@@ -5184,6 +5212,27 @@ mod tests {
         rom[0x14] = 0x90;
         let region = [(0u32, 0x800Du32, 0x8013u32)];
         assert_eq!(yi_xtable(&rom, Some(&region)).map(|e| e.len()), Some(3));
+    }
+
+    #[test]
+    fn xtable_entry_may_not_overlap_its_first_handler() {
+        // JMP ($9000,X) with two entries at $9000..$9003, a lone RTS at
+        // $9004 and the handler at $9005. The word at $9004 (RTS + the
+        // handler's first opcode, $A960) is not a table entry.
+        let mut handler = vec![0xA9u8, 0x00];
+        handler.extend([0xEA; 12]);
+        handler.push(0x60);
+        let rom = lorom_bank0(&[
+            (0x8000, &[0x7C, 0x00, 0x90]),
+            (0x9000, &[0x05, 0x90, 0x05, 0x90, 0x60]),
+            (0x9005, &handler),
+            (0xA960, &[0x60]),
+        ]);
+        let insn = decode_insn(&rom, 0, 0x8000, 0, 1, 1).unwrap();
+        assert_eq!(
+            autorecover_indirect_xtable(&rom, RomMapping::LoRom, 0, &insn, None, &[], 0x8000),
+            Some(vec![0x009005, 0x009005])
+        );
     }
 
     #[test]

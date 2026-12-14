@@ -974,6 +974,7 @@ pub fn parse_bank_cfg(text: &str, path: &str) -> Result<BankCfg, String> {
         }
 
         // exit_mx_set <hex_24bit_addr> <entry MmXn> <exit MmXn>[,<exit MmXn>...]
+        // exit_mx_set <hex_24bit_addr> <entry MmXn> none
         //
         // A callee that returns in several widths from a single entry variant.
         // SimCity 02:8000 is the motivating case: entered only at m0x0, it
@@ -1001,7 +1002,11 @@ pub fn parse_bank_cfg(text: &str, path: &str) -> Result<BankCfg, String> {
             // element and a baffling error message.
             let exit_list = tokens[3..].join("");
             let mut exits: Vec<(u8, u8)> = Vec::new();
-            for part in exit_list.split(',') {
+            // `none`: the variant never returns to its caller (a context
+            // switch, a task kill). The empty set prunes call continuations
+            // and contributes nothing to a tail-jumping caller's exits.
+            let never_returns = exit_list.eq_ignore_ascii_case("none");
+            for part in exit_list.split(',').filter(|_| !never_returns) {
                 let mx = parse_mx(part.trim()).ok_or_else(|| {
                     format!("{path}: exit_mx_set bad exit variant {part:?} (want M0X0..M1X1)")
                 })?;
@@ -1009,7 +1014,7 @@ pub fn parse_bank_cfg(text: &str, path: &str) -> Result<BankCfg, String> {
                     exits.push(mx);
                 }
             }
-            if exits.len() < 2 {
+            if exits.len() < 2 && !never_returns {
                 return Err(format!(
                     "{path}: exit_mx_set needs two or more distinct exit widths in {stripped:?}; use exit_mx_at for a single one"
                 ));
@@ -1375,6 +1380,12 @@ mod tests {
         let (bank1, addr1, _, _, ref exits1) = cfg.exit_mx_set[1];
         assert_eq!((bank1, addr1), (0x00, 0xc3f9));
         assert_eq!(exits1, &vec![(0, 0), (0, 1)]);
+    }
+
+    #[test]
+    fn exit_mx_set_none_declares_a_variant_that_never_returns() {
+        let cfg = parse_bank_cfg("bank = C0\nexit_mx_set c00e65 M1X0 none\n", "t.cfg").unwrap();
+        assert_eq!(cfg.exit_mx_set, vec![(0xC0, 0x0E65, 1, 0, vec![])]);
     }
 
     #[test]

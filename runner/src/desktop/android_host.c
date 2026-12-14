@@ -16,6 +16,10 @@ uint32_t snesrecomp_android_buttons(void) { return atomic_load(&buttons); }
 int snesrecomp_android_commands(bool *running,uint8_t *paused) {
   int pause=atomic_exchange(&pause_request,-1);
   if(pause>=0) *paused=(uint8_t)pause;
+  /* Android may kill a backgrounded app without warning, and the host only
+   * writes the battery save on a clean exit, so write it whenever the
+   * activity leaves the foreground. */
+  if(pause==1) RtlWriteSram();
   if(atomic_load(&quit_request)) { *running=false; return 0; }
   int slot=atomic_exchange(&slot_request,-1);
   if(slot>=0) RtlSaveLoad(slot ? kSaveLoad_Save : kSaveLoad_Load,0);

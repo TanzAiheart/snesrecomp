@@ -43,6 +43,8 @@ void snesrecomp_host_args_usage(const char *program, const char *extra) {
           "  --load-state <path>   load this save state before the first frame (kept).\n"
           "  --resume-state <path> load this save state before the first frame,\n"
           "                        then delete it (the in-game launcher's restart).\n"
+          "  --save-state-at-exit <path>  when --exit-at-frame ends the run, save\n"
+          "                        a state there (resume it with --load-state).\n"
           "  --help, -h            this message.\n");
   if (extra && extra[0]) fprintf(stderr, "%s", extra);
 }
@@ -75,7 +77,7 @@ int snesrecomp_host_args_parse(int *argc_io, char ***argv_io,
   const char *rom_pos = NULL;    /* first bare positional */
   const char *config_raw = NULL;
   const char *script_raw = NULL;
-  const char *framedump_raw = NULL, *load_raw = NULL;
+  const char *framedump_raw = NULL, *load_raw = NULL, *save_exit_raw = NULL;
   const char *capture_out_raw = NULL, *capture_wav_raw = NULL, *input_script_raw = NULL;
   const char *resume_raw = NULL;
 
@@ -143,7 +145,8 @@ int snesrecomp_host_args_parse(int *argc_io, char ***argv_io,
      * used to behave. */
     if (strcmp(a, "--rom") == 0 || strcmp(a, "--config") == 0 ||
         strcmp(a, "--script") == 0 || strcmp(a, "--framedump") == 0 ||
-        strcmp(a, "--resume-state") == 0 || strcmp(a, "--load-state") == 0) {
+        strcmp(a, "--resume-state") == 0 || strcmp(a, "--load-state") == 0 ||
+        strcmp(a, "--save-state-at-exit") == 0) {
       if (i + 1 >= argc || !argv[i + 1]) {
         fprintf(stderr, "%s requires a path\n\n", a);
         snesrecomp_host_args_usage(program, NULL);
@@ -155,6 +158,7 @@ int snesrecomp_host_args_parse(int *argc_io, char ***argv_io,
       else if (strcmp(a, "--script") == 0) script_raw = v;
       else if (strcmp(a, "--resume-state") == 0) resume_raw = v;
       else if (strcmp(a, "--load-state") == 0) load_raw = v;
+      else if (strcmp(a, "--save-state-at-exit") == 0) save_exit_raw = v;
       else framedump_raw = v;
       continue;
     }
@@ -194,6 +198,8 @@ int snesrecomp_host_args_parse(int *argc_io, char ***argv_io,
                                sizeof(out->load_state_buf));
   out->resume_state = absolutize(resume_raw, out->resume_buf,
                                  sizeof(out->resume_buf));
+  out->save_state_at_exit = absolutize(save_exit_raw, out->save_state_at_exit_buf,
+                                       sizeof(out->save_state_at_exit_buf));
   out->capture_out = absolutize(capture_out_raw, out->capture_out_buf,
                                 sizeof(out->capture_out_buf));
   out->capture_wav = absolutize(capture_wav_raw, out->capture_wav_buf,

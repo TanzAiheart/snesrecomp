@@ -2555,6 +2555,7 @@ def _emit_return(op: Return) -> List[str]:
         f"    return interp_tier_dispatch_rewritten_return(cpu, _rpc24, 0x{src24:06x}u);",
         "  }",
         f"  if (_hrv == {frame_sz} && _ret_s == _entry_s && cpu_dispatch_pc_matches(_rpc24, _host_return_pc24)) {{",
+        "    cpu_note_host_return(_rpc24, _entry_s);",
         f"    return RECOMP_RETURN_NORMAL;  /* {label_inner} host return */ }}",
         # Return-to-ancestor (multi-level non-local return). When the stack
         # was manually rebalanced shallower than this frame's entry
@@ -2581,6 +2582,7 @@ def _emit_return(op: Return) -> List[str]:
         # rewritten PCs must still follow the computed/non-local paths.
         f"    if (_hrv == {frame_sz} && cpu_dispatch_pc_matches(_rpc24, _host_return_pc24) &&",
         "        (uint16)(_ret_s - _entry_s) < 0x8000u) {",
+        "      cpu_note_host_return(_rpc24, _entry_s);",
         f"      return RECOMP_RETURN_NORMAL;  /* {label_inner} callee-cleaned host return */ }}",
         # The nearest skipped ancestor can be a caller still running inside
         # the active interpreter rather than another generated function. Hand

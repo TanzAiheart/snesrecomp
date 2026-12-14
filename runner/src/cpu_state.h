@@ -149,6 +149,7 @@ typedef struct CpuState {
      * latch, and every byte read or written replaces it. */
     uint8  open_bus;
 
+
     /* RAM. Points at the runtime's `g_ram[]` 128KB region — same bytes
      * the existing hand-written runtime reads/writes. v2 codegen will
      * issue cpu_readN / cpu_writeN against this pointer so DB / D / S
@@ -436,6 +437,12 @@ uint32_t  cpu_region_speed(uint32_t adr);
  * refresh, DMA and interpreted instructions must not call this helper. */
 extern void (*g_cpu_aot_master_credit_hook)(CpuState *cpu, uint64 clocks);
 void cpu_add_aot_master_cycles(CpuState *cpu, uint64 clocks);
+/* What the next master credit is, for the bridge's bus-cycle record: the
+ * paced data accessors set it just before they charge. Bits 0-1: 1 read,
+ * 2 write (0 = fetch/internal); bit 2: two bytes; bits 3-4: the first byte's
+ * speed (0 = 6, 1 = 8, 2 = 12 clocks). Kept out of CpuState, which snapshots
+ * save whole. */
+extern uint8 g_cpu_aot_charge;
 /* A region-paced instruction that stays compiled, at its start: reported as
  * the interpreter reports each of its instructions (g_interp_bridge_pc_hook). */
 void cpu_aot_insn_begin(const CpuState *cpu, uint32_t pc16);
@@ -718,6 +725,22 @@ unsigned cpu_aot_resume_count(void);
 /* The variant that resumes at pc24 for the live (m,x); NULL when none (or in
  * emulation mode, or WRAM code, whose bodies are guarded per entry). */
 RecompReturn (*cpu_aot_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *);
+/* The variant dispatch enters at function entry pc24 with the live m/x, if it
+ * can also be entered there as a compiled resume (generate --aot-resume). */
+RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *);
+/* Where a dispatch-ABI chain's NORMAL return left the guest: the popped PC
+ * its last RTS/RTL dispatched to and found no body for (all ones: none since
+ * the reset). */
+void cpu_dispatch_return_pc_reset(void);
+uint32 cpu_dispatch_return_pc(void);
+/* The PC a paired frame's RTS/RTL popped when it host-returned NORMAL, keyed
+ * by that frame's entry S. A resumed frame that relocated its return frame
+ * (pulled it plus extra bytes, pushed it back higher) no longer has it at
+ * entry_s + 1, so its resumer takes the popped PC from here. */
+void cpu_note_host_return(uint32 pc24, uint16 entry_s);
+void cpu_host_return_reset(void);
+/* 1 and *pc24 when the last note is for a frame entered at entry_s. */
+int cpu_host_return_for(uint16 entry_s, uint32 *pc24);
 /* fn when that variant holds the instruction at pc24 for the live (m,x), else
  * NULL (same exclusions). A variant's code after an instruction depends on
  * the path from its own entry (a PLP restores the flags its entry pushed), so
@@ -729,6 +752,10 @@ RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32 pc24,
  * other frame. */
 extern RecompReturn (*g_cpu_entry_fn[])(CpuState *);
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *);
+/* A frame without a prologue (an HLE forwarding stub): the S it was entered
+ * at and the return frame its call pushed (2 = JSR, 3 = JSL, 0 = none known).
+ * 0 when the slot is out of range or is an ordinary paired frame. */
+int cpu_entry_stub_frame(int slot, uint16_t *entry_s, uint8_t *call_frame);
 /* Run `fn` from the instruction at pc24 as the frame (entry_s, hrv): a paired
  * call like cpu_dispatch_pc_paired, whose RTS/RTL host-returns once the
  * frame's own return frame (at entry_s + 1) is popped. */
