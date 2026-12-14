@@ -45,6 +45,7 @@
 CpuState g_cpu;
 void (*g_cpu_aot_master_credit_hook)(CpuState *cpu, uint64 clocks);
 void (*g_cpu_aot_instruction_boundary_hook)(CpuState *cpu);
+uint8 g_cpu_aot_charge;
 
 /* This fixture supplies the CPU runtime surface itself. Keep the nullable
  * boundary relay identical to cpu_state.c so the real bridge callback still
@@ -175,6 +176,12 @@ int cpu_entry_frame(int slot, uint16_t *entry_s, uint8_t *hrv, int *tail) {
     *entry_s = g_cpu_entry_s[slot]; *hrv = g_entry_frame_hrv[slot]; *tail = 0;
     return 1;
 }
+RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) { (void)cpu; (void)pc24; return NULL; }
+void cpu_dispatch_return_pc_reset(void) {}
+uint32 cpu_dispatch_return_pc(void) { return 0xFFFFFFFFu; }
+void cpu_host_return_reset(void) {}
+int cpu_host_return_for(uint16 entry_s, uint32 *pc24) { (void)entry_s; (void)pc24; return 0; }
+int cpu_entry_stub_frame(int slot,uint16_t *s,uint8_t *call_frame) { (void)slot;(void)s;(void)call_frame;return 0; }
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {
     return g_s8r_frame && slot == g_recomp_stack_top ? s8r_variant : NULL;
 }
@@ -2644,6 +2651,93 @@ int main(int argc, char **argv) {
                 g_hdma_probe_ok[0], (unsigned long long)(g_hdma_probe_start[0] - base),
                 g_hdma_probe_cc[0], cases[k].ok, (unsigned long long)cases[k].start, cases[k].cc);
       }
+      g_hdma_probe_n = -1; }
+
+    /* S33: the same request inside the same instruction run compiled. A
+     * region-paced body charges the fetches and the index cycle as one credit
+     * and its write through the paced accessor; the bridge rebuilds the cycles
+     * from those, so the HDMA lands where S32 puts it, not at a fixed offset. */
+    { static const struct { uint64_t refresh; uint64_t at; bool ok; uint64_t start; uint32_t cc; } cases[] = {
+        { UINT64_MAX,  5, true, 16, 8 },
+        { UINT64_MAX, 26, true, 38, 8 },
+        { UINT64_MAX, 33, true, 46, 6 },
+        { UINT64_MAX, 39, false, 0, 0 },
+        { 10,         26, true, 64, 6 },
+      };
+      printf("S33 HDMA edge inside a compiled instruction\n");
+      CHECK(g_cpu_aot_master_credit_hook && g_snes_hdma_edge_hook, "bridge hooks installed");
+      for (unsigned k = 0; k < sizeof cases / sizeof *cases && g_cpu_aot_master_credit_hook; k++) {
+          memset(RAM, 0, MEMSZ); init_cpu();
+          g_c.emulation = 0; g_c.m_flag = 1; g_c.x_flag = 1; g_c.X = 1; g_c.PB = 0; cpu_mirrors_to_p(&g_c);
+          static const uint8_t code[] = {0x9E,0x48,0x7F, 0xCA, 0x60};
+          load(0x8000, code, sizeof code);
+          const uint64_t base = 1000;
+          g_c.master_cycles = base;
+          g_test_refresh_point = cases[k].refresh == UINT64_MAX ? UINT64_MAX : base + cases[k].refresh;
+          cpu_aot_insn_begin(&g_c, 0x8000);
+          g_cpu_aot_charge = 0;                            /* fetch x3 + index */
+          g_c.master_cycles += 30; g_cpu_aot_master_credit_hook(&g_c, 30);
+          g_cpu_aot_charge = 2u | (1u << 3);                /* 8-bit write, 8 clocks */
+          g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
+          g_hdma_probe_n = 1; g_hdma_probe_at[0] = base + cases[k].at;
+          g_hdma_probe_ok[0] = !cases[k].ok;
+          g_test_stall_at = 0; g_test_stall_clocks = 0;
+          cpu_aot_instruction_boundary(&g_c);
+          g_test_stall_at = UINT64_MAX;
+          g_test_refresh_point = UINT64_MAX;
+          CHECK(g_hdma_probe_n == 0 && g_hdma_probe_ok[0] == cases[k].ok &&
+                (!cases[k].ok || (g_hdma_probe_start[0] == base + cases[k].start &&
+                                  g_hdma_probe_cc[0] == cases[k].cc)),
+                "compiled request +%llu: ok=%d start=+%llu cc=%u exp %d +%llu %u",
+                (unsigned long long)cases[k].at, g_hdma_probe_ok[0],
+                (unsigned long long)(g_hdma_probe_start[0] - base),
+                g_hdma_probe_cc[0], cases[k].ok, (unsigned long long)cases[k].start, cases[k].cc);
+      }
+      /* TSB $AC from slow ROM: fetch, operand, read, modify, write (8 8 8 6
+       * 8). The body credits the modify cycle with the fetches; it belongs
+       * between the read and the write. A request at +23 is seen at the
+       * read's end, so the modify runs and the HDMA starts at +30. */
+      { memset(RAM, 0, MEMSZ); init_cpu();
+        g_c.emulation = 0; g_c.m_flag = 1; g_c.x_flag = 1; g_c.PB = 0; g_c.D = 0; cpu_mirrors_to_p(&g_c);
+        static const uint8_t tsb[] = {0x04,0xAC, 0x60};
+        load(0x8000, tsb, sizeof tsb);
+        const uint64_t base = 1000;
+        g_c.master_cycles = base;
+        cpu_aot_insn_begin(&g_c, 0x8000);
+        g_cpu_aot_charge = 0;            g_c.master_cycles += 22; g_cpu_aot_master_credit_hook(&g_c, 22);
+        g_cpu_aot_charge = 1u | (1u << 3); g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
+        g_cpu_aot_charge = 2u | (1u << 3); g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
+        g_hdma_probe_n = 1; g_hdma_probe_at[0] = base + 23; g_hdma_probe_ok[0] = false;
+        g_test_stall_at = 0; g_test_stall_clocks = 0;
+        cpu_aot_instruction_boundary(&g_c);
+        g_test_stall_at = UINT64_MAX;
+        CHECK(g_hdma_probe_ok[0] && g_hdma_probe_start[0] == base + 30 && g_hdma_probe_cc[0] == 8,
+              "compiled TSB request +23: ok=%d start=+%llu cc=%u exp 1 +30 8", g_hdma_probe_ok[0],
+              (unsigned long long)(g_hdma_probe_start[0] - base), g_hdma_probe_cc[0]); }
+      /* JSL $C3AC20 from fast ROM with the stack in WRAM: fetch, two
+       * address fetches, PB push, internal, bank fetch, PCH and PCL pushes
+       * (6 6 6 8 6 6 8 8). The body credits the four fetches and the
+       * internal cycle together. A request at +25 is seen at the PB push's
+       * end (+26): the internal cycle runs and the HDMA starts at +32,
+       * before the 6-clock bank fetch. */
+      { memset(RAM, 0, MEMSZ); init_cpu(); g_memsel = 1;
+        g_c.emulation = 0; g_c.m_flag = 1; g_c.x_flag = 1; g_c.PB = 0xC0; g_c.S = 0x1F00; cpu_mirrors_to_p(&g_c);
+        static const uint8_t jsl[] = {0x22,0x20,0xAC,0xC3};
+        load(0xC08000, jsl, sizeof jsl);
+        const uint64_t base = 1000;
+        g_c.master_cycles = base;
+        cpu_aot_insn_begin(&g_c, 0x8000);
+        g_cpu_aot_charge = 0; g_c.master_cycles += 30; g_cpu_aot_master_credit_hook(&g_c, 30);
+        for (int k = 0; k < 3; k++) {
+            g_cpu_aot_charge = 2u | (1u << 3); g_c.master_cycles += 8; g_cpu_aot_master_credit_hook(&g_c, 8);
+        }
+        g_hdma_probe_n = 1; g_hdma_probe_at[0] = base + 25; g_hdma_probe_ok[0] = false;
+        g_test_stall_at = 0; g_test_stall_clocks = 0;
+        cpu_aot_instruction_boundary(&g_c);
+        g_test_stall_at = UINT64_MAX; g_memsel = 0;
+        CHECK(g_hdma_probe_ok[0] && g_hdma_probe_start[0] == base + 32 && g_hdma_probe_cc[0] == 6,
+              "compiled JSL request +25: ok=%d start=+%llu cc=%u exp 1 +32 6", g_hdma_probe_ok[0],
+              (unsigned long long)(g_hdma_probe_start[0] - base), g_hdma_probe_cc[0]); }
       g_hdma_probe_n = -1; }
 
     printf("\n==== interp_bridge Phase-1: %d/%d checks passed ====\n", g_check - g_fail, g_check);

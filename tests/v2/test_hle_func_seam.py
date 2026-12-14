@@ -260,6 +260,7 @@ int cpu_take_tailcall_return_context(uint16_t *s, uint8_t *hrv) {
   return 1;
 }
 int cpu_resolve_ancestor_skip(uint16_t ret_s) { (void)ret_s; return -1; }
+void cpu_note_host_return(uint32_t pc24, uint16_t entry_s) { (void)pc24; (void)entry_s; }
 int interp_bridge_lle_master_deadline_reached(const CpuState *cpu) {
   (void)cpu; return 0;
 }

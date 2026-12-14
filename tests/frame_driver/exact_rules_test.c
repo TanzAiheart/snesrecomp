@@ -61,8 +61,10 @@ int interp_bridge_run_until_quiescent(CpuState *cpu, uint32_t entry_pc24) {
   s_pc = entry_pc24;
   while (!s_bridge_deadline || cpu->master_cycles < s_bridge_deadline) {
     if (g_interp_bridge_pc_hook) g_interp_bridge_pc_hook(s_pc, 1, 1);
-    /* An instruction that enables NMI ($4200) from s_enable_from on. */
-    if (s_enable_from && cpu->master_cycles >= s_enable_from) { g_snes->nmiEnabled = true; s_enable_from = 0; }
+    /* An instruction that enables NMI ($4200) from s_enable_from on: the
+     * write goes through the register file, whose NMI-enable hook ends the
+     * slice at the next boundary while a late NMI is possible. */
+    if (s_enable_from && cpu->master_cycles >= s_enable_from) { snes_writeReg(g_snes, 0x4200, 0x80); s_enable_from = 0; }
     cpu->master_cycles += 8;
     s_pc = 0x808000u | ((s_pc + 1u) & 0x7FFFu); /* stays in slow ROM: the entry reads there */
     if (!s_bridge_deadline) break;

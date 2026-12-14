@@ -123,3 +123,21 @@ def test_table_stops_at_next_declared_function_on_both_sides(
     _helpers, edges = _native_dispatch(
         tmp_path, rom, [f'func Next {sibling:04x}'])
     assert sorted(edges) == sorted(entries)
+
+
+def test_saved_index_restore_is_not_a_return_address_pull(tmp_path):
+    # PHA; JSL $00F000; PLA; ASL; TAX; JMP ($9C70,X): the PLA restores the
+    # index the routine pushed itself, so the routine indexes its OWN table.
+    # Reading its callers' following bytes as an inline table would fabricate
+    # targets; neither side may classify it as an inline-table helper.
+    from v2.decoder import classify_dispatch_helper
+    helper = bytes([0x48, 0x22, 0x00, 0xF0, 0x00, 0x68, 0x0A, 0xAA,
+                    0x7C, 0x70, 0x9C])
+    rom = _rom(2, helper, [0x9000, 0x9100], {0xF000: b'\x6b'})
+    assert classify_dispatch_helper(rom, 0, 0xE000) is None
+    helpers, _edges = _native_dispatch(tmp_path, rom, [])
+    assert 0x00E000 not in helpers, helpers
+    # The genuine pull-the-return-address helpers still classify.
+    for kind, stride, real in KINDS:
+        assert classify_dispatch_helper(_rom(stride, real, [0x9000]), 0,
+                                        0xE000) == kind
