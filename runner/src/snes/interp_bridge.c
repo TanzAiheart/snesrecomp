@@ -1901,6 +1901,14 @@ static uint8_t scan_loop_peek(CpuState *cpu, uint32_t a) {
 static long bridge_idle_ff_scan(CpuState *cpu, const Interp816 *in, uint32_t pc,
                                 long steps, long step_cap, const IdleLoopEntry *e,
                                 const QuiescentState *now, uint64_t *retry_at) {
+    /* The head of a loop nested in the pass under way (Breath of Fire's
+     * scheduler: the slot loop's BNE back inside the JMP-closed scan) is a
+     * step of that pass; restarting there would leave the outer pass never
+     * whole. The inner loop is tracked once the outer pass goes bad. */
+    if (s_scan_track.e && s_scan_track.e != e && !s_scan_track.bad &&
+        !((pc ^ s_scan_track.head) & 0xFF0000u) &&
+        (uint16_t)((uint16_t)pc - (uint16_t)s_scan_track.head) < s_scan_track.e->len)
+        return 0;
     uint32_t adr[IDLE_FF_SCAN_MAX_BYTES];
     const int nw = scan_loop_writes(e, in->dp, in->db, adr);
     const int64_t off = idle_loop_rom_offset(pc, e->len);

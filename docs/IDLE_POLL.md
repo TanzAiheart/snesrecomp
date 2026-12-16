@@ -374,7 +374,10 @@ skipped only when:
    head's D and DB, is WRAM.
 2. **One whole pass ran here.** It started at this head, every step stayed
    inside the loop's bytes and ran its opcode in the interpreter (no bounce,
-   hook redirect or interrupt entry), and it is at most 64 steps.
+   hook redirect or interrupt entry), and it is at most 64 steps. The head
+   of another scan loop nested inside it (a slot loop closed by its own
+   branch) is just a step of the pass; that loop is tracked on its own only
+   once the outer pass fails.
 3. **It ended where it began.** The registers at the head are the ones at the
    previous arrival, no device read happened (the volatile-read epoch is
    unchanged), and the bytes the loop writes are the ones they were there.
@@ -402,8 +405,9 @@ are skipped only with the opt-in on (`interp_bridge_set_idle_ff`,
 
 S30 in `tests/interp816/bridge_test.c` runs Breath of Fire's loop shape over
 four slots (two skipped by sign, two that compare below 4) against spinning at
-four deadlines, three H-IRQ latches and an HDMA stall: identical, including
-the APU flush count, and skipped. A runnable slot, a counter that keeps
+four deadlines, three H-IRQ latches and an HDMA stall, and with its slot
+loop in the table as well: identical, including the APU flush count, and
+skipped. A runnable slot, a counter that keeps
 counting, an APU port read and a register write are never skipped.
 `tests/v2/test_idle_loops.py` covers detection: the task scan and its writes,
 a branch-closed loop with 8- and 16-bit writes, that a table loop is not also

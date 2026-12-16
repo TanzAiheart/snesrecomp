@@ -1018,8 +1018,9 @@ static uint8_t *g_cart_rom_saved;
  * IRQ exit), cycles, registers, open bus, refresh stalls, APU flushes and the
  * APU time they carried, memory. */
 static IdleLoopStep g_ff_steps[8];
-static IdleLoopEntry g_ff_entry;
-static IdleLoopTable g_ff_table = { &g_ff_entry, 1, g_ff_steps };
+static IdleLoopEntry g_ff_entries[2];
+#define g_ff_entry g_ff_entries[0]
+static IdleLoopTable g_ff_table = { g_ff_entries, 1, g_ff_steps };
 static uint32_t ff_hash(const uint8_t *p, unsigned n) {
     uint32_t h = 0x811C9DC5u;
     for (unsigned i = 0; i < n; i++) h = (h ^ p[i]) * 0x01000193u;
@@ -1036,6 +1037,20 @@ static void ff_entry(const uint8_t *code, unsigned len, uint8_t mx,
     g_ff_entry.mx = mx;
     g_ff_entry.len = (uint8_t)len;
     g_ff_entry.n_steps = (uint8_t)n;
+    g_ff_table.count = 1;
+}
+/* A second entry, `at` bytes into the first one's code (sorted after it). */
+static void ff_entry_inner(const uint8_t *code, unsigned at, unsigned len, uint8_t mx,
+                           const IdleLoopStep *steps, unsigned n) {
+    IdleLoopEntry *e = &g_ff_entries[1];
+    memcpy(g_ff_steps + g_ff_entry.n_steps, steps, n * sizeof *steps);
+    e->rom_offset = 0x008900u + at;
+    e->hash = ff_hash(code + at, len);
+    e->first_step = g_ff_entry.n_steps;
+    e->mx = mx;
+    e->len = (uint8_t)len;
+    e->n_steps = (uint8_t)n;
+    g_ff_table.count = 2;
 }
 /* Bytes a case stores into memory after the code is loaded. */
 static struct { uint32_t a; uint8_t v; } g_ff_pokes[8];
@@ -1448,6 +1463,20 @@ static void idle_loop_ff_cases(void) {
       g_ff.hdma_at = 1000 + 9000; g_ff.hdma_stall = 120;
       ff_case("scan, HDMA stall", scan, sizeof scan, 1);
       g_ff.hdma_at = 0; g_ff.hdma_stall = 0;
+      /* The slot loop ($8907-$8920, closed by BNE $8907) is a scan loop too,
+       * as the recompiler emits it: its head inside the pass is a step. */
+      { static const IdleLoopStep wi[] = {
+            { 0x15, 0xCE, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x0081 } };
+        ff_entry_inner(scan, 0x07, 0x1A, 3, wi, 1);
+        static const uint64_t spans[] = {12345, 50003};
+        for (unsigned k = 0; k < sizeof spans / sizeof *spans; k++) {
+            char what[64]; snprintf(what, sizeof what, "scan with its inner loop, deadline +%llu",
+                                    (unsigned long long)spans[k]);
+            g_ff.span = spans[k];
+            ff_case(what, scan, sizeof scan, spans[k] < 20000 ? 2 : 1);
+        }
+        g_ff.span = 50000;
+        ff_entry(scan, sizeof scan, 3, w, 2); }
       /* A runnable slot ends the scan at the exit, skipped or not. */
       g_ff_pokes[3].v = 0x04;
       ff_case("scan, runnable slot", scan, sizeof scan, 0);
