@@ -328,6 +328,34 @@ static struct {
     BridgeCycle cycles[kBridgeCycleMax];
 } s_last_insn;
 
+/* An interpreted step's s_last_insn, kept for the idle fast-forward: a skipped
+ * step hands it to the beam walk, so a line's HDMA that starts inside the
+ * step lands on the bus cycle it would have (bridge_hdma_edge). n == 0: the
+ * step left none (its cycles were not all reported). */
+typedef struct IdleInsnTl {
+    uint8_t n;
+    uint32_t next_pc;
+    BridgeCycle cycles[kBridgeCycleMax];
+} IdleInsnTl;
+static IdleInsnTl s_idle_tl[64];   /* by step, as the interpreter's cost ring */
+
+static inline void idle_tl_record(IdleInsnTl *t) {
+    t->n = s_last_insn.valid ? (uint8_t)s_last_insn.n : 0;
+    if (t->n) {
+        t->next_pc = s_last_insn.next_pc;
+        memcpy(t->cycles, s_last_insn.cycles, t->n * sizeof *t->cycles);
+    }
+}
+/* Before a skipped step's beam walk: the step as the interpreter left it. */
+static inline void idle_tl_restore(const IdleInsnTl *t, uint64_t start) {
+    s_last_insn.valid = t && t->n;
+    if (!s_last_insn.valid) return;
+    s_last_insn.start = start;
+    s_last_insn.next_pc = t->next_pc;
+    s_last_insn.n = t->n;
+    memcpy(s_last_insn.cycles, t->cycles, t->n * sizeof *t->cycles);
+}
+
 /* The clock of a step boundary `offset` clocks into the instruction that
  * started at `i0`, after the refresh stall a check there starts (once). */
 static uint64_t bridge_step_clock(uint64_t i0, uint32_t offset, uint64_t refresh, uint64_t *shift) {
@@ -1422,6 +1450,7 @@ static struct {
     uint8_t cyc[SCAN_TRACK_MAX];
     uint32_t master[SCAN_TRACK_MAX];
     uint8_t progress[SCAN_TRACK_MAX];
+    IdleInsnTl tl[SCAN_TRACK_MAX];
     uint64_t step_write_epoch, step_dynamic_epoch;   /* at the step's start */
 } s_scan_track;
 
@@ -1517,6 +1546,9 @@ typedef struct IdleLoopCost {
      * cache counts): the interpreter flushes the APU after it. */
     uint8_t progress[IDLE_FF_MAX_STEPS];
     int any_progress;
+    /* Each step's bus cycles as last interpreted, or NULL (the compiled tier,
+     * which places a line's HDMA at its own boundaries). */
+    const IdleInsnTl *tl[IDLE_FF_MAX_STEPS];
     uint64_t iter_cycles, iter_master;
 } IdleLoopCost;
 /* Set by a scan-loop skip whose pass makes progress: the interpreter's
@@ -1640,6 +1672,22 @@ static uint64_t idle_loop_limit(const CpuState *cpu, int *hdma_out) {
 #define IDLE_FF_HDMA_STALL_MAX 1024u
 #define IDLE_FF_SHORT_LINE 1360u
 
+/* A skipped step about to walk the beam: first walk it to the step's start,
+ * where the interpreter left it after the step before (no stall point lies
+ * between: that step would have walked it), so the step's own walk reads the
+ * beam (the next refresh point among them) from the same place; then the
+ * step's cycles, for a line's HDMA that starts inside it. The compiled tier
+ * (no cycles: `tl` NULL) walks only where it did. */
+static void idle_ff_step_start(CpuState *cpu, const IdleInsnTl *tl, uint64_t start) {
+    if (tl && g_snes && g_snes->beamMasterLast < start) {
+        const uint64_t now = cpu->master_cycles;
+        cpu->coprocessor_master_cycles = start;
+        snes_sync_master_clock(g_snes, start);
+        cpu->coprocessor_master_cycles = now;
+    }
+    idle_tl_restore(tl, start);
+}
+
 /* Charge whole iterations of `c` while every instruction boundary of the
  * iteration, and of `s_idle_ff_margin` more, stays before `limit`: per step
  * the cycles, the master clocks, the refresh stall and the APU's pending time
@@ -1684,10 +1732,15 @@ static uint64_t idle_loop_charge(CpuState *cpu, const IdleLoopCost *c,
             need += stall_room;
         if (cpu->master_cycles + need >= limit) break;
         for (int i = 0; i < c->n; i++) {
+            const uint64_t step_start = cpu->master_cycles;
+            int restored = 0;
+#define IDLE_TL_RESTORE() \
+            do { if (!restored) { idle_ff_step_start(cpu, c->tl[i], step_start); restored = 1; } } while (0)
             BRIDGE_CHARGE_REPLAYED(cpu, c->cyc[i]);
             cpu->master_cycles += c->master[i];
             snes_refresh_charge();
             if (cpu->master_cycles >= stall_at) {
+                IDLE_TL_RESTORE();
                 cpu->coprocessor_master_cycles = cpu->master_cycles;
                 snes_sync_master_clock(g_snes, cpu->master_cycles);
                 stall_at = snes_next_beam_stall(g_snes);
@@ -1695,6 +1748,7 @@ static uint64_t idle_loop_charge(CpuState *cpu, const IdleLoopCost *c,
             if (apu_pending) {
                 s_apu_pending_master += c->master[i];
                 if (s_apu_pending_master >= bridge_bounce_flush_thresh()) {
+                    IDLE_TL_RESTORE();
                     cpu->coprocessor_master_cycles = cpu->master_cycles;
                     snes_sync_master_clock(g_snes, cpu->master_cycles);
                     bridge_apu_flush(cpu);
@@ -1702,6 +1756,7 @@ static uint64_t idle_loop_charge(CpuState *cpu, const IdleLoopCost *c,
                 }
             }
             if (c->progress[i]) {   /* the interpreter's progress checkpoint */
+                IDLE_TL_RESTORE();
                 cpu->coprocessor_master_cycles = cpu->master_cycles;
                 snes_sync_master_clock(g_snes, cpu->master_cycles);
                 bridge_apu_flush(cpu);
@@ -1709,7 +1764,9 @@ static uint64_t idle_loop_charge(CpuState *cpu, const IdleLoopCost *c,
             }
         }
         n++;
+#undef IDLE_TL_RESTORE
     }
+    s_last_insn.valid = false;   /* the next step starts its own */
     if (n) {
         cpu->coprocessor_master_cycles = cpu->master_cycles;
         snes_sync_master_clock(g_snes, cpu->master_cycles);
@@ -1877,6 +1934,7 @@ static long bridge_idle_ff_scan(CpuState *cpu, const Interp816 *in, uint32_t pc,
                 pass = 0;
             c.cyc[j] = s_scan_track.cyc[j];
             c.master[j] = s_scan_track.master[j];
+            c.tl[j] = &s_scan_track.tl[j];
             c.progress[j] = s_scan_track.progress[j];
             c.any_progress |= c.progress[j];
             c.iter_cycles += c.cyc[j];
@@ -1947,6 +2005,7 @@ static inline void scan_track_cost(uint8_t cyc, uint64_t master) {
     }
     s_scan_track.cyc[k] = cyc;
     s_scan_track.master[k] = (uint32_t)master;
+    idle_tl_record(&s_scan_track.tl[k]);
     s_scan_track.progress[k] =
         s_scan_track.step_write_epoch != g_interp_bridge_write_epoch ||
         s_scan_track.step_dynamic_epoch != s_interp_dynamic_progress_epoch;
@@ -2019,6 +2078,7 @@ static long bridge_idle_ff_interp(CpuState *cpu, const Interp816 *in,
                 same = 0;
             else if (s_idle_poll_count && bridge_is_idle_poll(at))
                 same = 0;
+            c.tl[j] = &s_idle_tl[(steps - period + j) & 63];
         }
         if (!same) continue;
         int hdma = 0;
@@ -4821,6 +4881,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
 #endif
             }
             idle_cost[steps & 63].master = _master;
+            if (s_idle_loops && idle_ff_on()) idle_tl_record(&s_idle_tl[steps & 63]);
             idle_cost[steps & 63].step = steps;
             idle_cost[steps & 63].cyc = (uint8_t)_cyc;
             idle_cost[steps & 63].open_bus = cpu->open_bus;

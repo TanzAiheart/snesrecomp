@@ -456,7 +456,7 @@ AOT block-charge probe (2026-08-31): env SNESRECOMP_AOTBLK="lo-hi" (frame window
 
 - Description from: comment elsewhere in the file, [runner/src/cpu_trace.c:1246](../runner/src/cpu_trace.c#L1246)
 - Read as: `const char *_e = getenv("SNESRECOMP_AOTBLK");`
-- Read at: [runner/src/cpu_trace.c:1255](../runner/src/cpu_trace.c#L1255), [runner/src/snes/interp_bridge.c:3582](../runner/src/snes/interp_bridge.c#L3582)
+- Read at: [runner/src/cpu_trace.c:1255](../runner/src/cpu_trace.c#L1255), [runner/src/snes/interp_bridge.c:3642](../runner/src/snes/interp_bridge.c#L3642)
 - Mentioned in: [docs/REGION_PACED_TIMING.md](../docs/REGION_PACED_TIMING.md)
 
 ### `SNESRECOMP_AOT_PROF`
@@ -490,9 +490,9 @@ SNESRECOMP_AOT_PROF_TO=\<n>: last frame (inclusive) the AOT profiler counts; def
 
 Compiled resume (generate --aot-resume; SNESRECOMP_AOT_RESUME=0 at run time turns it off). A deadline unwinds every compiled frame of the bounce it hits, and the scheduler used to interpret the rest of each: the suspended routine and, after its RTS, its callers, until the next call bounced. Instead the unwind records each abandoned frame (innermost last): the S at which it continues and its own entry S and return ...
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2457](../runner/src/snes/interp_bridge.c#L2457)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2517](../runner/src/snes/interp_bridge.c#L2517)
 - Read as: `const char *e = getenv("SNESRECOMP_AOT_RESUME");`
-- Read at: [runner/src/snes/interp_bridge.c:2539](../runner/src/snes/interp_bridge.c#L2539)
+- Read at: [runner/src/snes/interp_bridge.c:2599](../runner/src/snes/interp_bridge.c#L2599)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
 ### `SNESRECOMP_APURAM_TRACE_FILE`
@@ -624,9 +624,9 @@ SNESRECOMP_BOUNDARY_RING_ENTRIES=\<n>: boundary-audit ring size, 2^14..2^24, rou
 
 Env-gated diagnostic (SNESRECOMP_C2WATCH=1): log every interpreted opcode in the menu-blit range $C2:FC40-$C2:FF00 with the live mode bits and the instruction bytes AS THE RECOMP FETCHES THEM through the runtime mapping (cpu_read8). Decisive for the C2 AOT: runtime bytes vs static ROM at addr&0xFFFFF (SDD1 MMC) vs classic LoROM ((bank-0xC0)<<15 | (pc16-0x8000)), and the real entry/mx.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4573](../runner/src/snes/interp_bridge.c#L4573)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4633](../runner/src/snes/interp_bridge.c#L4633)
 - Read as: `if (s_c2w < 0) s_c2w = getenv("SNESRECOMP_C2WATCH") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:4582](../runner/src/snes/interp_bridge.c#L4582)
+- Read at: [runner/src/snes/interp_bridge.c:4642](../runner/src/snes/interp_bridge.c#L4642)
 
 ### `SNESRECOMP_CGRAM_15BIT`
 
@@ -675,9 +675,9 @@ SNESRECOMP_CX4_ROM=\<path>: Cx4 data ROM dump to cross-check the synthesized tab
 
 SNESRECOMP_CYC_WATCH's line with the start clock (the interpreter's `start=`). The hook runs with g_interp_bridge_pc_hook_aot set, so a coverage host can tell these calls from the interpreter's. The watch is read on the first call (-1 = not yet, 0 = off, 1 = on); until it is known to be off, calls take the cold path, which keeps the original order (the hook, then the watch).
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2669](../runner/src/snes/interp_bridge.c#L2669)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2729](../runner/src/snes/interp_bridge.c#L2729)
 - Read as: `const char *e = getenv("SNESRECOMP_CYC_WATCH");`
-- Read at: [runner/src/snes/interp_bridge.c:2685](../runner/src/snes/interp_bridge.c#L2685), [runner/src/snes/interp_bridge.c:4837](../runner/src/snes/interp_bridge.c#L4837)
+- Read at: [runner/src/snes/interp_bridge.c:2745](../runner/src/snes/interp_bridge.c#L2745), [runner/src/snes/interp_bridge.c:4898](../runner/src/snes/interp_bridge.c#L4898)
 - Mentioned in: [docs/PERFORMANCE.md](../docs/PERFORMANCE.md)
 
 ### `SNESRECOMP_DATA_DIR`
@@ -720,9 +720,9 @@ SNESRECOMP_DB_TRIP_TARGET=\<hex>: DB value whose first transition arms the DB tr
 
 SNESRECOMP_DEADLINE_DIAG=1: report why the bound is not firing. Every generated block polls the deadline, so a host that arms one and still hangs cannot tell whether the deadline was never reached or one of the two depth guards is zero -- the guards are file-static and invisible from outside. Rate-limited to a handful of lines.
 
-- Description from: comment above the reading function, [runner/src/snes/interp_bridge.c:2704](../runner/src/snes/interp_bridge.c#L2704)
+- Description from: comment above the reading function, [runner/src/snes/interp_bridge.c:2764](../runner/src/snes/interp_bridge.c#L2764)
 - Read as: `if (diag_n < 0) diag_n = getenv("SNESRECOMP_DEADLINE_DIAG") ? 0 : 1000;`
-- Read at: [runner/src/snes/interp_bridge.c:2712](../runner/src/snes/interp_bridge.c#L2712), [runner/src/snes/interp_bridge.c:2730](../runner/src/snes/interp_bridge.c#L2730)
+- Read at: [runner/src/snes/interp_bridge.c:2772](../runner/src/snes/interp_bridge.c#L2772), [runner/src/snes/interp_bridge.c:2790](../runner/src/snes/interp_bridge.c#L2790)
 
 ### `SNESRECOMP_DEBUG_PORT`
 
@@ -1240,46 +1240,46 @@ SNESRECOMP_HV_LOG (set): log each H/V counter latch ([hv] h clock, v, h dot, mas
 
 Focused bridge trace: SNESRECOMP_IBRWATCH="lo-hi" (hex pc24). When the bridge entry_pc24 is in range, log every call/ret with sp + the AOT-bounce return value, to localize a tail-dispatch over-pop step by step.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3409](../runner/src/snes/interp_bridge.c#L3409)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3469](../runner/src/snes/interp_bridge.c#L3469)
 - Read as: `const char *_e = getenv("SNESRECOMP_IBRWATCH");`
-- Read at: [runner/src/snes/interp_bridge.c:3421](../runner/src/snes/interp_bridge.c#L3421)
+- Read at: [runner/src/snes/interp_bridge.c:3481](../runner/src/snes/interp_bridge.c#L3481)
 - Mentioned in: [docs/validation/bringup-history.md](../docs/validation/bringup-history.md)
 
 ### `SNESRECOMP_IBRWATCH_FRAME`
 
 SNESRECOMP_IBRWATCH_FRAME optionally restricts it to one host frame.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3412](../runner/src/snes/interp_bridge.c#L3412)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3472](../runner/src/snes/interp_bridge.c#L3472)
 - Values (inferred from the read): number
 - Read as: `const char *_f = getenv("SNESRECOMP_IBRWATCH_FRAME");`
-- Read at: [runner/src/snes/interp_bridge.c:3422](../runner/src/snes/interp_bridge.c#L3422)
+- Read at: [runner/src/snes/interp_bridge.c:3482](../runner/src/snes/interp_bridge.c#L3482)
 
 ### `SNESRECOMP_IDLE_FF`
 
 Opt-in (interp_bridge.h): SNESRECOMP_IDLE_FF overrides either way.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:1428](../runner/src/snes/interp_bridge.c#L1428)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:1457](../runner/src/snes/interp_bridge.c#L1457)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_IDLE_FF");`
-- Read at: [runner/src/snes/interp_bridge.c:1434](../runner/src/snes/interp_bridge.c#L1434)
+- Read at: [runner/src/snes/interp_bridge.c:1463](../runner/src/snes/interp_bridge.c#L1463)
 - Mentioned in: [docs/IDLE_POLL.md](../docs/IDLE_POLL.md), [docs/PERFORMANCE.md](../docs/PERFORMANCE.md)
 
 ### `SNESRECOMP_INTERP_DTRACE`
 
 SNESRECOMP_INTERP_DTRACE (set): log every interpreted instruction that changes the direct page register ([interp_d] frame, pc, op, D, S).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3440](../runner/src/snes/interp_bridge.c#L3440)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3500](../runner/src/snes/interp_bridge.c#L3500)
 - Read as: `dtrace = getenv("SNESRECOMP_INTERP_DTRACE") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:3441](../runner/src/snes/interp_bridge.c#L3441)
+- Read at: [runner/src/snes/interp_bridge.c:3501](../runner/src/snes/interp_bridge.c#L3501)
 
 ### `SNESRECOMP_INTERP_MS_PROF`
 
 SNESRECOMP_INTERP_MS_PROF=1: add host milliseconds per sampled PC to the interpreter histogram (SNESRECOMP_INTERP_PROFILE builds).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3543](../runner/src/snes/interp_bridge.c#L3543)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3603](../runner/src/snes/interp_bridge.c#L3603)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (_it_on < 0) { const char *_e = getenv("SNESRECOMP_INTERP_MS_PROF");`
-- Read at: [runner/src/snes/interp_bridge.c:3544](../runner/src/snes/interp_bridge.c#L3544)
+- Read at: [runner/src/snes/interp_bridge.c:3604](../runner/src/snes/interp_bridge.c#L3604)
 
 ### `SNESRECOMP_INTERP_NOAPU`
 
@@ -1302,53 +1302,53 @@ Dump the opcode-cost histogram (SNESRECOMP_INTERP_OPCODE_HIST) sorted by total h
 
 SNESRECOMP_INTERP_PCTRACE=N: print the PC every N steps. For the case the bail-time trace cannot reach -- a run that never bails and never returns, where the question is simply "where is it".
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3566](../runner/src/snes/interp_bridge.c#L3566)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3626](../runner/src/snes/interp_bridge.c#L3626)
 - Values (inferred from the read): number
 - Read as: `if (pct < 0) { const char *e = getenv("SNESRECOMP_INTERP_PCTRACE");`
-- Read at: [runner/src/snes/interp_bridge.c:3570](../runner/src/snes/interp_bridge.c#L3570)
+- Read at: [runner/src/snes/interp_bridge.c:3630](../runner/src/snes/interp_bridge.c#L3630)
 
 ### `SNESRECOMP_INTERP_PROFILE_END`
 
 SNESRECOMP_INTERP_PROFILE_END=\<frame>: last frame counted by the per-PC interpreter histogram (SNESRECOMP_INTERP_PROFILE builds); default all.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3338](../runner/src/snes/interp_bridge.c#L3338)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3398](../runner/src/snes/interp_bridge.c#L3398)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_INTERP_PROFILE_END");`
-- Read at: [runner/src/snes/interp_bridge.c:3339](../runner/src/snes/interp_bridge.c#L3339)
+- Read at: [runner/src/snes/interp_bridge.c:3399](../runner/src/snes/interp_bridge.c#L3399)
 
 ### `SNESRECOMP_INTERP_PROFILE_START`
 
 SNESRECOMP_INTERP_PROFILE_START=\<frame>: first frame counted by the per-PC interpreter histogram (SNESRECOMP_INTERP_PROFILE builds); default all.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3336](../runner/src/snes/interp_bridge.c#L3336)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3396](../runner/src/snes/interp_bridge.c#L3396)
 - Read as: `const char *s = getenv("SNESRECOMP_INTERP_PROFILE_START");`
-- Read at: [runner/src/snes/interp_bridge.c:3337](../runner/src/snes/interp_bridge.c#L3337)
+- Read at: [runner/src/snes/interp_bridge.c:3397](../runner/src/snes/interp_bridge.c#L3397)
 
 ### `SNESRECOMP_INTERP_RATE_LOG`
 
 SNESRECOMP_INTERP_RATE_LOG (set): log host time per 8192 interpreted steps ([rate] ns/step) (SNESRECOMP_INTERP_PROFILE builds).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4503](../runner/src/snes/interp_bridge.c#L4503)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4563](../runner/src/snes/interp_bridge.c#L4563)
 - Read as: `if (_rl_on < 0) _rl_on = getenv("SNESRECOMP_INTERP_RATE_LOG") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:4504](../runner/src/snes/interp_bridge.c#L4504)
+- Read at: [runner/src/snes/interp_bridge.c:4564](../runner/src/snes/interp_bridge.c#L4564)
 
 ### `SNESRECOMP_INTERP_STEP_CAP`
 
 SNESRECOMP_INTERP_STEP_CAP=N: max interpreter steps per uninterrupted run before it bails (default 2000000, minimum 1000).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:2986](../runner/src/snes/interp_bridge.c#L2986)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3046](../runner/src/snes/interp_bridge.c#L3046)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_INTERP_STEP_CAP");`
-- Read at: [runner/src/snes/interp_bridge.c:2987](../runner/src/snes/interp_bridge.c#L2987)
-- Set at: [tests/interp816/bridge_test.c:1695](../tests/interp816/bridge_test.c#L1695), [tests/interp816/bridge_test.c:1697](../tests/interp816/bridge_test.c#L1697)
+- Read at: [runner/src/snes/interp_bridge.c:3047](../runner/src/snes/interp_bridge.c#L3047)
+- Set at: [tests/interp816/bridge_test.c:1726](../tests/interp816/bridge_test.c#L1726), [tests/interp816/bridge_test.c:1728](../tests/interp816/bridge_test.c#L1728)
 
 ### `SNESRECOMP_INTERP_TRACE`
 
 Opt-in diagnostic (SNESRECOMP_INTERP_TRACE=1): on a step-cap BAIL, dump the entry path + the loop the interpreter was stuck in, so we can classify a bail as hardware-wait spin vs wrong-target vs mis-decode. Off by default.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2994](../runner/src/snes/interp_bridge.c#L2994)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3054](../runner/src/snes/interp_bridge.c#L3054)
 - Read as: `if (v < 0) v = getenv("SNESRECOMP_INTERP_TRACE") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:3000](../runner/src/snes/interp_bridge.c#L3000)
+- Read at: [runner/src/snes/interp_bridge.c:3060](../runner/src/snes/interp_bridge.c#L3060)
 
 ### `SNESRECOMP_LAGSTAT`
 
@@ -1393,29 +1393,29 @@ Env override SNESRECOMP_LLE_APU_FLUSH_THRESH is a diagnostic lever: 0 restores t
 
 Env SNESRECOMP_LLE_BOUNCE overrides; the build default comes from SNESRECOMP_LLE_BOUNCE_DEFAULT so an immature variant can ship interpret-everything while its cfg is enriched (Rockman X JP: its auto-discovered compiled bodies have never passed a fixes pass, and the bounced-vs-interpreted differential splits wholesale at cp2 — bounce stays off there until the tier-2 loop matures the cfg).
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2917](../runner/src/snes/interp_bridge.c#L2917)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2977](../runner/src/snes/interp_bridge.c#L2977)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_LLE_BOUNCE");`
-- Read at: [runner/src/snes/interp_bridge.c:2937](../runner/src/snes/interp_bridge.c#L2937)
+- Read at: [runner/src/snes/interp_bridge.c:2997](../runner/src/snes/interp_bridge.c#L2997)
 - Mentioned in: [docs/BENCHMARKING.md](../docs/BENCHMARKING.md), [docs/HLE_FUNC.md](../docs/HLE_FUNC.md), [docs/LLE_SCHEDULER.md](../docs/LLE_SCHEDULER.md), [docs/REGION_PACED_TIMING.md](../docs/REGION_PACED_TIMING.md), [docs/SD3_INTERP_CAP_TRIAGE.md](../docs/SD3_INTERP_CAP_TRIAGE.md)
 
 ### `SNESRECOMP_LLE_INTERP_TARGET`
 
 Target-scoped LLE differential: keep the rich scheduler/AOT bounce enabled globally while forcing one suspect call through the byte interpreter. Value is a hex PC24 (LoROM mirrors compare equal).
 
-- Description from: comment above the reading function, [runner/src/snes/interp_bridge.c:2943](../runner/src/snes/interp_bridge.c#L2943)
+- Description from: comment above the reading function, [runner/src/snes/interp_bridge.c:3003](../runner/src/snes/interp_bridge.c#L3003)
 - Values (inferred from the read): number
 - Read as: `const char *v = getenv("SNESRECOMP_LLE_INTERP_TARGET");`
-- Read at: [runner/src/snes/interp_bridge.c:2950](../runner/src/snes/interp_bridge.c#L2950)
+- Read at: [runner/src/snes/interp_bridge.c:3010](../runner/src/snes/interp_bridge.c#L3010)
 - Mentioned in: [docs/HLE_FUNC.md](../docs/HLE_FUNC.md)
 
 ### `SNESRECOMP_LLE_INTERP_TARGET_FILE`
 
 Lazy-load the SNESRECOMP_LLE_INTERP_TARGET_FILE set (idempotent). Shared by the interp->AOT bounce gate and the AOT body-entry guard (rtl_aot_node_denied), so the set is populated no matter which fires first.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2072](../runner/src/snes/interp_bridge.c#L2072)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2132](../runner/src/snes/interp_bridge.c#L2132)
 - Read as: `const char *fp = getenv("SNESRECOMP_LLE_INTERP_TARGET_FILE");`
-- Read at: [runner/src/snes/interp_bridge.c:2079](../runner/src/snes/interp_bridge.c#L2079), [runner/src/snes/interp_bridge.c:2540](../runner/src/snes/interp_bridge.c#L2540)
+- Read at: [runner/src/snes/interp_bridge.c:2139](../runner/src/snes/interp_bridge.c#L2139), [runner/src/snes/interp_bridge.c:2600](../runner/src/snes/interp_bridge.c#L2600)
 
 ### `SNESRECOMP_LUA_PAUSED`
 
@@ -1483,28 +1483,28 @@ SNESRECOMP_NATIVE_PACE_STAT: one stderr line per 60 fields, and a total.
 
 SNESRECOMP_NO_D9FF=1: disable the interpreter fast path for the LDA $D9 / BEQ work-wait loop at $C0:84B2 (same timing, less dispatch). Default on.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3512](../runner/src/snes/interp_bridge.c#L3512)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3572](../runner/src/snes/interp_bridge.c#L3572)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_e = getenv("SNESRECOMP_NO_D9FF");`
-- Read at: [runner/src/snes/interp_bridge.c:3513](../runner/src/snes/interp_bridge.c#L3513)
+- Read at: [runner/src/snes/interp_bridge.c:3573](../runner/src/snes/interp_bridge.c#L3573)
 
 ### `SNESRECOMP_NO_POLLGATE`
 
 SNESRECOMP_NO_POLLGATE=1 disables the shape recognizers for diagnostics. The reads happen outside the bus-timing window (s_interp_bus_timing_active), so they never contributed to master_cycles.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3505](../runner/src/snes/interp_bridge.c#L3505)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3565](../runner/src/snes/interp_bridge.c#L3565)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_e = getenv("SNESRECOMP_NO_POLLGATE");`
-- Read at: [runner/src/snes/interp_bridge.c:3517](../runner/src/snes/interp_bridge.c#L3517)
+- Read at: [runner/src/snes/interp_bridge.c:3577](../runner/src/snes/interp_bridge.c#L3577)
 
 ### `SNESRECOMP_NO_VBLANK_FF`
 
 SNESRECOMP_NO_VBLANK_FF=1: disable fast-forwarding the beam through recognized $4212 vblank-wait spin loops.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3811](../runner/src/snes/interp_bridge.c#L3811)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3871](../runner/src/snes/interp_bridge.c#L3871)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_e = getenv("SNESRECOMP_NO_VBLANK_FF");`
-- Read at: [runner/src/snes/interp_bridge.c:3812](../runner/src/snes/interp_bridge.c#L3812)
+- Read at: [runner/src/snes/interp_bridge.c:3872](../runner/src/snes/interp_bridge.c#L3872)
 
 ### `SNESRECOMP_OFFRAILS_STDERR`
 
@@ -1707,9 +1707,9 @@ DRAM refresh points (SNESRECOMP_REFRESH_AT_BEAM; default: on with the master-clo
 
 SNESRECOMP_REGWRITE_DIAG=1: announce every hardware-register write BEFORE it is issued. For a bus access that does not return, the last line printed names the register that blocked.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:571](../runner/src/snes/interp_bridge.c#L571)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:599](../runner/src/snes/interp_bridge.c#L599)
 - Read as: `if (rwd < 0) rwd = getenv("SNESRECOMP_REGWRITE_DIAG") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:575](../runner/src/snes/interp_bridge.c#L575), [runner/src/snes/interp_bridge.c:602](../runner/src/snes/interp_bridge.c#L602)
+- Read at: [runner/src/snes/interp_bridge.c:603](../runner/src/snes/interp_bridge.c#L603), [runner/src/snes/interp_bridge.c:630](../runner/src/snes/interp_bridge.c#L630)
 
 ### `SNESRECOMP_REG_TRACE`
 
@@ -1997,7 +1997,7 @@ SNESRECOMP_TIER2: fallback for SNESRECOMP_TIER2_CAPTURE when unset; 1/true/on/ye
 - Values (inferred from the read): values `0`
 - Read as: `v = getenv("SNESRECOMP_TIER2_JOURNAL");`
 - Read at: [runner/src/snes/tier2_capture.c:86](../runner/src/snes/tier2_capture.c#L86), [runner/src/snes/tier2_capture.c:251](../runner/src/snes/tier2_capture.c#L251), [runner/src/desktop/coverage_bundle.c:83](../runner/src/desktop/coverage_bundle.c#L83)
-- Set at: [tests/interp816/bridge_test.c:1686](../tests/interp816/bridge_test.c#L1686), [tests/interp816/bridge_test.c:1688](../tests/interp816/bridge_test.c#L1688), [tests/v2/test_mod_hook.py:664](../tests/v2/test_mod_hook.py#L664)
+- Set at: [tests/interp816/bridge_test.c:1717](../tests/interp816/bridge_test.c#L1717), [tests/interp816/bridge_test.c:1719](../tests/interp816/bridge_test.c#L1719), [tests/v2/test_mod_hook.py:664](../tests/v2/test_mod_hook.py#L664)
 - Mentioned in: [docs/COVERAGE_FEEDBACK.md](../docs/COVERAGE_FEEDBACK.md)
 
 ### `SNESRECOMP_TIER2_MANIFEST`
@@ -2013,10 +2013,10 @@ Explicit output names otherwise overwrite the last session's exclusive costs on 
 
 SNESRECOMP_TIER2_VERBOSE=1: print the path of the per-run tier-2 coverage manifest when it is written.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6214](../runner/src/snes/interp_bridge.c#L6214)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6275](../runner/src/snes/interp_bridge.c#L6275)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *value = getenv("SNESRECOMP_TIER2_VERBOSE");`
-- Read at: [runner/src/snes/interp_bridge.c:6215](../runner/src/snes/interp_bridge.c#L6215)
+- Read at: [runner/src/snes/interp_bridge.c:6276](../runner/src/snes/interp_bridge.c#L6276)
 
 ### `SNESRECOMP_TIMING_HORIZON`
 
@@ -2048,9 +2048,9 @@ SNESRECOMP_TRAP_ANCESTOR_FRAMES=\<lo>-\<hi>: limit SNESRECOMP_TRAP_ANCESTOR fram
 
 DIAGNOSTIC (SNESRECOMP_TRAP_BADPB=1): the interpreter must never step into a program bank this cartridge does not have. For a LoROM image the valid exec banks are $00-$3F, their $80-$BF mirrors, and WRAM $7E/$7F; a PB in $40-$7D or $C0-$FF means a control transfer handed us a corrupted target (e.g. an RTL that popped a garbage return-frame bank byte).
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4613](../runner/src/snes/interp_bridge.c#L4613)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4673](../runner/src/snes/interp_bridge.c#L4673)
 - Read as: `if (_tbp < 0) _tbp = getenv("SNESRECOMP_TRAP_BADPB") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:4623](../runner/src/snes/interp_bridge.c#L4623)
+- Read at: [runner/src/snes/interp_bridge.c:4683](../runner/src/snes/interp_bridge.c#L4683)
 
 ### `SNESRECOMP_TRAP_NLR`
 
@@ -2073,18 +2073,18 @@ DIAGNOSTIC (SNESRECOMP_TRAP_RTS=\<hex pc24>): real-time stderr dump of ONE RTS/R
 
 DIAGNOSTIC (SNESRECOMP_TRAP_YIELD=\<lo>-\<hi> hex pc24 range): print every LLE yield unwind whose resume PC falls in the range, with the live guest S and the function that yielded. A yield mid-body returns the unwind sentinel, which every caller propagates as `return _r - 1` — so a yield deep in a call chain makes each ancestor exit without its epilogue.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2798](../runner/src/snes/interp_bridge.c#L2798)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2858](../runner/src/snes/interp_bridge.c#L2858)
 - Read as: `const char *e = getenv("SNESRECOMP_TRAP_YIELD");`
-- Read at: [runner/src/snes/interp_bridge.c:2809](../runner/src/snes/interp_bridge.c#L2809)
+- Read at: [runner/src/snes/interp_bridge.c:2869](../runner/src/snes/interp_bridge.c#L2869)
 
 ### `SNESRECOMP_VFF_LOG`
 
 SNESRECOMP_VFF_LOG=1: log each arrival at a recognized $4212 vblank-wait spin ([VFF] frame, pc, master clock, beam position).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3814](../runner/src/snes/interp_bridge.c#L3814)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3874](../runner/src/snes/interp_bridge.c#L3874)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_l = getenv("SNESRECOMP_VFF_LOG");`
-- Read at: [runner/src/snes/interp_bridge.c:3815](../runner/src/snes/interp_bridge.c#L3815)
+- Read at: [runner/src/snes/interp_bridge.c:3875](../runner/src/snes/interp_bridge.c#L3875)
 
 ### `SNESRECOMP_VRAM_RING_ENTRIES`
 
@@ -2141,10 +2141,10 @@ SNESRECOMP_WLOG_FUNC_PREFIX overrides the historical "vram_payload_handler_M" de
 
 SNESRECOMP_WLOG_INTERP_TARGET=\<hex pc24>: interpreted function whose writes go to the SNESRECOMP_WLOG write log (default BB8CB5).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5876](../runner/src/snes/interp_bridge.c#L5876)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5937](../runner/src/snes/interp_bridge.c#L5937)
 - Values (inferred from the read): number
 - Read as: `const char *wlog_target_env = getenv("SNESRECOMP_WLOG_INTERP_TARGET");`
-- Read at: [runner/src/snes/interp_bridge.c:5877](../runner/src/snes/interp_bridge.c#L5877)
+- Read at: [runner/src/snes/interp_bridge.c:5938](../runner/src/snes/interp_bridge.c#L5938)
 
 ### `SNESRECOMP_WLOG_MAXCALLS`
 
@@ -2161,7 +2161,7 @@ SNESRECOMP_WLOG_STATE: when set, each SNESRECOMP_WLOG_ADDR line also records CPU
 
 - Description from: comment above the read, [runner/src/cpu_state.c:168](../runner/src/cpu_state.c#L168)
 - Read as: `g_wlog_addr_state = getenv("SNESRECOMP_WLOG_STATE") != NULL;`
-- Read at: [runner/src/cpu_state.c:169](../runner/src/cpu_state.c#L169), [runner/src/snes/interp_bridge.c:3398](../runner/src/snes/interp_bridge.c#L3398)
+- Read at: [runner/src/cpu_state.c:169](../runner/src/cpu_state.c#L169), [runner/src/snes/interp_bridge.c:3458](../runner/src/snes/interp_bridge.c#L3458)
 
 ### `SNESRECOMP_WRAM_TRACE_FILE`
 
@@ -2299,25 +2299,25 @@ SNESRECOMP_WS_YLOG=1: log widescreen margin vertical-shift estimates and the app
 
 Focused mode-switch trace (SNESRECOMP_XCE_TRACE=1): every interpreted XCE with pc/frame/e-before — localizes which guest routine leaves the frame in emulation mode when an A/B run splits on the E flag.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4541](../runner/src/snes/interp_bridge.c#L4541)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4601](../runner/src/snes/interp_bridge.c#L4601)
 - Read as: `if (_xt < 0) _xt = getenv("SNESRECOMP_XCE_TRACE") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:4546](../runner/src/snes/interp_bridge.c#L4546)
+- Read at: [runner/src/snes/interp_bridge.c:4606](../runner/src/snes/interp_bridge.c#L4606)
 
 ### `SNESRECOMP_YIELD_DIAG`
 
 SNESRECOMP_YIELD_DIAG (set): log the interpreter spinning in a yield-flag wait loop without the wanted flag ([yield_diag] pc, flag, regs), up to 64 lines.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:566](../runner/src/snes/interp_bridge.c#L566)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:594](../runner/src/snes/interp_bridge.c#L594)
 - Read as: `if (v < 0) v = getenv("SNESRECOMP_YIELD_DIAG") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:567](../runner/src/snes/interp_bridge.c#L567)
+- Read at: [runner/src/snes/interp_bridge.c:595](../runner/src/snes/interp_bridge.c#L595)
 
 ### `SNESRECOMP_YIELD_STACK_DIAG`
 
 SNESRECOMP_YIELD_STACK_DIAG (set): from frame 5390 on, log each consumed yield unwind ([yield_stack] bounce target, SP before/after, resume PC).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5057](../runner/src/snes/interp_bridge.c#L5057)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5118](../runner/src/snes/interp_bridge.c#L5118)
 - Read as: `s_yield_stack_diag = getenv("SNESRECOMP_YIELD_STACK_DIAG") != NULL;`
-- Read at: [runner/src/snes/interp_bridge.c:5058](../runner/src/snes/interp_bridge.c#L5058)
+- Read at: [runner/src/snes/interp_bridge.c:5119](../runner/src/snes/interp_bridge.c#L5119)
 
 ### `SNES_COSIM_ACCURATE_APU`
 

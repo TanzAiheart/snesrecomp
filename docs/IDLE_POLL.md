@@ -248,7 +248,13 @@ While any channel runs HDMA, the skip walks the beam at the first step
 boundary at or past each point where the walk can stall the CPU
 (`snes_next_beam_stall`: a visible line's HDMA point or the next field's
 start), as the interpreter walks it after every opcode, so the stall is
-charged at the same boundary. HDMA can reach memory a wait loop reads only
+charged at the same boundary. The interpreter places a line's HDMA on the bus
+cycle inside the instruction where it takes the bus (`bridge_hdma_edge`), so
+an interpreted skip hands the walk the step's own cycles, recorded when it
+last ran, and first walks the beam to the step's start, where the
+interpreter had it: the placement reads the next refresh point from the
+beam. (Without both, Chrono Trigger's `$C0EC71` wait came out 2 to 6 clocks
+late per line with the fast-forward on.) HDMA can reach memory a wait loop reads only
 through the WRAM port, which is refused (guard 6). Iterations are charged
 only while the clock plus `margin + 1` iterations (each with one refresh
 stall) stays before the limit; `margin` is 1. When an HDMA point falls in
@@ -303,7 +309,7 @@ stalls, APU flushes and APU time, and memory:
 | step cap before the deadline | identical step-cap exit |
 | 16-bit read, D.l != 0, abs,X crossing a page into ROM | identical |
 | margin 0 | identical |
-| slices to each refresh point up to an event; with an H-IRQ; with an HDMA stall; HDMA on every line (18, 120, 466 clocks, three phases), alone, with an H-IRQ, to one deadline | identical, skipped across the slice deadlines, a few steps interpreted in all (the APU gets the same time in fewer flushes: each slice exit flushes) |
+| slices to each refresh point up to an event; with an H-IRQ; with an HDMA stall; HDMA on every line (18, 120, 466 clocks, three phases), alone, with an H-IRQ, to one deadline; HDMA on every line placed inside the instruction, refresh read from the beam (four phases) | identical, skipped across the slice deadlines, a few steps interpreted in all (the APU gets the same time in fewer flushes: each slice exit flushes) |
 | margin -1 (a skip may end past the limit) | must differ, at four deadlines and at an IRQ latch |
 | APU port read, high-WRAM-only poll, store in the body | identical, nothing skipped |
 | other bytes or widths at the head, a model that disagrees | nothing skipped; mismatch counted |

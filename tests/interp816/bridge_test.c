@@ -311,10 +311,22 @@ uint64_t snes_next_beam_point(const Snes *snes) { (void)snes; return g_test_stal
 uint64_t snes_next_beam_stall(const Snes *snes) { (void)snes; return g_test_stall_at; }
 /* DRAM refresh at the beam (snes.c): one refresh point, or none. */
 static uint64_t g_test_refresh_point = UINT64_MAX;
-bool snes_refresh_at_beam(void) { return g_test_refresh_point != UINT64_MAX; }
-uint64_t snes_next_refresh(const Snes *snes, uint64_t after) {
-    (void)snes; return g_test_refresh_point > after ? g_test_refresh_point : UINT64_MAX;
+/* Or, S30: refresh points read from the beam as last walked, as the runtime's
+ * prediction extrapolates them; a walk left behind gives an earlier point. */
+static int g_test_refresh_from_beam;
+bool snes_refresh_at_beam(void) {
+    return g_test_refresh_point != UINT64_MAX || g_test_refresh_from_beam;
 }
+static uint64_t test_next_refresh(uint64_t t);
+uint64_t snes_next_refresh(const Snes *snes, uint64_t after) {
+    if (g_test_refresh_from_beam)
+        return test_next_refresh(snes->beamMasterLast < after ? snes->beamMasterLast : after);
+    return g_test_refresh_point > after ? g_test_refresh_point : UINT64_MAX;
+}
+/* S30: a per-line stall that also depends on where in the instruction that
+ * ran the line's HDMA takes the bus (g_snes_hdma_edge_hook), as the runtime's
+ * does: the clocks from the request to that start, and the preempted cycle. */
+static int g_test_stall_edge;
 /* S32: on the first sync after an instruction, ask the bridge where a line's
  * HDMA requested at each of these clocks would take the bus. */
 bool (*g_snes_hdma_edge_hook)(uint64_t trigger, uint64_t *start, uint32_t *preempted);
@@ -330,6 +342,11 @@ void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
         g_hdma_probe_n = 0;
     }
     if (g_test_stall_period && master_clock >= g_test_stall_at) {
+        uint64_t edge_start = 0;
+        uint32_t edge_cycle = 0;
+        if (g_test_stall_edge && g_snes_hdma_edge_hook &&
+            g_snes_hdma_edge_hook(g_test_stall_at, &edge_start, &edge_cycle))
+            g_c.master_cycles += edge_start - g_test_stall_at + edge_cycle;
         g_c.master_cycles += g_test_stall_clocks;
         master_clock = g_c.master_cycles;
         g_test_hdma_stalls++;
@@ -1375,7 +1392,21 @@ static void idle_loop_ff_cases(void) {
           g_ff.span = spans[k];
           ff_case(what, wait_dp, sizeof wait_dp, 1);
       } }
+    /* ... where the HDMA lands inside the instruction that ran, and the
+     * refresh point that placement reads comes from the beam as last walked
+     * (Chrono Trigger's $C0EC71 wait, which a skip once left 2-6 clocks late
+     * per line: it placed the HDMA at the step's end, then read a stale
+     * beam). */
     g_ff.span = 50000;
+    g_test_stall_edge = 1; g_test_refresh_from_beam = 1;
+    { static const uint64_t at[] = {1104, 1105, 1107, 1110};
+      for (unsigned k = 0; k < sizeof at / sizeof *at; k++) {
+          char what[80]; snprintf(what, sizeof what, "HDMA inside an instruction every line at +%llu",
+                                  (unsigned long long)at[k]);
+          g_ff.hdma_stall = 18; g_ff.hdma_at = 1000 + at[k];
+          ff_case(what, wait_dp, sizeof wait_dp, 1);
+      } }
+    g_test_stall_edge = 0; g_test_refresh_from_beam = 0;
     g_ff.hdma_period = 0; g_ff.hdma_at = 0; g_ff.hdma_stall = 0; g_ff.event = 0;
 
     printf("[S30] scan loops: a task-slot scan that finds nothing to run\n");
