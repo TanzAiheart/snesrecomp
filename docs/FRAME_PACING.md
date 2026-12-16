@@ -96,6 +96,11 @@ presenter and the driver.
 - **The display must run faster than the game.** At a desktop refresh of
   about 60 Hz the host uses ordinary vsync (interval 1), which VRR also
   handles. The VRR range must include 60 Hz. Most do.
+- **The cable matters.** NVIDIA cards run a FreeSync ("G-Sync Compatible")
+  monitor only over DisplayPort, or over HDMI 2.1 with HDMI VRR. Over an
+  older HDMI link the driver shows no G-Sync page, and the display stays at a
+  fixed rate. Many FreeSync monitors with HDMI 1.4 inputs are in this group.
+  Connect with DisplayPort, or use `lock` with the desktop set to 60 Hz.
 
 `FramePacing = vrr` adds one thing to `auto`: the last millisecond of each
 frame wait is spun instead of slept. A VRR display shows the present time
