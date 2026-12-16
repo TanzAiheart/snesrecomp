@@ -23,7 +23,7 @@ build in every frame's WRAM and in the end dump.
 | `snes_beam_frame_driver_set_native_pace_replay(bool)` | An input replay runs: the host setting yields (the desktop host sets this for `--input-script` and replay sessions). |
 | `SNESRECOMP_NATIVE_PACE_CAP=<lines>` | The most lines one hold may run (default 262, one field). |
 | `SNESRECOMP_NATIVE_PACE_STAT=1` | A stderr line per 60 fields: fields held (ended by idle poll, WAI, port signal, cap), lines not counted, holds whose wait came before V=225 anyway, holds too late to start, and a total at exit. |
-| `SNESRECOMP_LAGSTAT=1` (or a file path) | Measurement only, works with or without Native Pace: per 60 fields, how many ended with the main loop still busy, how many of those with NMI on, and the PCs. |
+| `SNESRECOMP_LAGSTAT=1` (or a file path) | Measurement only, works with or without Native Pace: per 60 fields, how many ended with the main loop still busy, how many of those with NMI on, and the PCs. The port's declared wait (below) counts as waiting here too, with Native Pace on or off. |
 
 API in `runner/src/beam_frame_driver.h`.
 

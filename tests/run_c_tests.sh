@@ -372,7 +372,7 @@ echo "=== Native Pace: hold to the main loop's wait, cap, off unchanged ==="
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
     $GC_SECTIONS_LINKER -lm -o "$OUT/native_pace_test"
-for m in off hostoff env0 on wai flag noflag cap plain; do
+for m in off hostoff env0 on wai flag noflag cap plain lagpc lagnopc; do
   "$OUT/native_pace_test" "$m"
 done
 echo "=== last bus cycle of an instruction (widths, straddles, branches, stack) ==="
