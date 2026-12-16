@@ -2,6 +2,7 @@
  * interp_bridge.c — interp816 <-> AOT bridge. See interp_bridge.h and
  * docs/MULTI_TIER.md.
  */
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2600,6 +2601,35 @@ void interp_bridge_with_host_context(CpuState *cpu, void (*host)(void *), void *
     ++s_native_host_resume_epoch;
 }
 
+/* DIAGNOSTIC (SNESRECOMP_AOT_RESUME_TRACE=<lo>-<hi>, hex pc24 range): why a
+ * suspended compiled frame did or did not continue compiled. One "[aotr]"
+ * line per event at a PC in the range: an unwind's capture (frames recorded,
+ * or why none), a hand-back's capture, a record taken, or a record dropped (S
+ * past it, a different PC at its S, no variant, no resume label). Off when
+ * unset: one test per event. */
+static int s_aotr = -1;
+static unsigned long s_aotr_lo, s_aotr_hi;
+SNESRECOMP_COLD static void aotr_init(void) {
+    const char *e = getenv("SNESRECOMP_AOT_RESUME_TRACE");
+    s_aotr = e && sscanf(e, "%lx-%lx", &s_aotr_lo, &s_aotr_hi) == 2 && s_aotr_lo <= s_aotr_hi;
+}
+static inline int aotr_on(uint32_t pc24) {
+    if (s_aotr < 0) aotr_init();
+    return s_aotr && (pc24 & 0xFFFFFFu) >= s_aotr_lo && (pc24 & 0xFFFFFFu) <= s_aotr_hi;
+}
+SNESRECOMP_COLD static void aotr_log(uint32_t pc24, uint16_t s, const char *fmt, ...) {
+    extern int snes_frame_counter;
+    extern const char *g_last_recomp_func;
+    va_list ap;
+    fprintf(stderr, "[aotr] f%d pc=$%06X S=$%04X func=%s ", snes_frame_counter,
+            (unsigned)(pc24 & 0xFFFFFFu), (unsigned)s,
+            g_last_recomp_func ? g_last_recomp_func : "?");
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+}
+
 static int lle_yield_bounce_enabled(void);
 static int aot_resume_on(void) {
     static int on = -1;
@@ -2621,6 +2651,9 @@ static void aot_resume_push(const AotResumeRec *chain, int k);
 static void aot_resume_walk(int slot, uint32_t pc, uint16_t at_s,
                             AotResumeRec *chain, int k) {
     const int base = s_interp_bounce_recomp_base < 0 ? 0 : s_interp_bounce_recomp_base;
+    const uint32_t trace_pc = pc;
+    const uint16_t trace_s = at_s;
+    const int k0 = k;
     int tail;
     uint16_t entry_s;
     uint8_t hrv;
@@ -2644,6 +2677,14 @@ static void aot_resume_walk(int slot, uint32_t pc, uint16_t at_s,
         at_s = entry_s;
         pc = 0;
     }
+    if (trace_pc && aotr_on(trace_pc)) {
+        const char *end = k == AOT_RESUME_RECS ? "record limit"
+                        : slot < base ? "bounce root"
+                        : !cpu_entry_frame(slot, &entry_s, &hrv, &tail) ? "no entry frame"
+                        : "unpaired frame (dispatch ABI)";
+        aotr_log(trace_pc, trace_s, "capture: %d frame(s) recorded (%d walked), chain ends at %s%s",
+                 k, k - k0, end, k && !chain[0].fn ? "; innermost has no variant" : "");
+    }
     aot_resume_push(chain, k);
 }
 
@@ -2651,7 +2692,10 @@ static void aot_resume_capture(const CpuState *cpu, uint32_t pc24) {
     if (!aot_resume_on() || !cpu) return;
     CpuTailcallContextSave tc;
     cpu_tailcall_context_save(&tc);
-    if (tc.valid) return; /* a tail callee yielded before adopting its frame */
+    if (tc.valid) {   /* a tail callee yielded before adopting its frame */
+        if (aotr_on(pc24)) aotr_log(pc24, cpu->S, "capture refused: tail callee yielded before adopting its frame");
+        return;
+    }
     AotResumeRec chain[AOT_RESUME_RECS];
     const int slot = g_recomp_yield_popped_top == g_recomp_stack_top
         ? g_recomp_stack_top : g_recomp_stack_top - 1;
@@ -2666,8 +2710,10 @@ static int s_aot_captured;
 /* The instruction compiled code last handed back to the interpreter in place
  * (a tail transfer to its own PC), or all ones. */
 static void aot_resume_note_handback(uint32_t target_pc24, uint32_t site_pc24) {
-    if (aot_resume_on() && cpu_dispatch_pc_matches(target_pc24, site_pc24))
+    if (aot_resume_on() && cpu_dispatch_pc_matches(target_pc24, site_pc24)) {
         s_aot_resume_skip = target_pc24 & 0xFFFFFFu;
+        if (aotr_on(target_pc24)) aotr_log(target_pc24, 0, "hand-back: this instruction runs interpreted once");
+    }
 }
 static int aot_resume_take_handback(uint32_t pc24) {
     const int skip=s_aot_resume_skip!=0xFFFFFFFFu &&
@@ -2686,6 +2732,9 @@ static void aot_resume_capture_tail(const CpuState *cpu, uint32_t pc24,
         aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
         return;
     }
+    if (aotr_on(pc24))
+        aotr_log(pc24, cpu->S, "tail capture: transferring frame's slot gone (hrv %u)%s", hrv,
+                 hrv == 2 || hrv == 3 ? ", it stays interpreted" : ", nothing recorded");
     if (hrv != 2 && hrv != 3) return;
     /* The transferring variant's slot is gone; keep it interpreted. Preserve
      * the current actual-pop boundary when walking its caller frames. */
@@ -4735,14 +4784,24 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             const int resume_skip = aot_resume_take_handback(pc_before);
             if (s_aot_resume_n && !in.e && !resume_skip) {
                 /* A suspended frame continues here (its record's S). */
-                while (s_aot_resume_n && in.sp > s_aot_resume[s_aot_resume_n - 1].s)
+                while (s_aot_resume_n && in.sp > s_aot_resume[s_aot_resume_n - 1].s) {
+                    if (aotr_on(pc_before))
+                        aotr_log(pc_before, in.sp, "drop: record for $%06X at S=$%04X is past (frame returned)",
+                                 (unsigned)s_aot_resume[s_aot_resume_n - 1].pc,
+                                 (unsigned)s_aot_resume[s_aot_resume_n - 1].s);
                     s_aot_resume_n--;
+                }
                 const AotResumeRec *r = s_aot_resume_n ? &s_aot_resume[s_aot_resume_n - 1] : NULL;
                 if (r && in.sp == r->s) {
                     s_aot_resume_n--;
                     if (!r->pc || cpu_dispatch_pc_matches(r->pc, pc_before)) {
                         sync_interp_to_cpu(&in, cpu);
                         resume_fn = cpu_aot_resume_variant(cpu, pc_before, r->fn);
+                        if (aotr_on(pc_before))
+                            aotr_log(pc_before, in.sp, resume_fn ? "take: resume compiled (entry S=$%04X)"
+                                     : r->fn ? "drop: variant has no resume label here (entry S=$%04X)"
+                                     : "drop: record has no variant (entry S=$%04X)",
+                                     (unsigned)r->entry_s);
                         if (resume_fn) {
                             /* At a run's first step it is the first
                              * instruction: no IRQ before it, as above. */
@@ -4754,8 +4813,12 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                             s_native_resumes++;
                             goto aot_bounce;
                         }
+                    } else if (aotr_on(pc_before)) {
+                        aotr_log(pc_before, in.sp, "drop: record at this S is for $%06X", (unsigned)r->pc);
                     }
                 }
+            } else if (resume_skip && aotr_on(pc_before)) {
+                aotr_log(pc_before, in.sp, "skip: handed back, %d record(s) pending", s_aot_resume_n);
             }
         }
         const uint8_t coverage_mx = (uint8_t)((in.mf << 1) | in.xf);
