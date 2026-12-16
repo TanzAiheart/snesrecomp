@@ -158,14 +158,32 @@ int g_recomp_yield_popped_top;
 #define S8R_ENTRY_S 0x01FCu
 static int g_s8r_frame, g_s8r_first_poll_fired;
 static RecompReturn s8r_variant(CpuState *cpu);
+/* S8u: a compiled root ($8100: JSR $8200 / NOP / RTL) and its child ($8200:
+ * LDA #$11 / STA $30 / RTS). Mode 1: a deadline at the child's first instruction,
+ * the child's frame without a variant; 2: the same with one; 3: the root
+ * hands its JSR back to the interpreter from a `return` call site. Resumable
+ * at $8103 in the root and $8200 in the child. */
+static int g_s8u, g_s8u_root_resumed, g_s8u_child_resumed;
+static RecompReturn s8u_root(CpuState *cpu);
+static RecompReturn s8u_child(CpuState *cpu);
+static RecompReturn (*g_test_entry_fn[64])(CpuState *);
 RecompReturn (*cpu_aot_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) { (void)cpu; (void)pc24; return NULL; }
 RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32 pc24,
                                       RecompReturn (*fn)(CpuState *)))(CpuState *) {
     (void)cpu;
+    if (g_s8u)
+        return (fn == s8u_root && (pc24 & 0xFFFFFFu) == 0x008103u) ||
+               (fn == s8u_child && (pc24 & 0xFFFFFFu) == 0x008200u) ? fn : NULL;
     return g_test_resume_count && fn == s8r_variant && (pc24 & 0xFFFFFFu) == S8R_PC ? fn : NULL;
 }
 RecompReturn cpu_dispatch_resume_paired(CpuState *cpu, uint32 pc24, uint16 entry_s, uint8 hrv,
                                         RecompReturn (*fn)(CpuState *)) {
+    if (g_s8u && (fn == s8u_root || fn == s8u_child)) {
+        if (entry_s != (fn == s8u_root ? 0x01FCu : 0x01FAu) || hrv != (fn == s8u_root ? 3 : 2))
+            abort();
+        cpu->host_return_valid = hrv;
+        return fn(cpu);
+    }
     if (fn != s8r_variant || (pc24 & 0xFFFFFFu) != S8R_PC || entry_s != S8R_ENTRY_S || hrv != 3)
         abort();   /* only S8r's frame resumes */
     cpu->host_return_valid = hrv;
@@ -184,6 +202,7 @@ int cpu_entry_frame(int slot, uint16_t *entry_s, uint8_t *hrv, int *tail) {
     return 1;
 }
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {
+    if (g_s8u && slot >= 0 && slot < 64) return g_test_entry_fn[slot];
     return g_s8r_frame && slot == g_recomp_stack_top ? s8r_variant : NULL;
 }
 /* As common_cpu_infra.h declares it; that header cannot be included here (its g_fail is this file's). */
@@ -475,6 +494,21 @@ RecompReturn cpu_dispatch_pc(CpuState *cpu, uint32 pc24, uint16 miss_restore) {
     cpu->S = miss_restore;
     return RECOMP_RETURN_NORMAL;
 }
+/* S8u's frames resumed: the root at $8103 (NOP / RTL), the child at $8200
+ * (it stores $22 in place of $11, so a compiled child shows; RTS). */
+static RecompReturn s8u_root(CpuState *cpu) {
+    g_s8u_root_resumed++;
+    cpu->master_cycles += 20;
+    cpu->S = (uint16)(cpu->S + 3);
+    return RECOMP_RETURN_NORMAL;
+}
+static RecompReturn s8u_child(CpuState *cpu) {
+    g_s8u_child_resumed++;
+    RAM[0x30] = 0x22;
+    cpu->master_cycles += 20;
+    cpu->S = (uint16)(cpu->S + 2);
+    return RECOMP_RETURN_NORMAL;
+}
 /* S8r's frame resumed at S8R_PC: region-paced code reports the boundary and
  * polls before each instruction. */
 static RecompReturn s8r_variant(CpuState *cpu) {
@@ -587,6 +621,32 @@ RecompReturn cpu_dispatch_pc_paired(CpuState *cpu, uint32 pc24,
         cpu->A = 0x0100;
         cpu->S = (uint16)(cpu->S + frame_size);
         return RECOMP_RETURN_NORMAL;
+    }
+    if (g_s8u && (pc24 & 0xFFFFFF) == FAKE_AOT) {
+        /* S8u's root: its prologue seeds its slot (the variant included). */
+        g_aot_called++;
+        const int base = g_recomp_stack_top;
+        g_recomp_stack_top = base + 1;
+        g_cpu_entry_s[base] = cpu->S; g_entry_frame_hrv[base] = 3;
+        g_entry_frame_valid[base] = 1; g_test_entry_fn[base] = s8u_root;
+        if (g_s8u == 3) {
+            /* JSR ($0001,X)-like: handed back from a `return` call site,
+             * which pops the slot before the transfer. */
+            g_recomp_stack_top = base; g_recomp_yield_popped_top = base;
+            return interp_tier_dispatch_tail(cpu, FAKE_AOT, FAKE_AOT, 0x01FCu, 3);
+        }
+        RAM[cpu->S] = 0x81; cpu->S--; RAM[cpu->S] = 0x02; cpu->S--;   /* JSR $8200 */
+        /* The child's prologue: slot seeded, a deadline at its entry. */
+        g_recomp_stack_top = base + 2;
+        g_cpu_entry_s[base + 1] = cpu->S; g_entry_frame_hrv[base + 1] = 2;
+        g_entry_frame_valid[base + 1] = 1;
+        g_test_entry_fn[base + 1] = g_s8u == 2 ? s8u_child : NULL;
+        cpu->master_cycles = 200;
+        g_recomp_stack_top = base + 1; g_recomp_yield_popped_top = base + 1;
+        if (!interp_bridge_lle_master_deadline_reached(cpu)) abort();
+        const RecompReturn r = interp_bridge_lle_yield_unwind(cpu, 0x008200u);
+        g_recomp_stack_top = base;
+        return r;
     }
     if (g_s8r_frame && (pc24 & 0xFFFFFF) == FAKE_AOT) {
         /* S8r: the compiled root's first instruction, then an IRQ deadline at
@@ -2683,6 +2743,50 @@ int main(int argc, char **argv) {
       interp_bridge_set_irq_deadline(NULL);
       interp_bridge_set_master_deadline(0);
       g_test_resume_count = 0; g_s8r_frame = 0; g_test_irq_latch = 0; }
+
+    /* S8u: a suspended chain continues compiled. (1) A deadline at a child's
+     * first instruction, the child without a variant: the child runs
+     * interpreted, and the root's record, which has no PC until the child
+     * returns, must wait for that return rather than be taken (and lost) at
+     * the child's second instruction, where S is still the child's entry S.
+     * (2) The child has its variant: both resume. (3) The root hands its JSR
+     * back from a `return` call site: the popped slot still names the
+     * variant, and the root resumes where the JSR returns. */
+    { static const struct { int mode; uint8_t a; int child, root; } cases[] = {
+          {1, 0x11, 0, 1}, {2, 0x22, 1, 1}, {3, 0x11, 0, 1} };
+      for (unsigned k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        memset(RAM, 0, MEMSZ); init_cpu(); g_aot_called = 0;
+        g_c.emulation = 0; cpu_mirrors_to_p(&g_c);
+        memset(g_test_entry_fn, 0, sizeof g_test_entry_fn);
+        g_s8u = cases[k].mode; g_s8u_root_resumed = g_s8u_child_resumed = 0;
+        g_test_resume_count = 1;
+        static const uint8_t sched[] = {0x22,0x00,0x81,0x00, 0xAD,0x20,0x00, 0xF0,0xFB};
+        static const uint8_t root[] = {0x20,0x00,0x82, 0xEA, 0x6B};
+        static const uint8_t child[] = {0xA9,0x11, 0x85,0x30, 0x60};
+        load(0x8000, sched, sizeof sched); load(0x8100, root, sizeof root);
+        load(0x8200, child, sizeof child);
+        interp_bridge_set_master_deadline(cases[k].mode == 3 ? 1000000 : 150);
+        int rc = interp_bridge_run_until_quiescent(&g_c, 0x008000);
+        uint32_t pc = 0x008000;
+        if (cases[k].mode != 3) {
+            CHECK(rc == 1 && interp_bridge_lle_resume_pc() == 0x008200 && g_c.S == 0x01FA,
+                  "S8u mode %d suspend: rc=%d resume=$%06X S=%04X exp 1/$008200/01FA",
+                  cases[k].mode, rc, (unsigned)interp_bridge_lle_resume_pc(), g_c.S);
+            pc = 0x008200;
+            interp_bridge_set_master_deadline(1000000);
+            rc = interp_bridge_run_until_quiescent(&g_c, pc);
+        }
+        printf("S8u mode %d: child resumed %d, root resumed %d\n", cases[k].mode,
+               g_s8u_child_resumed, g_s8u_root_resumed);
+        CHECK(g_s8u_child_resumed == cases[k].child && g_s8u_root_resumed == cases[k].root &&
+              RAM[0x30] == cases[k].a && g_c.S == 0x01FF,
+              "S8u mode %d: child %d root %d $30=%02X S=%04X exp %d/%d/%02X/01FF", cases[k].mode,
+              g_s8u_child_resumed, g_s8u_root_resumed, RAM[0x30], g_c.S,
+              cases[k].child, cases[k].root, cases[k].a);
+        interp_bridge_set_master_deadline(0);
+        g_s8u = 0; g_test_resume_count = 0;
+        memset(g_entry_frame_valid, 0, sizeof g_entry_frame_valid);
+      } }
 
     /* S8s: a beam stall (HDMA) inside region-paced compiled code. The
      * interpreter walks the beam after every opcode, so a stall point crossed

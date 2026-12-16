@@ -2311,6 +2311,12 @@ def emit_function(rom: bytes, bank: int, start: int,
     src.append(f'  extern const char *g_last_recomp_func;')
     src.append(f'  g_last_recomp_func = "{func_name}";')
     src.append(f'  RecompStackPush("{func_name}");')
+    if aot_resume and region_paced and not has_lle_memory_poll and not entry_s_offset:
+        # The frame's variant before the entry deadline check below: a deadline
+        # there suspends the frame at its first instruction, and it resumes in
+        # this variant instead of running interpreted to its return. (With an
+        # entry-S offset the slot's seeded entry S is not the frame's.)
+        src.append(f'  if (g_recomp_stack_top >= 1) g_cpu_entry_fn[g_recomp_stack_top - 1] = {func_name};')
     src.append(f'  cpu_dbg_funcname("{func_name}");')
     # Trace ring: function entry (carries name hash) — first entry per call.
     fn_entry_pc = (bank << 16) | (start & 0xFFFF)

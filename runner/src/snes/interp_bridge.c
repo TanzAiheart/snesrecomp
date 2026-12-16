@@ -2732,6 +2732,13 @@ static void aot_resume_capture_tail(const CpuState *cpu, uint32_t pc24,
         aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
         return;
     }
+    /* A `return` call site pops its slot first; a pop leaves the record (and
+     * the variant) readable at g_recomp_yield_popped_top until the next push. */
+    if (g_recomp_yield_popped_top == g_recomp_stack_top &&
+        cpu_entry_frame(g_recomp_stack_top, &e, &h, &t) && e == entry_s && h == hrv) {
+        aot_resume_walk(g_recomp_stack_top, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
+        return;
+    }
     if (aotr_on(pc24))
         aotr_log(pc24, cpu->S, "tail capture: transferring frame's slot gone (hrv %u)%s", hrv,
                  hrv == 2 || hrv == 3 ? ", it stays interpreted" : ", nothing recorded");
@@ -4782,7 +4789,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
              * fallback: unmodeled, MMIO, a pointer it cannot preview). Run it here
              * once; resuming at it again would hand it back again, forever. */
             const int resume_skip = aot_resume_take_handback(pc_before);
-            if (s_aot_resume_n && !in.e && !resume_skip) {
+            if (s_aot_resume_n && !in.e) {
                 /* A suspended frame continues here (its record's S). */
                 while (s_aot_resume_n && in.sp > s_aot_resume[s_aot_resume_n - 1].s) {
                     if (aotr_on(pc_before))
@@ -4791,10 +4798,25 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                                  (unsigned)s_aot_resume[s_aot_resume_n - 1].s);
                     s_aot_resume_n--;
                 }
-                const AotResumeRec *r = s_aot_resume_n ? &s_aot_resume[s_aot_resume_n - 1] : NULL;
-                if (r && in.sp == r->s) {
+                AotResumeRec *r = s_aot_resume_n ? &s_aot_resume[s_aot_resume_n - 1] : NULL;
+                /* A caller's record without a PC waits for its child's return
+                 * (aot_resume_note_return binds it): at the child's entry S the
+                 * child is still running. */
+                if (r && in.sp == r->s && r->pc && resume_skip) {
+                    /* The frame handed this instruction back: it runs here once,
+                     * and the frame goes on compiled where it falls through to
+                     * (a handed-back call's return lands there). */
+                    uint8_t op;
+                    if (cpu_dispatch_pc_matches(r->pc, pc_before) &&
+                        bridge_code_byte(pc_before, &op)) {
+                        r->pc = interp_fallthrough_pc(pc_before, op, in.mf, in.xf);
+                        if (aotr_on(pc_before))
+                            aotr_log(pc_before, in.sp, "skip: handed back, frame resumes at $%06X",
+                                     (unsigned)r->pc);
+                    }
+                } else if (r && in.sp == r->s && r->pc) {
                     s_aot_resume_n--;
-                    if (!r->pc || cpu_dispatch_pc_matches(r->pc, pc_before)) {
+                    if (cpu_dispatch_pc_matches(r->pc, pc_before)) {
                         sync_interp_to_cpu(&in, cpu);
                         resume_fn = cpu_aot_resume_variant(cpu, pc_before, r->fn);
                         if (aotr_on(pc_before))
@@ -4817,8 +4839,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                         aotr_log(pc_before, in.sp, "drop: record at this S is for $%06X", (unsigned)r->pc);
                     }
                 }
-            } else if (resume_skip && aotr_on(pc_before)) {
-                aotr_log(pc_before, in.sp, "skip: handed back, %d record(s) pending", s_aot_resume_n);
             }
         }
         const uint8_t coverage_mx = (uint8_t)((in.mf << 1) | in.xf);
