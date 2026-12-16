@@ -214,6 +214,8 @@ typedef struct InterpIdleFfStats {
     uint64_t cycles;           /* their CPU cycles (also in g_cpu.cycles) */
     uint64_t master_clocks;    /* their master clocks, refresh included */
     uint64_t model_mismatches; /* table cost != interpreted cost: not skipped */
+    uint64_t scan_skips;       /* of `skips`, scan loops' (docs/IDLE_POLL.md) */
+    uint64_t scan_passes;      /* of `iterations`, scan loops' passes */
 } InterpIdleFfStats;
 void interp_bridge_idle_ff_stats(InterpIdleFfStats *out);
 /* Tests only: iterations of room kept before the limit (default 1). */

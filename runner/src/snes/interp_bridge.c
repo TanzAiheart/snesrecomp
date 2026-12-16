@@ -1395,7 +1395,35 @@ static int s_idle_ff_margin = 1;
 static InterpIdleFfStats s_idle_ff_stats;
 /* The DRAM refresh stall (common_cpu_infra.c snes_refresh_charge). */
 #define IDLE_FF_REFRESH_CLOCKS 40u
-#define IDLE_FF_MAX_STEPS 8
+/* A table loop has at most 8 steps; a scan loop's pass is at most the
+ * interpreter ring's 63. */
+#define IDLE_FF_MAX_STEPS 64
+#define IDLE_FF_TABLE_MAX_STEPS 8
+#define IDLE_FF_SCAN_MAX_BYTES 16
+
+/* The pass of a scan loop under way: from an arrival at its head, each
+ * interpreted step's PC and cost (the interpreter's ring cannot hold it: its
+ * step count restarts at every write), the state at the head and the bytes the
+ * loop writes as they were there. `bad` once a step leaves the loop's bytes,
+ * runs no opcode here, or the pass outgrows the arrays. */
+#define SCAN_TRACK_MAX 64
+typedef struct QuiescentStateLite {
+    uint64_t regs0, regs1;
+    uint64_t write_epoch, continuous_read_epoch, idle_live_epoch,
+             volatile_read_epoch;
+} QuiescentStateLite;
+static struct {
+    const IdleLoopEntry *e;
+    uint32_t head;
+    int n, costs, bad, nw;
+    QuiescentStateLite start;
+    uint8_t vals[IDLE_FF_SCAN_MAX_BYTES];
+    uint32_t pc[SCAN_TRACK_MAX];
+    uint8_t cyc[SCAN_TRACK_MAX];
+    uint32_t master[SCAN_TRACK_MAX];
+    uint8_t progress[SCAN_TRACK_MAX];
+    uint64_t step_write_epoch, step_dynamic_epoch;   /* at the step's start */
+} s_scan_track;
 
 /* Opt-in (interp_bridge.h): SNESRECOMP_IDLE_FF overrides either way. */
 static bool s_idle_ff_host;
@@ -1411,6 +1439,7 @@ static bool idle_ff_on(void) {
 
 void interp_bridge_select_idle_loops(const IdleLoopTable *table) {
     s_idle_loops = table && table->count ? table : NULL;
+    s_scan_track.e = NULL;
     memset(s_idle_loop_heads, 0, sizeof s_idle_loop_heads);
     if (!s_idle_loops) return;
     for (unsigned i = 0; i < table->count; i++) {
@@ -1484,12 +1513,26 @@ typedef struct IdleLoopCost {
     int n;
     uint8_t cyc[IDLE_FF_MAX_STEPS];
     uint32_t master[IDLE_FF_MAX_STEPS];
+    /* A scan loop's step that makes progress (a write, or a read the dynamic
+     * cache counts): the interpreter flushes the APU after it. */
+    uint8_t progress[IDLE_FF_MAX_STEPS];
+    int any_progress;
     uint64_t iter_cycles, iter_master;
 } IdleLoopCost;
+/* Set by a scan-loop skip whose pass makes progress: the interpreter's
+ * no-progress step count restarts every pass, so it stays as it is. */
+static int s_idle_ff_progress_pass;
+/* cpu_state.h: a scan loop's steps are its writes; a table loop's path
+ * always has a step, its closing branch, and never a write. */
+static inline int idle_loop_is_scan(const IdleLoopEntry *e) {
+    return e->n_steps == 0 ||
+           (s_idle_loops->steps[e->first_step].flags & IDLE_STEP_WRITE) != 0;
+}
 static int idle_loop_cost(const IdleLoopEntry *e, const IdleLoopRegs *r,
                           IdleLoopCost *c) {
     const IdleLoopTable *t = s_idle_loops;
-    if (e->n_steps == 0 || e->n_steps > IDLE_FF_MAX_STEPS) return 0;
+    if (idle_loop_is_scan(e) || e->n_steps > IDLE_FF_TABLE_MAX_STEPS)
+        return 0;
     const int64_t off = idle_loop_rom_offset(((uint32_t)r->pb << 16) | r->pc, e->len);
     if (off < 0 || (uint32_t)off != e->rom_offset ||
         idle_loop_hash(g_snes->cart->rom + off, e->len) != e->hash)
@@ -1607,10 +1650,27 @@ static uint64_t idle_loop_limit(const CpuState *cpu, int *hdma_out) {
  * in between, which charge nothing, are not needed. The CPU ends where it
  * began, at the loop head. Returns the iterations charged. */
 static uint64_t idle_loop_charge(CpuState *cpu, const IdleLoopCost *c,
-                                 uint64_t limit, uint64_t max_iterations, int hdma) {
-    const uint64_t room = s_idle_ff_margin < 0 ? 0 :
+                                 uint64_t limit, uint64_t max_iterations, int hdma,
+                                 int long_pass) {
+    /* A table loop's iteration is far shorter than a line: one refresh stall
+     * per iteration, and a room under a line holds at most one HDMA point. */
+    uint64_t room = s_idle_ff_margin < 0 ? 0 :
         (uint64_t)(s_idle_ff_margin + 1) * (c->iter_master + IDLE_FF_REFRESH_CLOCKS);
-    if (hdma && room + IDLE_FF_HDMA_STALL_MAX >= IDLE_FF_SHORT_LINE) return 0;
+    uint64_t stall_room = IDLE_FF_HDMA_STALL_MAX;
+    if (long_pass) {
+        /* A scan loop's pass can span lines: a refresh stall for each line an
+         * iteration can touch, and for each line the room can touch an HDMA
+         * stall, the lines themselves lengthened by those stalls (S <=
+         * (room + S) / line + 1 stalls of at most STALL_MAX each). */
+        const uint64_t refreshes = c->iter_master / IDLE_FF_SHORT_LINE + 2;
+        room = s_idle_ff_margin < 0 ? 0 :
+            (uint64_t)(s_idle_ff_margin + 1) *
+            (c->iter_master + refreshes * IDLE_FF_REFRESH_CLOCKS);
+        stall_room = (room / IDLE_FF_SHORT_LINE + 2) * IDLE_FF_HDMA_STALL_MAX *
+                     IDLE_FF_SHORT_LINE / (IDLE_FF_SHORT_LINE - IDLE_FF_HDMA_STALL_MAX);
+    } else if (hdma && room + IDLE_FF_HDMA_STALL_MAX >= IDLE_FF_SHORT_LINE) {
+        return 0;
+    }
     uint64_t stall_at = hdma ? snes_next_beam_stall(g_snes) : UINT64_MAX;
     const int apu_pending =
         rtl_apu_extended_frame_timing() ||
@@ -1620,8 +1680,8 @@ static uint64_t idle_loop_charge(CpuState *cpu, const IdleLoopCost *c,
     uint64_t n = 0;
     while (n < max_iterations) {
         uint64_t need = room;
-        if (stall_at < cpu->master_cycles + room + IDLE_FF_HDMA_STALL_MAX)
-            need += IDLE_FF_HDMA_STALL_MAX;
+        if (stall_at < cpu->master_cycles + room + stall_room)
+            need += stall_room;
         if (cpu->master_cycles + need >= limit) break;
         for (int i = 0; i < c->n; i++) {
             BRIDGE_CHARGE_REPLAYED(cpu, c->cyc[i]);
@@ -1640,6 +1700,12 @@ static uint64_t idle_loop_charge(CpuState *cpu, const IdleLoopCost *c,
                     bridge_apu_flush(cpu);
                     if (hdma) stall_at = snes_next_beam_stall(g_snes);
                 }
+            }
+            if (c->progress[i]) {   /* the interpreter's progress checkpoint */
+                cpu->coprocessor_master_cycles = cpu->master_cycles;
+                snes_sync_master_clock(g_snes, cpu->master_cycles);
+                bridge_apu_flush(cpu);
+                if (hdma) stall_at = snes_next_beam_stall(g_snes);
             }
         }
         n++;
@@ -1676,7 +1742,7 @@ uint64_t interp_bridge_idle_loop_ff(CpuState *cpu, uint32_t head_pc24,
         if (!idle_loop_cost(&first[k], &r, &c)) continue;
         int hdma = 0;
         const uint64_t limit = idle_loop_limit(cpu, &hdma);
-        return limit ? idle_loop_charge(cpu, &c, limit, max_iterations, hdma) : 0;
+        return limit ? idle_loop_charge(cpu, &c, limit, max_iterations, hdma, 0) : 0;
     }
     return 0;
 }
@@ -1730,6 +1796,163 @@ static int quiescent_same_regs(const QuiescentState *a, const QuiescentState *b)
     return a->regs0 == b->regs0 && a->regs1 == b->regs1;
 }
 
+/* A scan loop's write addresses at the head's D and DB, `width` bytes each;
+ * the count, or -1 when one is not WRAM (a write anywhere else may do
+ * something) or there are too many. */
+static int scan_loop_writes(const IdleLoopEntry *e, uint16_t d, uint8_t db,
+                            uint32_t *adr) {
+    int n = 0;
+    for (unsigned i = 0; i < e->n_steps; i++) {
+        const IdleLoopStep *s = &s_idle_loops->steps[e->first_step + i];
+        if (!(s->flags & IDLE_STEP_WRITE)) return -1;
+        for (unsigned j = 0; j < s->width; j++) {
+            uint32_t a;
+            if (s->mode == SNES_MODE_DP)
+                a = (uint16_t)(d + s->operand + j);
+            else if (s->mode == SNES_MODE_ABS)
+                a = ((((uint32_t)db << 16) | (uint16_t)s->operand) + j) & 0xFFFFFFu;
+            else
+                return -1;
+            const uint8_t bank = (uint8_t)(a >> 16);
+            const int system = bank < 0x40 || (bank >= 0x80 && bank < 0xC0);
+            if (!(bank == 0x7E || bank == 0x7F || (system && (uint16_t)a < 0x2000)))
+                return -1;
+            if (n == IDLE_FF_SCAN_MAX_BYTES) return -1;
+            adr[n++] = a;
+        }
+    }
+    return n;
+}
+/* A WRAM byte, without touching the bus state a guest read leaves. */
+static uint8_t scan_loop_peek(CpuState *cpu, uint32_t a) {
+    const uint8_t open_bus = cpu->open_bus;
+    uint32_t bus = 0;
+    if (g_snes && g_snes->cart) bus = g_snes->cart->cpuBusAddress;
+    const uint8_t v = cpu_read8(cpu, (uint8_t)(a >> 16), (uint16_t)a);
+    if (g_snes && g_snes->cart) g_snes->cart->cpuBusAddress = bus;
+    cpu->open_bus = open_bus;
+    return v;
+}
+
+/* A scan loop (docs/IDLE_POLL.md, "Scan loops") at its head, the step about
+ * to run. The pass since the last arrival here must have started from the
+ * same registers, stayed inside the loop's bytes, run every opcode here, read
+ * no device, and left the bytes the loop writes as it found them. Then each
+ * later pass repeats it, and whole passes are charged at the pass's measured
+ * per-step cost like a table loop's iterations. Either way a new pass starts
+ * being recorded here. */
+static long bridge_idle_ff_scan(CpuState *cpu, const Interp816 *in, uint32_t pc,
+                                long steps, long step_cap, const IdleLoopEntry *e,
+                                const QuiescentState *now, uint64_t *retry_at) {
+    uint32_t adr[IDLE_FF_SCAN_MAX_BYTES];
+    const int nw = scan_loop_writes(e, in->dp, in->db, adr);
+    const int64_t off = idle_loop_rom_offset(pc, e->len);
+    if (nw < 0 || off < 0 || (uint32_t)off != e->rom_offset ||
+        idle_loop_hash(g_snes->cart->rom + off, e->len) != e->hash) {
+        s_scan_track.e = NULL;
+        return 0;
+    }
+    uint8_t vals[IDLE_FF_SCAN_MAX_BYTES];
+    for (int k = 0; k < nw; k++) vals[k] = scan_loop_peek(cpu, adr[k]);
+    const QuiescentStateLite cur = {
+        now->regs0, now->regs1, now->write_epoch, now->continuous_read_epoch,
+        now->idle_live_epoch, now->volatile_read_epoch };
+    const int period = s_scan_track.n;
+    int pass = s_scan_track.e == e && s_scan_track.head == pc && !s_scan_track.bad &&
+               period > 0 && s_scan_track.costs == period &&
+               s_scan_track.start.regs0 == cur.regs0 &&
+               s_scan_track.start.regs1 == cur.regs1 &&
+               s_scan_track.start.volatile_read_epoch == cur.volatile_read_epoch &&
+               s_scan_track.nw == nw && !memcmp(s_scan_track.vals, vals, (size_t)nw);
+    IdleLoopCost c;
+    if (pass) {
+        memset(&c, 0, sizeof c);
+        c.n = period;
+        for (int j = 0; j < period && pass; j++) {
+            const uint32_t at = s_scan_track.pc[j];
+            if (s_pre_opcode_hook_count &&
+                (s_pre_opcode_hook_bits[(at & 0xFFFFu) >> 3] >> (at & 7)) & 1u)
+                pass = 0;
+            else if (s_idle_poll_count && bridge_is_idle_poll(at))
+                pass = 0;
+            c.cyc[j] = s_scan_track.cyc[j];
+            c.master[j] = s_scan_track.master[j];
+            c.progress[j] = s_scan_track.progress[j];
+            c.any_progress |= c.progress[j];
+            c.iter_cycles += c.cyc[j];
+            c.iter_master += c.master[j];
+        }
+    }
+    const QuiescentStateLite start = s_scan_track.start;
+    s_scan_track.e = e;
+    s_scan_track.head = pc;
+    s_scan_track.n = s_scan_track.costs = s_scan_track.bad = 0;
+    s_scan_track.start = cur;
+    s_scan_track.nw = nw;
+    memcpy(s_scan_track.vals, vals, (size_t)nw);
+    if (!pass) return 0;
+    int hdma = 0;
+    const uint64_t limit = idle_loop_limit(cpu, &hdma);
+    if (!limit) return 0;
+    /* A pass that makes progress restarts the interpreter's no-progress step
+     * count, so spinning never meets the step cap; one that does not counts
+     * toward it like a table loop's iterations. */
+    uint64_t max_passes = UINT64_MAX;
+    if (!c.any_progress) {
+        const long left = step_cap - steps - period - 1;
+        if (left < period) return 0;
+        max_passes = (uint64_t)(left / period);
+    }
+    const uint64_t it = idle_loop_charge(cpu, &c, limit, max_passes, hdma, 1);
+    if (!it) {
+        *retry_at = limit;
+        return 0;
+    }
+    /* The skipped passes' writes and reads, for the detectors that compare
+     * epochs across steps. */
+    g_interp_bridge_write_epoch += it * (cur.write_epoch - start.write_epoch);
+    s_interp_continuous_read_epoch +=
+        it * (cur.continuous_read_epoch - start.continuous_read_epoch);
+    s_interp_idle_live_epoch += it * (cur.idle_live_epoch - start.idle_live_epoch);
+    s_scan_track.start.write_epoch = g_interp_bridge_write_epoch;
+    s_scan_track.start.continuous_read_epoch = s_interp_continuous_read_epoch;
+    s_scan_track.start.idle_live_epoch = s_interp_idle_live_epoch;
+    s_idle_ff_progress_pass = c.any_progress;
+    s_idle_ff_stats.scan_skips++;
+    s_idle_ff_stats.scan_passes += it;
+    return (long)(it * (uint64_t)period);
+}
+/* Each interpreted step, before its opcode: part of the pass under way. */
+static inline void scan_track_step(uint32_t pc) {
+    if (!s_scan_track.e || s_scan_track.bad) return;
+    const int n = s_scan_track.n;
+    if (s_scan_track.costs != n || n == SCAN_TRACK_MAX ||
+        ((pc ^ s_scan_track.head) & 0xFF0000u) ||
+        (uint16_t)((uint16_t)pc - (uint16_t)s_scan_track.head) >= s_scan_track.e->len) {
+        s_scan_track.bad = 1;
+        return;
+    }
+    s_scan_track.pc[n] = pc;
+    s_scan_track.n = n + 1;
+    s_scan_track.step_write_epoch = g_interp_bridge_write_epoch;
+    s_scan_track.step_dynamic_epoch = s_interp_dynamic_progress_epoch;
+}
+/* After a step's opcode ran here: its cost. */
+static inline void scan_track_cost(uint8_t cyc, uint64_t master) {
+    if (!s_scan_track.e || s_scan_track.bad) return;
+    const int k = s_scan_track.n - 1;
+    if (k < 0 || s_scan_track.costs != k || master > UINT32_MAX) {
+        s_scan_track.bad = 1;
+        return;
+    }
+    s_scan_track.cyc[k] = cyc;
+    s_scan_track.master[k] = (uint32_t)master;
+    s_scan_track.progress[k] =
+        s_scan_track.step_write_epoch != g_interp_bridge_write_epoch ||
+        s_scan_track.step_dynamic_epoch != s_interp_dynamic_progress_epoch;
+    s_scan_track.costs = k + 1;
+}
+
 /* The interpreter's side. `steps` is the step about to run, at `pc`, a table
  * loop head reached by a backward branch; ring[steps & 63] holds its state.
  * The previous `period` steps must be one full interpreted iteration of the
@@ -1759,6 +1982,12 @@ static long bridge_idle_ff_interp(CpuState *cpu, const Interp816 *in,
     const unsigned n = idle_loop_find(pc, (uint8_t)((in->mf << 1) | in->xf), &first);
     for (unsigned k = 0; k < n; k++) {
         const IdleLoopEntry *e = &first[k];
+        if (idle_loop_is_scan(e)) {
+            const long skipped = bridge_idle_ff_scan(cpu, in, pc, steps, step_cap,
+                                                     e, now, retry_at);
+            if (skipped) return skipped;
+            continue;
+        }
         const long period = e->n_steps;
         if (steps < period || period > 63) continue;
         const QuiescentState *old = &ring[(steps - period) & 63];
@@ -1797,7 +2026,8 @@ static long bridge_idle_ff_interp(CpuState *cpu, const Interp816 *in,
         if (!limit) return 0;
         const long left = step_cap - steps - period - 1;
         if (left < period) return 0;
-        const uint64_t it = idle_loop_charge(cpu, &c, limit, (uint64_t)(left / period), hdma);
+        const uint64_t it = idle_loop_charge(cpu, &c, limit, (uint64_t)(left / period),
+                                             hdma, 0);
         if (!it) {
             *retry_at = limit;
             return 0;
@@ -3229,6 +3459,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
      * of the step that used the slot before. */
     IdleStepCost idle_cost[64];
     for (int k = 0; k < 64; k++) idle_cost[k].step = -1;
+    /* Step numbers restart with each run: a scan loop's recorded pass
+     * belongs to the run that saw it. */
+    s_scan_track.e = NULL;
     /* The quiescent detector's candidates, bucketed by a hash of every field
      * both matchers compare (PC, registers, flags, widths, write epoch and
      * idle-live read epoch). The ordinary matcher still compares its full
@@ -3846,10 +4079,20 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                                                        step_cap, qring, idle_cost,
                                                        &idle_ff_retry);
             if (skipped > 0) {
-                steps += skipped - 1;   /* the loop's increment adds the last */
+                if (s_idle_ff_progress_pass) {
+                    steps -= 1;         /* spinning restarts the count each pass */
+                    /* The skipped passes' last progress checkpoint is behind:
+                     * the pass's own checkpoints already flushed above. */
+                    progress_write_epoch = g_interp_bridge_write_epoch;
+                    progress_dynamic_epoch = s_interp_dynamic_progress_epoch;
+                } else {
+                    steps += skipped - 1;   /* the loop's increment adds the last */
+                }
+                s_idle_ff_progress_pass = 0;
                 continue;
             }
         }
+        scan_track_step(pc_before);
         if (s_pre_opcode_hook_count > 0) {
             const uint32_t key = pc_before & 0x7FFFFFu;
             bool redirected = false;
@@ -4581,6 +4824,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             idle_cost[steps & 63].step = steps;
             idle_cost[steps & 63].cyc = (uint8_t)_cyc;
             idle_cost[steps & 63].open_bus = cpu->open_bus;
+            scan_track_cost((uint8_t)_cyc, _master);
         }
 
         /* Env-gated per-instruction cycle watch (SNESRECOMP_CYC_WATCH="lo-hi"

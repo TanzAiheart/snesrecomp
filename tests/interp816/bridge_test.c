@@ -1020,6 +1020,9 @@ static void ff_entry(const uint8_t *code, unsigned len, uint8_t mx,
     g_ff_entry.len = (uint8_t)len;
     g_ff_entry.n_steps = (uint8_t)n;
 }
+/* Bytes a case stores into memory after the code is loaded. */
+static struct { uint32_t a; uint8_t v; } g_ff_pokes[8];
+static int g_ff_npokes;
 typedef struct {
     int rc, site; uint64_t master, cycles; uint32_t resume;
     uint16_t a, x, y, s; uint8_t p, open_bus;
@@ -1044,6 +1047,7 @@ static FfRun ff_run(const uint8_t *code, int len, int table) {
     load(0x8900, code, len);
     RAM[0x2140] = 0xAA;                       /* an APU port that reads non-zero */
     RAM[0x7E2000] = 0;
+    for (int k = 0; k < g_ff_npokes; k++) RAM[g_ff_pokes[k].a] = g_ff_pokes[k].v;
     interp_bridge_reset_dynamic_cache();
     interp_bridge_select_idle_loops(table ? &g_ff_table : NULL);
     g_c.master_cycles = 1000;
@@ -1373,6 +1377,68 @@ static void idle_loop_ff_cases(void) {
       } }
     g_ff.span = 50000;
     g_ff.hdma_period = 0; g_ff.hdma_at = 0; g_ff.hdma_stall = 0; g_ff.event = 0;
+
+    printf("[S30] scan loops: a task-slot scan that finds nothing to run\n");
+    { /* M1X1: four slots 16 bytes apart; none runnable (state >= $80 or < 4),
+       * $0098 clear. Exits go to $8930 (never taken here). */
+      static const uint8_t scan[] = {
+          0xA9,0x04, 0x8D,0x81,0x00, 0xA0,0x00,          /* 8900 LDA #4 / STA $0081 / LDY #0 */
+          0xAD,0x98,0x00, 0xD0,0x24,                     /* 8907 LDA $0098 / BNE exit */
+          0xB9,0x40,0x00, 0x30,0x06,                     /* 890C LDA $0040,Y / BMI +6 */
+          0xC9,0x04, 0xF0,0x1B, 0xB0,0x19,               /* 8911 CMP #4 / BEQ / BCS exit */
+          0x98, 0x18, 0x69,0x10, 0xA8,                   /* 8917 TYA / CLC / ADC #$10 / TAY */
+          0xCE,0x81,0x00, 0xD0,0xE6,                     /* 891C DEC $0081 / BNE $8907 */
+          0x4C,0x00,0x89 };                              /* 8921 JMP $8900 */
+      static const IdleLoopStep w[] = {
+          { 0x02, 0x8D, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x0081 },
+          { 0x1C, 0xCE, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x0081 } };
+      ff_entry(scan, sizeof scan, 3, w, 2);
+      g_ff_pokes[0].a = 0x40; g_ff_pokes[0].v = 0x80;
+      g_ff_pokes[1].a = 0x50; g_ff_pokes[1].v = 0x01;
+      g_ff_pokes[2].a = 0x60; g_ff_pokes[2].v = 0x80;
+      g_ff_pokes[3].a = 0x70; g_ff_pokes[3].v = 0x00;
+      g_ff_npokes = 4;
+      { static const uint64_t spans[] = {3000, 12345, 50000, 50003};
+        for (unsigned k = 0; k < sizeof spans / sizeof *spans; k++) {
+            char what[64]; snprintf(what, sizeof what, "scan, deadline +%llu", (unsigned long long)spans[k]);
+            g_ff.span = spans[k];
+            ff_case(what, scan, sizeof scan, spans[k] < 10000 ? -1 : spans[k] < 20000 ? 2 : 1);
+        } }
+      g_ff.span = 50000;
+      g_test_snes.hIrqEnabled = true; g_ff.i = 0;
+      { static const uint64_t at[] = {7001, 9333, 31337};
+        for (unsigned k = 0; k < sizeof at / sizeof *at; k++) {
+            char what[64]; snprintf(what, sizeof what, "scan, H-IRQ at +%llu", (unsigned long long)at[k]);
+            g_ff.irq_at = 1000 + at[k];
+            /* Two passes are interpreted before the first skip. */
+            ff_case(what, scan, sizeof scan, at[k] < 20000 ? 2 : 1);
+        } }
+      g_test_snes.hIrqEnabled = false; g_ff.i = 1; g_ff.irq_at = 0;
+      g_ff.hdma_at = 1000 + 9000; g_ff.hdma_stall = 120;
+      ff_case("scan, HDMA stall", scan, sizeof scan, 1);
+      g_ff.hdma_at = 0; g_ff.hdma_stall = 0;
+      /* A runnable slot ends the scan at the exit, skipped or not. */
+      g_ff_pokes[3].v = 0x04;
+      ff_case("scan, runnable slot", scan, sizeof scan, 0);
+      g_ff_npokes = 0; }
+    { /* A counter that keeps counting: the pass never ends where it began. */
+      static const uint8_t code[] = {0xEE,0xA0,0x00, 0xAD,0x98,0x00, 0xF0,0xF8};
+      static const IdleLoopStep w[] = {
+          { 0, 0xEE, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x00A0 } };
+      ff_entry(code, sizeof code, 3, w, 1);
+      ff_case("scan, growing counter", code, sizeof code, 0); }
+    { /* A pass that reads a device. */
+      static const uint8_t code[] = {0x8D,0x81,0x00, 0xAD,0x40,0x21, 0x4C,0x00,0x89};
+      static const IdleLoopStep w[] = {
+          { 0, 0x8D, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x0081 } };
+      ff_entry(code, sizeof code, 3, w, 1);
+      ff_case("scan, APU port read", code, sizeof code, 0); }
+    { /* A pass that writes a register. */
+      static const uint8_t code[] = {0xAD,0x98,0x00, 0x8D,0x00,0x21, 0x4C,0x00,0x89};
+      static const IdleLoopStep w[] = {
+          { 3, 0x8D, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x2100 } };
+      ff_entry(code, sizeof code, 3, w, 1);
+      ff_case("scan, register write", code, sizeof code, 0); }
 
     printf("[S30] negative: loops the runtime must not skip\n");
     { static const uint8_t code[] = {0xAD,0x40,0x21, 0xD0,0xFB};    /* LDA $2140 / BNE */

@@ -318,3 +318,89 @@ S30 fail.
 ones (store, read-modify-write, push/pull, width change, counter, call, I
 change, `WAI`, index hazard, stack-relative and pointer reads, no memory read,
 32 KiB window), and that the emitted table compiles against `cpu_state.h`.
+
+## Scan loops: a pass that ends where it began
+
+Some wait loops are too long for a table loop and write as they go. The
+usual case is a task scheduler with nothing to run: it resets a slot counter,
+walks an index over a few task slots, finds none runnable, and jumps back to
+reset the counter again. Breath of Fire's scheduler at `$80:80B2` is one; while
+the game waits for the next frame it is almost all of the interpreter's work.
+Each pass writes (`STA $0081`, `DEC $0081` four times) and changes Y, but a
+pass that finds nothing ends with the registers and every byte it wrote exactly
+as it found them. From then on every pass repeats it until something outside
+the loop changes the state: an interrupt, DMA or a coprocessor, which the
+limit above already stops before. The runtime charges such passes whole, like
+a table loop's iterations.
+
+### Detection (recompiler)
+
+`scan_scan_loops` in `recompiler/v2/idle_loops.py` considers every `JMP abs`,
+conditional branch and `BRA` back to a head less than 64 bytes earlier in the
+same 32 KiB window that is not already a table loop. With each M/X width it
+decodes the region from the head straight through the closing instruction.
+The region is a scan loop when:
+
+- every instruction is a read (the table-loop reads, `ADC`, `SBC`), a register
+  op (transfer, `INX INY DEX DEY XBA`, accumulator `INC DEC ASL LSR ROL ROR`,
+  `CLC SEC CLV NOP`), a branch, or a write to a fixed direct-page or absolute
+  address (`STA STX STY STZ INC DEC ASL LSR ROL ROR TSB TRB`);
+- a branch whose target lies in the region lands on an instruction boundary of
+  the decode; one that leaves it is an exit, and a `BRA` out is refused;
+- nothing pushes, pulls, calls, returns, jumps elsewhere, moves a block,
+  waits, or changes M/X/E/I/D, D or DB;
+- it reads memory at least once and writes at most 16 bytes.
+
+The entry's steps are the writes, flagged `IDLE_STEP_WRITE`, with operand,
+mode and width; a scan loop that writes nothing has no steps. A table loop's
+steps always end with its closing branch and never write, so the entry layout
+in `cpu_state.h` is unchanged and older generated tables still compile.
+
+### Runtime guards
+
+Each time the interpreter reaches the head by a backward transfer, it looks at
+the pass since the previous arrival. Every interpreted step records its PC and
+then its measured cycles and master clocks (the interpreter's 64-step ring
+cannot hold the pass: its step count restarts at every write). A pass is
+skipped only when:
+
+1. **Same bytes**, as for a table loop, and every written address, at the
+   head's D and DB, is WRAM.
+2. **One whole pass ran here.** It started at this head, every step stayed
+   inside the loop's bytes and ran its opcode in the interpreter (no bounce,
+   hook redirect or interrupt entry), and it is at most 64 steps.
+3. **It ended where it began.** The registers at the head are the ones at the
+   previous arrival, no device read happened (the volatile-read epoch is
+   unchanged), and the bytes the loop writes are the ones they were there.
+   That is a pass from the same state that touched nothing else, so the next
+   one repeats it.
+4. No step on the path has a pre-opcode hook or is a declared idle poll, and
+   guards 5-7 of the table loop hold.
+
+The skip charges the recorded per-step costs, the refresh stall, HDMA walks
+and APU time exactly as for a table loop, and also the APU flush the
+interpreter makes at every step that makes progress (a write, or a read the
+dynamic cache counts). A pass longer than a line needs a larger room: one
+refresh stall for each line an iteration can touch, and for HDMA one stall per
+line the room can touch, the lines themselves lengthened by those stalls. A
+pass that makes progress restarts the interpreter's no-progress step count, so
+the step count stays where it was and the step cap does not limit the skip, as
+it never stops the spinning loop; the progress checkpoint is moved past the
+skipped passes. The write, live-read and idle-live epochs advance as the
+skipped passes would have advanced them. The counters add `scan_skips` and
+`scan_passes` to the `snesrecomp_idle_ff` line. Like table loops, scan loops
+are skipped only with the opt-in on (`interp_bridge_set_idle_ff`,
+`SNESRECOMP_IDLE_FF`), and only in the interpreter.
+
+### Tests
+
+S30 in `tests/interp816/bridge_test.c` runs Breath of Fire's loop shape over
+four slots (two skipped by sign, two that compare below 4) against spinning at
+four deadlines, three H-IRQ latches and an HDMA stall: identical, including
+the APU flush count, and skipped. A runnable slot, a counter that keeps
+counting, an APU port read and a register write are never skipped.
+`tests/v2/test_idle_loops.py` covers detection: the task scan and its writes,
+a branch-closed loop with 8- and 16-bit writes, that a table loop is not also
+a scan loop, the rejected shapes (indexed store, push/pull, call, width
+change, pointer read, no memory read, a jump elsewhere, a `BRA` out, a branch
+into an instruction), and that the emitted table compiles.
