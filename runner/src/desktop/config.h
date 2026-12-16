@@ -93,6 +93,26 @@ enum {
   kSnesVSync_Adaptive = 2,
 };
 
+/* [Graphics] FramePacing: how game frames meet the display.
+ *   auto  the host's own timer at the game's rate; driver vsync only when the
+ *         display runs at about the game's rate (the behaviour every port
+ *         had before this setting existed). Also what a variable-refresh
+ *         (G-Sync / FreeSync) display wants: each frame is presented as
+ *         soon as it is due and the display follows.
+ *   lock  on a display at about 60, 120, 180 or 240 Hz (within 0.4% of a
+ *         whole multiple of the game's rate), hold every game frame for
+ *         exactly that many refreshes and run the game at refresh/N, with
+ *         the audio rate following. Elsewhere it behaves as auto.
+ *   vrr   auto, plus a sharper timer: the last millisecond of each wait is
+ *         spun so presents land within a fraction of a millisecond of the
+ *         deadline, which a variable-refresh display shows directly. */
+enum {
+  kSnesFramePacing_Auto = 0,
+  kSnesFramePacing_Lock = 1,
+  kSnesFramePacing_Vrr = 2,
+};
+
+
 typedef struct Config {
   int window_width;
   int window_height;
@@ -183,6 +203,8 @@ typedef struct Config {
    * settings are accepted on read. */
   bool frame_blend;
   uint8 vsync;
+  /* [Graphics] FramePacing, kSnesFramePacing_* below (default auto). */
+  uint8 frame_pacing;
 
   /* config.ini [Rewind], for a host whose descriptor sets rewind_settings.
    * The ring holds whole-machine snapshots on a frame cadence, so depth and
@@ -268,6 +290,10 @@ void ConfigUseInGameLauncherDefaults(void);
 /* Escape opens the in-game settings (SnesDesktopHostGame.settings_menu). */
 void ConfigUseSettingsMenuDefaults(void);
 void ParseConfigFile(const char *filename);
+/* [Graphics] FramePacing spellings: auto/timer/0, lock/1, vrr/2. Shared with
+ * the SNESRECOMP_FRAME_PACING override. Returns false for anything else. */
+bool ParseFramePacing(const char *value, uint8 *result);
+const char *FramePacingName(uint8 mode);
 // Re-apply only the [KeyMap] section (launcher hotkey editor wrote it after
 // the initial parse). Keyboard command map is rebuilt; gamepad map and all
 // scalar settings are left alone.

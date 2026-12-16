@@ -1,0 +1,196 @@
+# Frame pacing on displays that are not 60 Hz
+
+An NTSC SNES game runs at 60.0988 frames a second. A fixed-rate display can
+only show each frame for a whole number of refreshes. At about 60 Hz that
+number is 1 for every frame and motion is even. At any other rate it varies,
+and an evenly scrolling game appears to stutter even though every frame was
+produced on time:
+
+| Display | Refreshes per game frame (timer pacing) |
+| --- | --- |
+| 60 Hz | 1, every frame |
+| 74.97 Hz (measured, below) | 1 for about 3 frames, then 2 |
+| 120 Hz | 2, except 1 or 3 about once every 10 s |
+| 144 Hz | 2 or 3, alternating unevenly |
+| 165 Hz | 2 or 3, alternating unevenly |
+
+The host cannot see this from its own timestamps: present calls stay evenly
+spaced at 16.64 ms. The stutter happens when the display scans the frames out.
+
+`[Graphics] FramePacing` in config.ini chooses how game frames meet the
+display. The in-game settings menu offers it as **Frame pacing** under
+Display. The default changes nothing.
+
+| Value | Menu | What it does |
+| --- | --- | --- |
+| `auto` (default) | Auto | The host's own timer at the game's rate. Driver vsync is used only when the display runs at about the game's rate. This is how every port behaved before the setting existed. |
+| `lock` | Lock to refresh | On a display within 0.4% of a whole multiple of the game's rate (60, 120, 180, 240 Hz and their 59.94-style variants), every game frame is held for exactly N refreshes. The game then runs at refresh/N, about 0.16% slower at 60.000 Hz. On other displays it behaves as `auto`, and the log says why. |
+| `vrr` | Variable refresh | `auto` with a sharper timer for G-Sync and FreeSync displays (see below). |
+
+Pacing is host presentation only. The guest runs the same frames in every
+mode. With no input, a 1,320-frame Kirby Super Star run gave a byte-identical
+per-frame WRAM CRC and register trace in each of these cases: the old build
+unpaced, the new build unpaced, and the new build locked and running 25% fast.
+
+## Lock to refresh
+
+This is the "sync to exact content framerate" option found in emulators.
+
+- **Swap interval N.** The presenter holds each frame for N refreshes
+  (`SDL_GL_SetSwapInterval(N)` or `SDL_SetRenderVSync(N)`). The blocking
+  present paces the game. The lock overrides the VSync setting while it is in
+  force.
+- **Bounded latency.** On the OpenGL presenter, `glFinish` runs after each
+  swap while the lock is in force. The swap then returns when the frame has
+  been flipped rather than when it was queued, so the game stays at most one
+  frame ahead of the display. The SDL renderers (Direct3D 11, Vulkan) keep
+  their driver queue. Their latency is the same as the existing VSync-on path
+  at 60 Hz.
+- **Timer floor.** The host timer keeps running at 1.05 × refresh/N. A
+  present that blocks is always later than that, so the timer never waits. If
+  presents stop blocking (vsync forced off in the driver, or an occluded
+  window), the game cannot run more than 5% fast.
+- **Cadence check.** While locked, the host compares the mean present
+  interval with the refresh period. If, after 30 presents, the mean is under
+  85% of the period, the lock is dropped for 10 s and the log says so. A
+  presenter that reports a different swap interval than asked for is dropped
+  for 30 s. SDL's Vulkan renderer accepts only 0 and 1, and SDL2 has no
+  interval above 1.
+- **Audio.** The guest still produces 534 SPC samples per frame, so audio
+  production follows the game rate. The host tells the audio consumer
+  (`RtlAudioSetPaceScale`) to drain at the same scale. The pitch shifts by the
+  same 0.16%, about 3 cents, which is inaudible. The occupancy servo
+  (`common_rtl.c`) keeps its full ±0.5% for ordinary clock drift. Without the
+  scale, the servo would absorb a 0.16% deficit by itself, at the cost of a
+  third of its range.
+- **Not in force** during turbo, `--unpaced`, `DisableFrameDelay`, netplay,
+  a game with its own presentation rate (`presentation_hz`), dummy or
+  offscreen video, or the software renderer.
+
+## Variable refresh (G-Sync, FreeSync, "adaptive sync")
+
+A variable-refresh display refreshes when a frame arrives, so it runs at
+60.1 Hz and every frame is shown once. The host needs nothing special for
+this, because the `auto` path already presents each frame as soon as it is
+due, without waiting for vsync, whenever the display is not running at about
+60 Hz. Whether the display actually switches into VRR depends on the
+presenter and the driver.
+
+- **Direct3D 11** (`Renderer = direct3d11`, or `auto` with
+  `OutputMethod = SDL`). SDL 3.4 creates a flip-model swap chain
+  (`DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL`) with
+  `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` when the system supports it. At swap
+  interval 0 in a window or borderless fullscreen it presents with
+  `DXGI_PRESENT_ALLOW_TEARING`, which is Microsoft's stated requirement for
+  VRR in windowed mode
+  ([Variable refresh rate displays](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays)).
+  This is the most reliable route.
+- **OpenGL** (the default `OutputMethod`, needed for shaders and HD Mode 7).
+  VRR in a window depends on the GPU driver. On NVIDIA, both of these are
+  needed: G-Sync enabled for "windowed and full screen mode", and *Vulkan /
+  OpenGL present method* set to *Prefer layered on DXGI swapchain*, so the GL
+  window presents through a DXGI flip chain. Neither is documented by NVIDIA
+  for OpenGL specifically.
+- **Exclusive fullscreen** (`Fullscreen = 2`) is the case G-Sync and FreeSync
+  drivers have supported longest, with either presenter. Not tested here.
+- **The display must run faster than the game.** At a desktop refresh of
+  about 60 Hz the host uses ordinary vsync (interval 1), which VRR also
+  handles. The VRR range must include 60 Hz. Most do.
+
+`FramePacing = vrr` adds one thing to `auto`: the last millisecond of each
+frame wait is spun instead of slept. A VRR display shows the present time
+directly, so the waiter's sub-millisecond overshoot becomes frame-time
+jitter. It costs about 1 ms of CPU per frame. Measured at 74.97 Hz (OpenGL,
+windowed, 1,170 frames, one run), the present-interval standard deviation
+was 0.25 ms, against 0.34–0.55 ms over six `auto`/old-build runs, and the
+p1–p99 spread 16.0–17.3 ms against about 15.7–17.6 ms. The rest is the
+game's own per-frame work, which still sits between the wake and the
+present.
+
+SDL has no API that reports whether VRR is engaged, and neither does this
+host. Check with the monitor's on-screen refresh counter, or with the
+driver's G-Sync indicator.
+
+## Other fixed rates (74, 75, 144, 165 Hz)
+
+No pacing fixes these without VRR, because 60.0988 does not divide into them.
+The choices are these:
+
+- `[Graphics] FrameBlend = 1`. Each presented frame is averaged with the
+  previous one, which softens the 1/2-refresh alternation into blur. It costs
+  sharpness, and some ports disable it.
+- Set the display to 60 or 120 Hz and use `FramePacing = lock`.
+- A VRR-capable display, as above.
+
+## Measuring it
+
+`SNESRECOMP_FRAME_TIMING=<csv>` ([WINDOWS_STARTUP_TIMING.md](WINDOWS_STARTUP_TIMING.md))
+now also records, for every present, the display's most recent vblank and
+refresh period from DWM's composition clock (`vblank_seconds`,
+`refresh_seconds`, Windows only, 0 elsewhere) and the lock in force
+(`lock_refreshes`). The refresh a present lands on is estimated as the first
+vblank after it completes. The difference between consecutive frames' vblank
+indexes is the number of refreshes that frame was held for.
+
+For measurement only, `SNESRECOMP_FRAME_PACING=auto|lock|vrr` overrides the
+setting for one run. `SNESRECOMP_FRAME_PACING_LOCK_REFRESHES=N` forces a lock
+of N refreshes whatever the display, so the mechanism can be checked on a
+display that is not a 60 Hz multiple. The game then runs at the wrong speed.
+
+### Results, 2026-12-16
+
+Setup: RTX 5070, Samsung LS32B30 at 74.97 Hz (DWM reports the primary
+monitor's clock; these runs were on the only display), Windows 11, OpenGL presenter,
+windowed, SDL 3.4.10. The game was Kirby Super Star (interpreter-only test
+port), frames 150–1,320 with no input.
+
+| Mode | Present interval mean / sd | p1–p99 | Refreshes held per frame |
+| --- | --- | --- | --- |
+| Before (old build; VSync = 1, effective interval 0 at this rate) | 16.639 / 0.370 ms | 15.77–17.50 ms | not recorded |
+| `auto` | 16.639 / 0.482 ms | 15.66–17.62 ms | 1 ×881, 2 ×289 |
+| Repeats: before ×2, `auto` ×2 | sd 0.546, 0.336 / 0.445, 0.417 ms | about 15.8–17.5 ms | `auto`: 1 ×879–881, 2 ×289–290 |
+| `vrr` | 16.639 / 0.245 ms | 16.02–17.32 ms | 1 ×880, 2 ×290 (fixed 74.97 Hz, no VRR here) |
+| `lock` (74.97 Hz is not a multiple) | 16.638 / 0.392 ms | 15.76–17.66 ms | 1 ×880, 2 ×290; log: "not in force" |
+| `lock`, forced N = 1 | 13.338 / 0.132 ms | 13.09–13.57 ms | 1 ×1,170 |
+| `lock`, forced N = 2 | 26.676 / 0.244 ms | 26.37–27.00 ms | 2 ×1,170 |
+
+The `auto` row is the Breath of Fire report reproduced: a quarter of the
+frames are held for two refreshes, and the hold pattern changes on 49% of
+frames. Old build and `auto` are the same within run-to-run spread; the
+per-present DWM query does not add measurable jitter. The vblank estimate
+can misplace a present that completes right at a vblank (one frame of
+1,170 came out as "0 refreshes" in one run).
+
+The forced locks show the mechanism: the swap interval holds every frame for
+exactly N refreshes, and the present cadence follows the display's vblank. In the forced N = 1 (+24.75%) and N = 2 (−37.6%) runs, audio
+(`SNESRECOMP_AUDIO_STATS`) dropped nothing and underflowed only during
+start-up priming. Ring occupancy stayed at 1,499–2,413 natives, against
+1,550–2,087 for `auto`.
+
+**Not measured here:**
+
+- A real 60, 120 or 240 Hz lock. This display offers no such mode, and
+  changing the desktop refresh was not done.
+- Scanout. The refresh counts are estimated from DWM's vblank clock, not
+  observed on the panel.
+- Whether VRR engaged. The LS32B30 is a FreeSync panel, but G-Sync
+  Compatible state was not checked, and the runs were windowed OpenGL.
+- The SDL Direct3D 11 presenter in lock mode.
+- Latency.
+
+These need a player with the hardware, as in the checklist below.
+
+### Checklist for a player
+
+1. **120 or 60 Hz display, `FramePacing = lock`.** Walking or scrolling
+   should be perfectly even. The log should contain
+   `frame pacing: locked, 2 refreshes per frame` (or `1`). A
+   `FRAME_TIMING` capture should show `refreshes held` equal to N on every
+   frame.
+2. **144 or 165 Hz without VRR.** `lock` should log "not in force". Compare
+   `FrameBlend = 1` against off.
+3. **G-Sync or FreeSync display.** Try `Renderer = direct3d11` first, then
+   OpenGL with the NVIDIA settings above. Use the monitor's refresh readout:
+   it should sit at about 60 Hz in game. Compare `auto` against `vrr`.
+4. **74/75 Hz FreeSync (this report's display).** Same as item 3. With VRR
+   engaged, the stutter in the table above should disappear.

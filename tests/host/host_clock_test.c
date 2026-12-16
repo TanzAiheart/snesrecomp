@@ -10,6 +10,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdbool.h>
 
 #include "host_clock.h"
 
@@ -117,6 +118,74 @@ int main(void) {
   assert(snes_host_presentation_hz(0, NAN) == 60);
   assert(snes_host_presentation_hz(120, 165) == 120);
   assert(snes_host_presentation_hz(100, 165) == 165);
+
+  /* Refresh lock: a whole number of refreshes per frame when refresh/N is
+   * within 0.4% of the game's rate, nothing otherwise. */
+  {
+    const double tol = SNES_HOST_REFRESH_LOCK_TOLERANCE;
+    const unsigned max = SNES_HOST_REFRESH_LOCK_MAX;
+    static const struct { double hz; unsigned want; } kLock[] = {
+      {60, 1}, {60000.0 / 1001, 1}, {120, 2}, {120000.0 / 1001, 2},
+      {180, 3}, {240, 4}, {240000.0 / 1001, 4}, {360, 6},
+      /* No whole multiple: these keep the timer (and FrameBlend). */
+      {74.97, 0}, {75, 0}, {90, 0}, {100, 0}, {144, 0}, {165, 0},
+      {50, 0}, {30, 0}, {59.5, 0}, {61, 0},
+    };
+    for (size_t i = 0; i < sizeof(kLock) / sizeof(kLock[0]); ++i) {
+      unsigned got = snes_host_refresh_lock(kLock[i].hz, sim, tol, max);
+      if (got != kLock[i].want)
+        printf("refresh lock %.4f Hz: got %u, want %u\n", kLock[i].hz, got, kLock[i].want);
+      assert(got == kLock[i].want);
+    }
+    /* 600 Hz would be 10 refreshes: past the cap. A PAL title locks to 50. */
+    assert(snes_host_refresh_lock(600, sim, tol, max) == 0);
+    assert(snes_host_refresh_lock(100, 50.0, tol, max) == 2);
+    assert(snes_host_refresh_lock(NAN, sim, tol, max) == 0);
+    assert(snes_host_refresh_lock(60, 0, tol, max) == 0);
+    assert(snes_host_refresh_lock(0, sim, tol, max) == 0);
+
+    /* The floor: a locked clock whose presents block once per refresh never
+     * waits on its own timer, and one whose presents do not block runs at
+     * most 5% fast instead of bursting. */
+    const double locked = 60.0, period = 1 / locked;
+    SnesHostClock lock;
+    snes_host_clock_reset(&lock, 0, locked * SNES_HOST_REFRESH_LOCK_FLOOR, locked);
+    double now = 0, waited = 0;
+    for (int i = 0; i < 600; ++i) {
+      if (!snes_host_clock_simulation_due(&lock, now)) { waited += lock.next_simulation - now; now = lock.next_simulation; }
+      double started = now;
+      now = (floor(now / period + 1e-9) + 1) * period;  /* present returns at the next vblank */
+      snes_host_clock_simulation_done_from_start(&lock, started, now, false, 1);
+    }
+    assert(waited == 0);
+    snes_host_clock_reset(&lock, 0, locked * SNES_HOST_REFRESH_LOCK_FLOOR, locked);
+    now = 0;
+    for (int i = 0; i < 600; ++i) {
+      if (!snes_host_clock_simulation_due(&lock, now)) now = lock.next_simulation;
+      double started = now;
+      now += 0.002;                                     /* presents return at once */
+      snes_host_clock_simulation_done_from_start(&lock, started, now, false, 1);
+    }
+    assert(599 / (now - 0.002) <= locked * SNES_HOST_REFRESH_LOCK_FLOOR * 1.0001);
+
+    /* The cadence monitor: blocking presents pass, non-blocking ones fail
+     * after 30 samples, and a pause restarts the measurement. */
+    SnesHostLockMonitor m;
+    snes_host_lock_monitor_reset(&m);
+    bool ok = true;
+    for (int i = 0; i <= 120 && ok; ++i)
+      ok = snes_host_lock_monitor_note(&m, i * period + (i % 3) * 0.0004, period);
+    assert(ok);
+    snes_host_lock_monitor_reset(&m);
+    int failed_at = -1;
+    for (int i = 0; i <= 120; ++i)
+      if (!snes_host_lock_monitor_note(&m, i * 0.004, period)) { failed_at = i; break; }
+    assert(failed_at >= 30 && failed_at <= 32);
+    snes_host_lock_monitor_reset(&m);
+    for (int i = 0; i <= 20; ++i) assert(snes_host_lock_monitor_note(&m, i * 0.004, period));
+    assert(snes_host_lock_monitor_note(&m, 1.0, period));   /* a pause: start over */
+    for (int i = 1; i <= 25; ++i) assert(snes_host_lock_monitor_note(&m, 1.0 + i * 0.004, period));
+  }
 
   puts("host_clock: all checks passed");
   return 0;

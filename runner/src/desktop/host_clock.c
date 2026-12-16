@@ -76,3 +76,34 @@ double snes_host_presentation_hz(unsigned fps, double display_refresh) {
   if (!isfinite(display_refresh) || display_refresh < 1) return 60;
   return fmin(display_refresh, 360);
 }
+
+unsigned snes_host_refresh_lock(double refresh_hz, double simulation_hz,
+                                double tolerance, unsigned max_refreshes) {
+  if (!isfinite(refresh_hz) || !isfinite(simulation_hz) || !isfinite(tolerance) ||
+      refresh_hz <= 0 || simulation_hz <= 0 || tolerance < 0)
+    return 0;
+  double n = floor(refresh_hz / simulation_hz + 0.5);
+  if (n < 1 || n > max_refreshes) return 0;
+  double locked_hz = refresh_hz / n;
+  return fabs(locked_hz / simulation_hz - 1) <= tolerance ? (unsigned)n : 0;
+}
+
+void snes_host_lock_monitor_reset(SnesHostLockMonitor *m) {
+  *m = (SnesHostLockMonitor){0};
+}
+
+bool snes_host_lock_monitor_note(SnesHostLockMonitor *m, double now,
+                                 double expected_period) {
+  if (!(expected_period > 0)) return true;
+  if (m->last > 0) {
+    double interval = now - m->last;
+    if (interval < 0 || interval > 4 * expected_period) {
+      m->samples = 0;                 /* a pause or menu, not a cadence */
+    } else {
+      m->mean = m->samples ? m->mean + 0.1 * (interval - m->mean) : interval;
+      ++m->samples;
+    }
+  }
+  m->last = now;
+  return m->samples < 30 || m->mean >= 0.85 * expected_period;
+}

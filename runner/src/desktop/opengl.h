@@ -20,6 +20,10 @@ extern "C" {
 /* Swap interval for the GL presenter: 0 immediate, 1 wait for the panel,
  * -1 late-swap-tearing ("Adaptive"). Call before OpenGLRenderer_Create. */
 void snesrecomp_opengl_set_vsync(int interval);
+/* The interval the driver reports now (-2 unknown), and an opt-in glFinish
+ * after every swap for a host whose pacing comes from vsync itself. */
+int snesrecomp_opengl_swap_interval(void);
+void snesrecomp_opengl_set_hard_sync(int enabled);
 void snesrecomp_opengl_capture_frame(uint32_t frame);
 void snesrecomp_opengl_set_viewport(void (*compute)(int, int, int, int,
                                                    SnesDisplayViewport *));

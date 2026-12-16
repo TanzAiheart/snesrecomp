@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <math.h>
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>
@@ -3208,6 +3209,19 @@ double RtlAudioOutputRate(void) {
   return s_render_output_rate;
 }
 
+/* Feed-forward for a host that deliberately paces the guest off its nominal
+ * rate (RtlAudioSetPaceScale). Read by the consumer under the APU lock. */
+static double s_render_pace_scale = 1.0;
+
+void RtlAudioSetPaceScale(double scale) {
+  if (isnan(scale)) scale = 1.0;
+  else if (scale < 0.25) scale = 0.25;
+  else if (scale > 4) scale = 4;
+  if (g_snes && g_snes->apu) RtlApuLock();
+  s_render_pace_scale = scale;
+  if (g_snes && g_snes->apu) RtlApuUnlock();
+}
+
 static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
   if (frames <= 0) return;
   uint32_t available = dsp_available(dsp);
@@ -3235,7 +3249,8 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
   if (servo > 1.0 + RTL_AUDIO_SERVO_MAX) servo = 1.0 + RTL_AUDIO_SERVO_MAX;
   if (servo < 1.0 - RTL_AUDIO_SERVO_MAX) servo = 1.0 - RTL_AUDIO_SERVO_MAX;
   /* Natives to advance per output frame: the rate ratio, trimmed by the servo. */
-  double ratio = (RTL_AUDIO_NATIVE_RATE / s_render_output_rate) * servo;
+  double ratio = (RTL_AUDIO_NATIVE_RATE / s_render_output_rate) * servo *
+                 s_render_pace_scale;
 
   /* Natives spanned by this request, including the carried phase. The last
    * output frame interpolates between floor(pos) and floor(pos)+1, so one

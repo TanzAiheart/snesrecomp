@@ -181,6 +181,46 @@ static void test_vsync_tristate(void) {
   }
 }
 
+/* [Graphics] FramePacing: absent means auto and stays absent until the
+ * player picks something; every value survives a restart. */
+static void test_frame_pacing(void) {
+  write_file(kBaseIni);
+  ParseConfigFile(kPath);
+  CHECK(g_config.frame_pacing == kSnesFramePacing_Auto, "default pacing: got %d",
+        g_config.frame_pacing);
+  WriteConfigFile(kPath);
+  const char *out = read_file();
+  CHECK(out && !strstr(out, "FramePacing"), "auto pacing was written into a file without it");
+
+  static const uint8 kModes[] = {kSnesFramePacing_Lock, kSnesFramePacing_Vrr,
+                                 kSnesFramePacing_Auto};
+  for (size_t i = 0; i < sizeof(kModes); i++) {
+    g_config.frame_pacing = kModes[i];
+    WriteConfigFile(kPath);
+    g_config.frame_pacing = 0xEE;
+    ParseConfigFile(kPath);
+    CHECK(g_config.frame_pacing == kModes[i], "pacing %d came back as %d",
+          kModes[i], g_config.frame_pacing);
+  }
+  out = read_file();   /* chosen once, kept: auto is now written back */
+  CHECK(out && strstr(out, "FramePacing = auto"), "auto did not replace an earlier choice");
+
+  static const struct { const char *text; uint8 want; } kSpell[] = {
+    {"lock", kSnesFramePacing_Lock}, {"LOCK", kSnesFramePacing_Lock},
+    {"vrr", kSnesFramePacing_Vrr}, {"timer", kSnesFramePacing_Auto},
+    {"1", kSnesFramePacing_Lock}, {"2", kSnesFramePacing_Vrr},
+  };
+  for (size_t i = 0; i < sizeof(kSpell) / sizeof(kSpell[0]); i++) {
+    char body[128];
+    snprintf(body, sizeof(body), "[Graphics]\nFramePacing = %s\n", kSpell[i].text);
+    write_file(body);
+    g_config.frame_pacing = 0xEE;
+    ParseConfigFile(kPath);
+    CHECK(g_config.frame_pacing == kSpell[i].want, "FramePacing = %s: got %d",
+          kSpell[i].text, g_config.frame_pacing);
+  }
+}
+
 /* A config.ini with none of these sections must still come back complete:
  * WriteConfigFile appends what it owns rather than losing it. */
 static void test_written_from_nothing(void) {
@@ -402,6 +442,7 @@ int main(void) {
   test_fullscreen_roundtrip();
   test_player_sources_roundtrip();
   test_vsync_tristate();
+  test_frame_pacing();
   test_written_from_nothing();
   test_video_settings_roundtrip();
   test_multitap_seats_roundtrip();

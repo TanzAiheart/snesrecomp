@@ -25,6 +25,7 @@
 #include "desktop/sdl_compat.h"
 #ifdef _WIN32
 #include <windows.h>
+#include <dwmapi.h>   /* DWM_TIMING_INFO only; the call is resolved at run time */
 #include <direct.h>
 #else
 #include <dirent.h>
@@ -364,6 +365,36 @@ static double MonotonicSeconds(void) {
   return (double)SDL_GetPerformanceCounter() / SDL_GetPerformanceFrequency();
 }
 
+/* The display's last vblank (in MonotonicSeconds' clock) and its refresh
+ * period, from DWM's composition clock. Diagnostics only (FRAME_TIMING): one
+ * call per present while a timing capture runs. */
+static bool DisplayVblankClock(double *vblank_at, double *period) {
+#ifdef _WIN32
+  typedef HRESULT (WINAPI *GetTiming)(HWND, void *);
+  static GetTiming get_timing;
+  static bool tried;
+  static double ticks_per_second;
+  if (!tried) {
+    tried = true;
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    get_timing = dwm ? (GetTiming)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo") : NULL;
+    LARGE_INTEGER f;
+    ticks_per_second = QueryPerformanceFrequency(&f) ? (double)f.QuadPart : 0;
+  }
+  if (!get_timing || ticks_per_second <= 0) return false;
+  DWM_TIMING_INFO info;
+  memset(&info, 0, sizeof(info));
+  info.cbSize = sizeof(info);
+  if (FAILED(get_timing(NULL, &info)) || !info.qpcRefreshPeriod) return false;
+  *vblank_at = (double)info.qpcVBlank / ticks_per_second;
+  *period = (double)info.qpcRefreshPeriod / ticks_per_second;
+  return true;
+#else
+  (void)vblank_at; (void)period;
+  return false;
+#endif
+}
+
 /* All-thread process CPU, sampled only at the runtime window boundaries. */
 static double ProcessCpuSeconds(void) {
 #ifdef _WIN32
@@ -419,6 +450,12 @@ typedef struct FrameTiming {
   unsigned frame, field, replay, aggregate;
   double at, present_at, periods, stages[kProfileCount];
   unsigned presentations;
+  /* The display's most recent vblank and refresh period when the frame was
+   * presented (Windows DWM's clock; 0 where unavailable), and the refresh
+   * lock in force: what turns even present timestamps into the refreshes
+   * each frame was actually held for (docs/FRAME_PACING.md). */
+  double vblank_at, refresh_period;
+  unsigned lock_refreshes;
 #if SNESRECOMP_PRIVATE_REVIEW
   double present_cpu;
   double audio_producer_wait;
@@ -523,10 +560,17 @@ static FrameTiming *BeginFrameTimingPresent(unsigned frame) {
   return prior;
 }
 
+static bool DisplayVblankClock(double *vblank_at, double *period);
+static unsigned g_lock_refreshes;
 static void EndFrameTimingPresent(FrameTiming *prior) {
   if (g_frame_timing_present_scope) {
-    if (!g_frame_timing_present_scope->presentations)
-      g_frame_timing_present_scope->present_at = MonotonicSeconds();
+    if (!g_frame_timing_present_scope->presentations) {
+      FrameTiming *t = g_frame_timing_present_scope;
+      t->present_at = MonotonicSeconds();
+      if (!DisplayVblankClock(&t->vblank_at, &t->refresh_period))
+        t->vblank_at = t->refresh_period = 0;
+      t->lock_refreshes = g_lock_refreshes;
+    }
     ++g_frame_timing_present_scope->presentations;
   } else if (g_frame_timing_present_depth) ++g_frame_timing_unmatched_presents;
   if (g_frame_timing_present_depth) --g_frame_timing_present_depth;
@@ -641,6 +685,20 @@ static void WaitUntil(double deadline) {
   }
   ProfileEnd(kProfileWait, profile_start);
 }
+/* FramePacing = vrr: sleep to a millisecond before the deadline, then spin.
+ * A variable-refresh display shows each frame when it is presented, so the
+ * ordinary waiter's sub-millisecond overshoot becomes visible frame-time
+ * jitter there; the spin costs about a millisecond of CPU per frame. */
+static void WaitUntilPrecise(double deadline) {
+  if (deadline - MonotonicSeconds() > 0.0015) WaitUntil(deadline - 0.001);
+  HostProfileToken profile_start = ProfileStart();
+  while (MonotonicSeconds() < deadline) {
+#if SNESRECOMP_SDL3
+    SDL_CPUPauseInstruction();
+#endif
+  }
+  ProfileEnd(kProfileWait, profile_start);
+}
 static double DisplayRefresh(void) {
   if (!g_window) return 60;
 #if SNESRECOMP_SDL3
@@ -661,6 +719,125 @@ static double WantedPresentationHz(double refresh) {
 }
 static bool PresentationDecoupled(void) { return WantedPresentationHz(0) > 0; }
 
+/* ── Frame pacing ([Graphics] FramePacing, kSnesFramePacing_* in config.h) ──
+ * Host-side only: the guest runs the same frames whichever mode is chosen.
+ * SNESRECOMP_FRAME_PACING=auto|lock|vrr overrides the setting for one run;
+ * SNESRECOMP_FRAME_PACING_LOCK_REFRESHES=N forces a lock of N refreshes per
+ * frame whatever the display rate (a measurement aid: the game runs at
+ * refresh/N, so off a 60 Hz multiple it runs at the wrong speed). */
+static bool g_frame_pacing_env_read;
+static int g_frame_pacing_env = -1;
+static unsigned g_frame_pacing_forced_refreshes;
+static unsigned FramePacingMode(void) {
+  if (!g_frame_pacing_env_read) {
+    g_frame_pacing_env_read = true;
+    const char *mode = HostGetenv("FRAME_PACING");
+    uint8 parsed;
+    if (mode && *mode) {
+      if (ParseFramePacing(mode, &parsed)) g_frame_pacing_env = parsed;
+      else fprintf(stderr, "SNESRECOMP_FRAME_PACING=%s: want auto, lock or vrr\n", mode);
+    }
+    const char *forced = HostGetenv("FRAME_PACING_LOCK_REFRESHES");
+    if (forced) {
+      long n = strtol(forced, NULL, 10);
+      if (n >= 1 && n <= SNES_HOST_REFRESH_LOCK_MAX)
+        g_frame_pacing_forced_refreshes = (unsigned)n;
+    }
+  }
+  return g_frame_pacing_env >= 0 ? (unsigned)g_frame_pacing_env : g_config.frame_pacing;
+}
+
+/* The refresh rate as exactly as SDL knows it (59.94 is 60000/1001). */
+static double DisplayRefreshPrecise(void) {
+#if SNESRECOMP_SDL3
+  if (g_window) {
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window));
+    if (mode && mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0)
+      return (double)mode->refresh_rate_numerator / mode->refresh_rate_denominator;
+  }
+#endif
+  return DisplayRefresh();
+}
+
+/* Refresh lock state. g_lock_refreshes is the swap interval in force (0 =
+ * not locked); g_lock_hz the game rate it implies. A presenter that refuses
+ * the interval, or presents that turn out not to block on the display, set
+ * g_lock_refused_until: the host keeps ordinary pacing for a while and then
+ * tries again (a minimised window, say, is not refused forever). */
+static double g_lock_hz;
+static double g_lock_refused_until;
+static SnesHostLockMonitor g_lock_monitor;
+/* --unpaced: this run only, never written to config.ini. Pacing is host
+ * presentation; the guest runs the same frames either way.
+ * g_present_unseen: a scripted run on the dummy or offscreen video driver, not
+ * capturing: no one can see the window, so the SDL renderer skips clearing,
+ * scaling and presenting frames (SdlRenderer_EndDraw). Set once at startup. */
+static bool g_present_unseen;
+static bool g_unpaced;
+
+static bool FramePacingLockAllowed(void) {
+  return FramePacingMode() == kSnesFramePacing_Lock && !PresentationDecoupled() &&
+         !g_config.disable_frame_delay && !g_turbo && !g_unpaced &&
+         !g_present_unseen && !g_netplay_session &&
+         g_config.output_method != kOutputMethod_SDLSoftware;
+}
+
+/* The rate the simulation clock runs at: the game's own, or while locked a
+ * floor just above refresh/N that blocking presents always beat. */
+static double PacingHz(void) {
+  return g_lock_refreshes ? g_lock_hz * SNES_HOST_REFRESH_LOCK_FLOOR : g_simulation_hz;
+}
+
+static void SetFramePacingLock(unsigned refreshes, double hz, const char *why) {
+  if (refreshes == g_lock_refreshes && (!refreshes || hz == g_lock_hz)) return;
+  g_lock_refreshes = refreshes;
+  g_lock_hz = refreshes ? hz : 0;
+  snes_host_lock_monitor_reset(&g_lock_monitor);
+  RtlAudioSetPaceScale(refreshes ? hz / g_simulation_hz : 1.0);
+#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
+  snesrecomp_opengl_set_hard_sync(refreshes != 0);
+#endif
+  g_reset_clock = true;
+  if (refreshes)
+    host_report_breadcrumb("frame pacing: locked, %u refresh%s per frame, game at %.4f Hz (%+.3f%%)",
+        refreshes, refreshes == 1 ? "" : "es", hz, (hz / g_simulation_hz - 1) * 100);
+  else
+    host_report_breadcrumb("frame pacing: timer at %.4f Hz (%s)", g_simulation_hz, why);
+}
+
+/* Decide whether the lock should be in force. Called from the same 0.25 s
+ * check that follows display and turbo changes (SyncPresentationVSync). */
+static void UpdateFramePacingLock(double now) {
+  unsigned refreshes = 0;
+  double hz = 0;
+  const char *why = "lock not selected";
+  if (FramePacingLockAllowed()) {
+    double refresh = DisplayRefreshPrecise();
+    refreshes = g_frame_pacing_forced_refreshes ? g_frame_pacing_forced_refreshes
+        : snes_host_refresh_lock(refresh, g_simulation_hz,
+                                 SNES_HOST_REFRESH_LOCK_TOLERANCE,
+                                 SNES_HOST_REFRESH_LOCK_MAX);
+    if (refreshes) hz = refresh / refreshes;
+    why = "display is not a whole multiple of the game's rate";
+    if (refreshes && now < g_lock_refused_until) {
+      refreshes = 0;
+      why = "lock refused, retrying later";
+    }
+  } else if (FramePacingMode() == kSnesFramePacing_Lock) {
+    why = "turbo, unpaced, netplay or a custom presentation rate";
+  }
+  /* Say once per reason why a selected lock is not in force: a player who
+   * chose it on a 75 or 144 Hz display can read why in the log. */
+  static const char *reported;
+  if (!refreshes && FramePacingMode() == kSnesFramePacing_Lock && why != reported) {
+    reported = why;
+    host_report_breadcrumb("frame pacing: lock selected, not in force at %.3f Hz: %s",
+                           DisplayRefreshPrecise(), why);
+  }
+  if (refreshes) reported = NULL;
+  SetFramePacingLock(refreshes, hz, why);
+}
+
 /* The swap interval this host wants: 0 immediate, 1 wait for the panel, -1
  * late-swap-tearing ("adaptive" in the launcher -- sync above the refresh,
  * immediate below, so a dropped frame tears instead of halving the rate).
@@ -668,17 +845,11 @@ static bool PresentationDecoupled(void) { return WantedPresentationHz(0) > 0; }
  * elsewhere and must not also wait on the driver. A lockstep game also uses
  * its own timer when the display does not match the simulation rate: waiting
  * on both clocks can otherwise stretch a game frame across two refreshes.
- * Keep the saved Off/On/Adaptive choice for a matching display. */
-/* --unpaced: this run only, never written to config.ini. Pacing is host
- * presentation; the guest runs the same frames either way. */
-static bool g_unpaced;
-/* A scripted run on the dummy or offscreen video driver, not capturing: no one
- * can see the window, so the SDL renderer skips clearing, scaling and
- * presenting frames (SdlRenderer_EndDraw). Set once at startup. */
-static bool g_present_unseen;
-
+ * Keep the saved Off/On/Adaptive choice for a matching display.
+ * A refresh lock (FramePacing = lock) asks for its N refreshes per frame. */
 static int VSyncInterval(void) {
   if (PresentationDecoupled() || g_config.disable_frame_delay || g_turbo || g_unpaced) return 0;
+  if (g_lock_refreshes) return (int)g_lock_refreshes;
   double refresh = DisplayRefresh();
   if (refresh > 0 && fabs(refresh - g_simulation_hz) > 1.5) return 0;
   switch (g_config.vsync) {
@@ -789,6 +960,7 @@ int snesrecomp_get_fullscreen(void)
  * these, and they are defined further down the file. */
 static void FrameBlendConfigure(void);
 void ChangeWindowScale(int scale_step);
+static int PresenterSwapInterval(void);
 
 void snesrecomp_set_vsync(int mode)
 {
@@ -823,6 +995,7 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
         *last_turbo = cur;
         *last_turbo_present = 0.0;
     }
+    UpdateFramePacingLock(now);
     int interval = VSyncInterval();
     if (!turbo_changed && interval == *last_interval)
         return;
@@ -832,6 +1005,36 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
 #endif
     if (g_renderer_funcs.Reconfigure)
         g_renderer_funcs.Reconfigure();
+    if (g_lock_refreshes) {
+        /* A presenter that cannot hold a frame for N refreshes (SDL's Vulkan
+         * renderer takes only 0 and 1; SDL2 has no interval at all) must not
+         * be trusted to pace the game: fall back to the timer. */
+        int effective = PresenterSwapInterval();
+        if (effective != (int)g_lock_refreshes) {
+            host_report_breadcrumb("frame pacing: presenter refused swap interval %u (has %d)",
+                                   g_lock_refreshes, effective);
+            g_lock_refused_until = now + 30;
+            SetFramePacingLock(0, 0, "presenter refused the interval");
+            *last_interval = VSyncInterval();
+#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
+            snesrecomp_opengl_set_vsync(*last_interval);
+#endif
+            if (g_renderer_funcs.Reconfigure)
+                g_renderer_funcs.Reconfigure();
+        }
+    }
+}
+
+/* Called after each completed real-time present while locked. */
+static void NoteFramePacingPresent(double now) {
+    if (!g_lock_refreshes) return;
+    if (!snes_host_lock_monitor_note(&g_lock_monitor, now, 1.0 / g_lock_hz)) {
+        host_report_breadcrumb("frame pacing: presents are not waiting for the display "
+                               "(mean %.2f ms, want %.2f ms); timer pacing for 10 s",
+                               g_lock_monitor.mean * 1000, 1000.0 / g_lock_hz);
+        g_lock_refused_until = now + 10;
+        SetFramePacingLock(0, 0, "presents did not block");
+    }
 }
 
 void snesrecomp_set_frame_blend(int enabled)
@@ -3358,6 +3561,15 @@ static void SetPixelShapeSet(void *ud, int v) {
   g_config.display_aspect = (uint8)SnesDisplayAspect_Clamp(v);
   g_config_dirty = true;
 }
+static int SetFramePacingGet(void *ud) { (void)ud; return g_config.frame_pacing; }
+static void SetFramePacingSet(void *ud, int v) {
+  (void)ud;
+  g_config.frame_pacing = (uint8)(v == kSnesFramePacing_Lock ? kSnesFramePacing_Lock :
+                                  v == kSnesFramePacing_Vrr ? kSnesFramePacing_Vrr :
+                                  kSnesFramePacing_Auto);
+  g_lock_refused_until = 0;   /* a fresh choice gets a fresh try */
+  g_config_dirty = true;
+}
 static int SetBlurBordersGet(void *ud) { (void)ud; return g_config.blur_borders; }
 static void SetBlurBordersSet(void *ud, int v) { (void)ud; g_config.blur_borders = v != 0; g_config_dirty = true; }
 static int SetBlurBordersDimmed(void *ud) { (void)ud; return 0; }   /* every presenter draws it */
@@ -3522,6 +3734,16 @@ static void RegisterHostSettings(void) {
     it.help = "TV STRETCHES PIXELS LIKE A CRT DID. SQUARE KEEPS EVERY PIXEL SQUARE.";
     snes_settings_menu_add(&it);
   }
+#if !defined(__ANDROID__) && !defined(__SWITCH__) && !defined(__3DS__) && !defined(__vita__)
+  {
+    static const char *const kPacing[] = {"AUTO", "LOCK TO REFRESH", "VARIABLE REFRESH"};
+    memset(&it, 0, sizeof(it));
+    it.kind = kSnesSetting_Choice; it.label = "FRAME PACING";
+    it.get = SetFramePacingGet; it.set = SetFramePacingSet; it.choices = kPacing; it.count = 3;
+    it.help = "LOCK: SMOOTH ON 60/120/240 HZ SCREENS, GAME 0.2% SLOWER. VARIABLE: G-SYNC/FREESYNC.";
+    snes_settings_menu_add(&it);
+  }
+#endif
   if (g_game->blur_borders_supported) {
     memset(&it, 0, sizeof(it));
     it.kind = kSnesSetting_Toggle; it.label = "BLURRED BORDERS";
@@ -3913,9 +4135,9 @@ static bool SdlRenderer_Init(SDL_Window *window) {
 #endif
   if (kDebugFlag || HostGetenv("HOST_PROFILE") || HostGetenv("FRAME_TIMING")) {
     const char *name = snesrecomp_sdl_renderer_name(renderer);
-    printf("Renderer: %s (vsync=%d display_hz=%.3f simulation_hz=%.6f)\n",
+    printf("Renderer: %s (vsync=%d display_hz=%.3f simulation_hz=%.6f frame_pacing=%s)\n",
            name ? name : "(unknown)", snesrecomp_sdl_get_render_vsync(renderer),
-           DisplayRefresh(), g_simulation_hz);
+           DisplayRefresh(), g_simulation_hz, FramePacingName((uint8)FramePacingMode()));
   }
   g_renderer = renderer;
 
@@ -4189,6 +4411,15 @@ static void SdlRenderer_EndDraw(void) {
 
 /* SDL_Renderer re-activates its own context on every call, so only the
  * settings a live renderer holds need re-applying. */
+/* The swap interval the active presenter reports, -2 when it cannot say. */
+static int PresenterSwapInterval(void) {
+#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
+  if (g_config.output_method == kOutputMethod_OpenGL)
+    return snesrecomp_opengl_swap_interval();
+#endif
+  return g_renderer ? snesrecomp_sdl_get_render_vsync(g_renderer) : -2;
+}
+
 static void SdlRenderer_Reconfigure(void) {
   if (!g_renderer) return;
   if (g_config.output_method != kOutputMethod_SDLSoftware)
@@ -6426,7 +6657,7 @@ error_reading:;
   g_observation_clock=&video_clock;
   double presentation_hz = WantedPresentationHz(DisplayRefresh());
   if (presentation_hz <= 0) presentation_hz = g_simulation_hz;
-  snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+  snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
   double next_display_check = 0;
   bool last_turbo = false;
   double last_turbo_present = 0.0;
@@ -6694,7 +6925,7 @@ error_reading:;
         &last_vsync_interval, &next_vsync_check);
 
     if (lua_bridge_paused()) {
-      snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
       SDL_Delay(16);
       continue;
     }
@@ -6710,7 +6941,7 @@ error_reading:;
           memcpy(pixels+(size_t)y*pitch, picture+(size_t)y*width*4, (size_t)width*4);
         g_renderer_funcs.EndDraw();
       }
-      snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
       SDL_Delay(16);
       continue;
     }
@@ -6719,7 +6950,7 @@ error_reading:;
       SnesRa_Idle();
       g_present_alpha = 1;
       DrawPpuFrameWithPerf();
-      snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
       SDL_Delay(16);
       continue;
     }
@@ -6830,7 +7061,7 @@ error_reading:;
       } else {
         /* Do not repay a transport stall as a wall-clock turbo burst. The
          * network's explicit catch-up budget above owns peer catch-up. */
-        snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+        snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
         SDL_Delay(1);
       }
       g_present_alpha = 1;
@@ -6858,7 +7089,7 @@ error_reading:;
       next_display_check = video_now + 0.25;
     }
     if (g_reset_clock) {
-      snes_host_clock_reset(&video_clock, video_now, g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, video_now, PacingHz(), presentation_hz);
       g_reset_clock = false;
     }
     if (paced_realtime && !snes_host_clock_simulation_due(&video_clock, MonotonicSeconds())) {
@@ -6874,8 +7105,12 @@ error_reading:;
           snes_host_clock_presentation_done(&video_clock, presented_at);
         }
       }
-      WaitUntil(paced_custom ? snes_host_clock_next_deadline(&video_clock)
-                             : video_clock.next_simulation);
+      if (paced_custom)
+        WaitUntil(snes_host_clock_next_deadline(&video_clock));
+      else if (FramePacingMode() == kSnesFramePacing_Vrr)
+        WaitUntilPrecise(video_clock.next_simulation);
+      else
+        WaitUntil(video_clock.next_simulation);
       continue;
     }
 
@@ -7144,7 +7379,7 @@ error_reading:;
                                       RtlLastFramePeriods());
     }
     else
-      snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
     if (!g_snes->disableRender && !stalled &&
         (!paced_custom || snes_host_clock_presentation_due(&video_clock, MonotonicSeconds()) ||
          (run_frames && frameCtr >= run_frames))) {
@@ -7154,6 +7389,7 @@ error_reading:;
       DrawPpuFrameWithPerf();
       ++presentations;
       snes_host_clock_presentation_done(&video_clock, presented_at);
+      if (paced_realtime) NoteFramePacingPresent(MonotonicSeconds());
     }
     if (review_refresh) { review_refresh = 0; g_paused = true; }
     if (run_frames && frameCtr >= run_frames) {
@@ -7174,7 +7410,7 @@ error_reading:;
   if (g_frame_timings) {
     FILE *f = fopen(frame_timing_path, "w");
     if (f) {
-      fprintf(f, "frame,present_seconds,guest_periods,guest_ms,raster_ms,acquire_ms,compose_ms,present_ms,trace_ms,hook_ms,events_ms,wait_ms,field,replay,aggregate,field_seconds,period_ns,presentations");
+      fprintf(f, "frame,present_seconds,guest_periods,guest_ms,raster_ms,acquire_ms,compose_ms,present_ms,trace_ms,hook_ms,events_ms,wait_ms,field,replay,aggregate,field_seconds,period_ns,presentations,vblank_seconds,refresh_seconds,lock_refreshes");
 #if SNESRECOMP_PRIVATE_REVIEW
       fprintf(f, ",present_cpu_ms,present_non_cpu_ms,picture_changed,cx4_raw_ns,cx4_ns,cx4_timed_batches,cx4_timed_spans,cx4_clock_reads,cx4_clock_pair_ns,cx4_unmatched_raw_ns,cx4_unmatched_ns,cx4_unmatched_batches,cx4_overflow_raw_ns,cx4_overflow_ns,cx4_overflow_batches,cx4_entries,audio_producer_wait_ms,audio_producer_delay_calls,cx4_native_jobs,cx4_declined_jobs,cx4_shadow_jobs,cx4_shadow_equal,cx4_shadow_mismatch");
       fprintf(f, ",superfx_raw_ns,superfx_ns,superfx_other_raw_ns,superfx_other_ns,superfx_other_batches,superfx_replay_raw_ns,superfx_replay_ns,superfx_replay_batches,superfx_unmatched_raw_ns,superfx_unmatched_ns,superfx_unmatched_batches,superfx_overflow_raw_ns,superfx_overflow_ns,superfx_overflow_batches,superfx_timed_batches,superfx_timed_spans,superfx_clock_reads,superfx_clock_pair_ns,superfx_starts,superfx_stops,superfx_nested_batches,superfx_identity_changes,superfx_identity_invalidations,superfx_entries");
@@ -7188,6 +7424,9 @@ error_reading:;
         fprintf(f, ",%u,%u,%u,%.9f,%.0f,%u", t->field, t->replay, t->aggregate,
             t->at - profile_window_start, t->periods * 1e9 / g_simulation_hz,
             t->presentations);
+        fprintf(f, ",%.9f,%.9f,%u",
+            t->refresh_period > 0 ? t->vblank_at - profile_window_start : 0,
+            t->refresh_period, t->lock_refreshes);
 #if SNESRECOMP_PRIVATE_REVIEW
         fprintf(f, ",%.6f,%.6f", t->present_cpu >= 0 ? t->present_cpu * 1000 : -1,
             t->present_cpu >= 0 ? fmax(0, t->stages[kProfilePresent] - t->present_cpu) * 1000 : -1);

@@ -150,6 +150,7 @@ void snesrecomp_opengl_set_vsync(int interval) {
   g_vsync_set = true;
 }
 
+
 static void GL_APIENTRY MessageCallback(GLenum source,
                 GLenum type,
                 GLuint id,
@@ -169,6 +170,26 @@ static void GL_APIENTRY MessageCallback(GLenum source,
 }
 
 static SDL_GLContext g_context;
+
+/* The swap interval the driver actually has, or -2 when it cannot say. A
+ * driver may accept an interval above 1 silently and not honour it, so the
+ * frame-pacing lock also watches the present cadence (host_clock.h). */
+int snesrecomp_opengl_swap_interval(void) {
+  if (!g_context) return -2;
+  int interval = -2;
+#if SNESRECOMP_SDL3
+  if (!SDL_GL_GetSwapInterval(&interval)) return -2;
+#else
+  interval = SDL_GL_GetSwapInterval();
+#endif
+  return interval;
+}
+
+/* glFinish after each swap: the swap then returns when the frame has been
+ * flipped, not when it was queued, so a host that lets vsync pace it never
+ * runs more than one frame ahead of the display. */
+static bool g_hard_sync;
+void snesrecomp_opengl_set_hard_sync(int enabled) { g_hard_sync = enabled != 0; }
 /* The shader path that is loaded (or that failed to load), so Reconfigure
  * reloads only when the setting actually changed. */
 static char g_shader_path[1024];
@@ -726,6 +747,7 @@ static void OpenGLRenderer_EndDraw(void) {
   }
 
   SDL_GL_SwapWindow(g_window);
+  if (g_hard_sync) glFinish();
 }
 
 #if SNESRECOMP_STANDARD_REVIEW

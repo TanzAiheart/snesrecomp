@@ -463,6 +463,26 @@ static bool ParseVSync(const char *value, uint8 *result) {
   return true;
 }
 
+/* [Graphics] FramePacing, kSnesFramePacing_* in config.h. A config.ini that
+ * never had the key stays without it unless the player changes it. */
+static bool s_frame_pacing_key;
+bool ParseFramePacing(const char *value, uint8 *result) {
+  if (StringEqualsNoCase(value, "auto") || StringEqualsNoCase(value, "timer") ||
+      StringEqualsNoCase(value, "0"))
+    *result = kSnesFramePacing_Auto;
+  else if (StringEqualsNoCase(value, "lock") || StringEqualsNoCase(value, "1"))
+    *result = kSnesFramePacing_Lock;
+  else if (StringEqualsNoCase(value, "vrr") || StringEqualsNoCase(value, "2"))
+    *result = kSnesFramePacing_Vrr;
+  else
+    return false;
+  return true;
+}
+const char *FramePacingName(uint8 mode) {
+  return mode == kSnesFramePacing_Lock ? "lock" :
+         mode == kSnesFramePacing_Vrr ? "vrr" : "auto";
+}
+
 /* [Controller] SourceP1/SourceP2: which device drives each player, matching
  * the launcher's three-way row -- 0 none, 1 keyboard, 2 gamepad. EnableGamepadN
  * cannot carry this: it has no way to say "player 2 is on the keyboard". */
@@ -626,6 +646,9 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.frame_blend);
     } else if (StringEqualsNoCase(key, "VSync")) {
       return ParseVSync(value, &g_config.vsync);
+    } else if (StringEqualsNoCase(key, "FramePacing")) {
+      s_frame_pacing_key = true;
+      return ParseFramePacing(value, &g_config.frame_pacing);
     } else if (StringEqualsNoCase(key, "Renderer")) {
       snprintf(g_config.renderer, sizeof(g_config.renderer), "%s", value);
       return true;
@@ -833,6 +856,8 @@ void ParseConfigFile(const char *filename) {
   g_config.shader_warmup = true;
   g_config.enable_audio = true;
   g_config.vsync = kSnesVSync_On;
+  g_config.frame_pacing = kSnesFramePacing_Auto;
+  s_frame_pacing_key = false;
   g_config.coverage_capture = -1;
   g_config.volume = 100;
   /* Audio defaults match the values shipped in config.ini's [Sound]
@@ -1089,6 +1114,7 @@ void WriteConfigFile(const char *filename) {
     { "Netplay",    "PlayerName" },
     { "Graphics",   "FrameBlend" },
     { "Graphics",   "VSync" },
+    { "Graphics",   "FramePacing" },
     { "Graphics",   "Renderer" },
     { "General",    "RunAhead" },
     { "Sound",      "Volume" },
@@ -1170,6 +1196,11 @@ void WriteConfigFile(const char *filename) {
   CfgSet(kvs, N, "Graphics", "VSync", "%s",
          g_config.vsync == kSnesVSync_Adaptive ? "adaptive" :
          g_config.vsync == kSnesVSync_Off ? "0" : "1");
+  if (s_frame_pacing_key || g_config.frame_pacing != kSnesFramePacing_Auto)
+    CfgSet(kvs, N, "Graphics", "FramePacing", "%s",
+           FramePacingName(g_config.frame_pacing));
+  else
+    CfgSkip(kvs, N, "Graphics", "FramePacing");
   CfgSet(kvs, N, "Graphics", "Renderer", "%s",
          g_config.renderer[0] ? g_config.renderer : "auto");
   CfgSet(kvs, N, "General", "RunAhead", "%d", g_config.run_ahead);
