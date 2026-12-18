@@ -787,6 +787,12 @@ void cpu_aot_instruction_boundary(CpuState *cpu) {
         g_cpu_aot_instruction_boundary_hook(cpu);
 }
 
+uint8 g_cpu_aot_charge;
+
+static uint8 cpu_aot_speed_code(uint32_t speed) {
+    return (uint8)((speed == 6u ? 0u : speed == 8u ? 1u : 2u) << 3);
+}
+
 void cpu_add_aot_master_cycles(CpuState *cpu, uint64 clocks) {
     cpu->master_cycles += clocks;
     if (g_cpu_aot_master_credit_hook)
@@ -795,6 +801,7 @@ void cpu_add_aot_master_cycles(CpuState *cpu, uint64 clocks) {
 
 uint8_t cpu_read8_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr);
+    g_cpu_aot_charge = (uint8)(1u | cpu_aot_speed_code(_sp));
     cpu_add_aot_master_cycles(cpu, _sp);
     {
         static int _pl = -1;
@@ -817,6 +824,7 @@ uint8_t cpu_read8_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
 uint16_t cpu_read16_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr) +
         cpu_region_speed(((uint32_t)bank << 16) | (uint16_t)(addr + 1));
+    g_cpu_aot_charge = (uint8)(1u | 4u | cpu_aot_speed_code(cpu_region_speed(((uint32_t)bank << 16) | addr)));
     cpu_add_aot_master_cycles(cpu, _sp);
     {
         static int _pl = -1;
@@ -838,6 +846,7 @@ uint16_t cpu_read16_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
 
 void cpu_write8_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint8_t v) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr);
+    g_cpu_aot_charge = (uint8)(2u | cpu_aot_speed_code(_sp));
     cpu_add_aot_master_cycles(cpu, _sp);
     {
         static int _pl = -1;
@@ -854,6 +863,7 @@ void cpu_write8_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint8_t v) {
 void cpu_write16_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint16_t v) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr) +
         cpu_region_speed(((uint32_t)bank << 16) | (uint16_t)(addr + 1));
+    g_cpu_aot_charge = (uint8)(2u | 4u | cpu_aot_speed_code(cpu_region_speed(((uint32_t)bank << 16) | addr)));
     cpu_add_aot_master_cycles(cpu, _sp);
     {
         static int _pl = -1;
@@ -1207,6 +1217,29 @@ static RecompReturn (*_cpu_dispatch_lookup(CpuState *cpu, uint32 pc24))(CpuState
     return NULL;
 }
 
+/* The guest PC a dispatch-ABI chain (host_return_valid = 0) last returned
+ * to with no compiled body there, or all ones: the continuation the chain's
+ * NORMAL return stands for, which a caller with no compiled continuation of
+ * its own (an interpreter that entered the chain) must resume at. */
+static uint32 g_dispatch_return_pc24 = 0xFFFFFFFFu;
+
+void cpu_dispatch_return_pc_reset(void) { g_dispatch_return_pc24 = 0xFFFFFFFFu; }
+uint32 cpu_dispatch_return_pc(void) { return g_dispatch_return_pc24; }
+
+static uint32 g_host_return_pc24 = 0xFFFFFFFFu;
+static uint16 g_host_return_entry_s;
+void cpu_note_host_return(uint32 pc24, uint16 entry_s) {
+    g_host_return_pc24 = pc24 & 0xFFFFFFu;
+    g_host_return_entry_s = entry_s;
+}
+void cpu_host_return_reset(void) { g_host_return_pc24 = 0xFFFFFFFFu; }
+int cpu_host_return_for(uint16 entry_s, uint32 *pc24) {
+    if (g_host_return_pc24 == 0xFFFFFFFFu || g_host_return_entry_s != entry_s)
+        return 0;
+    *pc24 = g_host_return_pc24;
+    return 1;
+}
+
 RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24,
                                   uint16 entry_s_for_miss_restore,
                                   uint32 source_pc24) {
@@ -1272,6 +1305,7 @@ RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24,
         }
         cpu->S = entry_s_for_miss_restore;
         cpu->PB = (uint8)(pc24 >> 16);
+        g_dispatch_return_pc24 = pc24;
         return RECOMP_RETURN_NORMAL;
     }
     /* Option-1: a dispatched entry has no paired host-C caller. The target
@@ -1446,6 +1480,14 @@ RecompReturn (*cpu_aot_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) {
 RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32 pc24,
                                       RecompReturn (*fn)(CpuState *)))(CpuState *) {
     return fn ? aot_resume_find(cpu, pc24, fn) : NULL;
+}
+
+RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) {
+    pc24 &= 0xFFFFFFu;
+    RecompReturn (*fp)(CpuState *) = _cpu_dispatch_lookup(cpu, pc24);
+    if (!fp && dispatch_has_rom_mirror(pc24))
+        fp = _cpu_dispatch_lookup(cpu, pc24 ^ 0x800000u);
+    return fp ? aot_resume_find(cpu, pc24, fp) : NULL;
 }
 
 RecompReturn cpu_dispatch_resume_paired(CpuState *cpu, uint32 pc24,

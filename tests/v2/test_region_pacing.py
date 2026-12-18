@@ -70,8 +70,9 @@ def run_region_cases(tmp_path, cases=None, *, extra_main="", extra_emitted="", c
     paced += _c_function(runtime, "is_hw_reg")
     paced += "void (*g_cpu_aot_master_credit_hook)(CpuState *cpu, uint64 clocks);\n"
     paced += "void (*g_cpu_aot_instruction_boundary_hook)(CpuState *cpu);\n"
+    paced += "uint8 g_cpu_aot_charge;\n"
     paced += "\n".join(_c_function(runtime, name) for name in (
-        "cpu_aot_instruction_boundary", "cpu_add_aot_master_cycles", "cpu_region_speed", "cpu_read8_paced", "cpu_read16_paced",
+        "cpu_aot_speed_code", "cpu_aot_instruction_boundary", "cpu_add_aot_master_cycles", "cpu_region_speed", "cpu_read8_paced", "cpu_read16_paced",
         "cpu_write8_paced", "cpu_write16_paced"))
     harness = seam._HARNESS.split("/* The C helpers.")[0]
     harness = harness.replace("return g_ram[addr];", "return cpu->open_bus = g_ram[addr];")
@@ -300,3 +301,11 @@ int cosim_apu_shared_clock(void) { return shared_on; }
 
 def test_executed_native_pacing_matches_interpreter_bus_costs(tmp_path):
     run_region_cases(tmp_path)
+
+
+def test_stack_window_guard_admits_an_nmi_entered_at_1ffb():
+    # An NMI taken with S=$1FFF enters at S=$1FFB; S-3..S+4 then stays in
+    # WRAM, so neither the stack-op guard nor the prologue may hand it back.
+    source = _emit("48 68 60")
+    assert "cpu->S >= 0x1FFCu && cpu->S < 0x6005u" in source
+    assert "0x1FFBu" not in source

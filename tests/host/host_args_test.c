@@ -51,6 +51,25 @@ int main(void) {
     check(a.resume_state == NULL, "no --resume-state means none");
   }
   {
+    char *argv[] = { "game", "--load-state", "seg1.state", "--save-state-at-exit",
+                     "seg2.state", "game.sfc", NULL };
+    int argc = 6;
+    char **av = argv;
+    check(snesrecomp_host_args_parse(&argc, &av, &a), "segment command line parses");
+    check(is_absolute(a.load_state) && ends_with(a.load_state, "seg1.state"),
+          "--load-state is absolutized");
+    check(is_absolute(a.save_state_at_exit) && ends_with(a.save_state_at_exit, "seg2.state"),
+          "--save-state-at-exit is absolutized");
+    check(argc == 1, "both state flags are consumed");
+  }
+  {
+    char *argv[] = { "game", "--save-state-at-exit", NULL };
+    int argc = 2;
+    char **av = argv;
+    check(!snesrecomp_host_args_parse(&argc, &av, &a),
+          "--save-state-at-exit without a path is a usage error");
+  }
+  {
     char *argv[] = { "game", "--resume-state", NULL };
     int argc = 2;
     char **av = argv;

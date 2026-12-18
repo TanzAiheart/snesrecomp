@@ -87,8 +87,12 @@ def mmio_guard(insn):
     stack = {"PHA", "PLA", "PHX", "PLX", "PHY", "PLY", "PHP", "PLP", "PHB", "PLB",
              "PHK", "PHD", "PLD", "PEA", "PER", "JSR", "JSL", "RTS", "RTL"}
     if name in stack:
-        # Conservative window also covers every preincrement/decrement byte.
-        return "cpu->S >= 0x1FFBu && cpu->S < 0x6005u"
+        # Every byte a stack transfer touches lies in S-3..S+4 (pushes below
+        # S, pulls and return frames up to S+3, an RTI frame up to S+4), so
+        # S >= 0x2000 - 4 is the first S at which one can reach the $2000
+        # MMIO window. A handler entered with its 4-byte interrupt frame below
+        # $2000 (S = $1FFB) touches only WRAM.
+        return "cpu->S >= 0x1FFCu && cpu->S < 0x6005u"
     idx = " + cpu->X" if mode in {d.DP_X, d.ABS_X, d.LONG_X} else " + cpu->Y" if mode in {d.DP_Y, d.ABS_Y} else ""
     if mode in {d.DP, d.DP_X, d.DP_Y}:
         ea = f"(uint16)(cpu->D + 0x{value & 0xFF:02X}u{idx})"

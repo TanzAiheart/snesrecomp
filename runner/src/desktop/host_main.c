@@ -1543,6 +1543,39 @@ static int HostPadSeats(void) {
 
 /* Hand seats 2.. to the multitap model. Netplay publishes remote seats
  * through the same door, so a session leaves them to it. */
+/* SNESRECOMP_RAM_WATCH="000B,0079": WRAM offsets (hex) to log, one
+ * "[ramwatch] f=<frame> 000B=01 ..." line on stderr whenever any of them
+ * changes between frames. Lets a fuzz harness see game state (in battle,
+ * on a menu) without screenshots. Diagnostic only; off when unset. */
+static void HostRamWatch(uint32 frame) {
+  static int n = -1;
+  static uint32 adr[16];
+  static uint8 last[16];
+  static bool have;
+  if (n < 0) {
+    n = 0;
+    const char *e = getenv("SNESRECOMP_RAM_WATCH");
+    while (e && *e && n < 16) {
+      char *end;
+      unsigned long v = strtoul(e, &end, 16);
+      if (end == e) break;
+      adr[n++] = (uint32)(v & 0x1FFFF);
+      e = *end == ',' ? end + 1 : end;
+    }
+  }
+  if (!n) return;
+  bool changed = !have;
+  for (int i = 0; i < n; i++) changed |= g_ram[adr[i]] != last[i];
+  if (!changed) return;
+  have = true;
+  fprintf(stderr, "[ramwatch] f=%u", (unsigned)frame);
+  for (int i = 0; i < n; i++) {
+    last[i] = g_ram[adr[i]];
+    fprintf(stderr, " %05X=%02X", (unsigned)adr[i], last[i]);
+  }
+  fputc('\n', stderr);
+}
+
 static void PushExtraSeats(uint32 frame) {
   if (g_netplay_session) return;
   const int seats = HostPadSeats();
@@ -4626,6 +4659,16 @@ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **ar
 #ifndef SNESRECOMP_APPLICATION_ID
 #define SNESRECOMP_APPLICATION_ID "snesrecomp"
 #endif
+#ifdef __ANDROID__
+  /* The session log lives in the data directory (host_paths.c resolves
+   * "beside the executable" there), so name it before logging starts;
+   * otherwise the log has nowhere writable to go and is silently lost. */
+  {
+    const char *storage = getenv("SNESRECOMP_DATA_DIR");
+    if (!storage || !storage[0]) storage = SDL_AndroidGetInternalStoragePath();
+    if (storage && storage[0]) setenv("SNESRECOMP_DATA_DIR", storage, 1);
+  }
+#endif
   SnesDesktopStartupLogging(SNESRECOMP_APPLICATION_ID, game ? game->env_prefix : NULL);
   int result = desktop_main(game, argc, argv);
   if (game && game->replay_session) {
@@ -4923,6 +4966,7 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
         snprintf(g_mod_state_path, sizeof(g_mod_state_path), "%s/state.toml", mods_dir);
     }
   }
+#if defined(RECOMP_LAUNCHER)
   if (game->required_mod_packages) {
     if (!g_mods_ready) {
       char reason[1024];
@@ -4944,6 +4988,12 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
       if (!found) Die("Required mod files are missing. Extract the complete download into a new folder and try again. Keep your existing saves and settings.");
     }
   }
+#else
+  /* Without the launcher (Android) the provider type is not available, so
+   * the package list cannot be checked; refuse rather than run without them. */
+  if (game->required_mod_packages && game->required_mod_packages[0] && !g_mods_ready)
+    Die("Required mod files are missing.");
+#endif
 #endif
 
   if (game->mods_initialized) game->mods_initialized();
@@ -6177,6 +6227,7 @@ error_reading:;
     } else {
       PushExtraSeats(frameCtr + 1);
     }
+    HostRamWatch(frameCtr);
     if (game->before_run_frame) game->before_run_frame();
     /* Turbo keeps only the newest PCM that fits the delivery cushion, so its
      * backlog never becomes latency once it ends. */
@@ -6299,6 +6350,11 @@ error_reading:;
     }
   }
 
+  if (args.save_state_at_exit && run_frames && frameCtr >= run_frames) {
+    bool saved = RtlSaveSnapshot(args.save_state_at_exit);
+    host_report_breadcrumb("save state at exit %s: %s", saved ? "written" : "FAILED",
+                           args.save_state_at_exit);
+  }
 #if SNESRECOMP_STANDARD_REVIEW
   recomp_review_destroy(g_standard_review);g_standard_review=NULL;
 #endif
