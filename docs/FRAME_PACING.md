@@ -172,10 +172,28 @@ exactly N refreshes, and the present cadence follows the display's vblank. In th
 start-up priming. Ring occupancy stayed at 1,499–2,413 natives, against
 1,550–2,087 for `auto`.
 
+### Results at a real 60 Hz, 2026-12-19
+
+The LS32B30 does offer 1920×1080 at 60 Hz (listed in its supported source
+modes; `ChangeDisplaySettings` with `CDS_TEST` accepts it). The desktop was
+switched to 60 Hz for the run only, then restored to 75 Hz. The game was
+Breath of Fire, paced, windowed OpenGL, audio silent, walking from a save
+state; frames 150 to the end minus 30, 1,558 frames.
+
+| Mode | Present interval mean / sd | p1–p99 | Refreshes held per frame |
+| --- | --- | --- | --- |
+| `auto` | 16.666 / 0.187 ms | 16.31–16.98 ms | 1 ×1,557 |
+| `lock` | 16.666 / 0.033 ms | 16.57–16.75 ms | 1 ×1,455, plus 51 adjacent 0/2 pairs |
+
+`lock` logged `frame pacing: locked, 1 refresh per frame, game at 60.0000 Hz
+(-0.164%)` and requested one refresh on every frame. Its present interval is
+about 5.7 times steadier than `auto`. The 0/2 pairs are the vblank-estimate
+artifact described above: each pair sums to two refreshes over two frames,
+and the interval spread shows no real doubled frame.
+
 **Not measured here:**
 
-- A real 60, 120 or 240 Hz lock. This display offers no such mode, and
-  changing the desktop refresh was not done.
+- A 120 or 240 Hz lock. This display has no such mode.
 - Scanout. The refresh counts are estimated from DWM's vblank clock, not
   observed on the panel.
 - Whether VRR engaged. The LS32B30 is a FreeSync panel, but G-Sync
@@ -191,7 +209,7 @@ These need a player with the hardware, as in the checklist below.
    should be perfectly even. The log should contain
    `frame pacing: locked, 2 refreshes per frame` (or `1`). A
    `FRAME_TIMING` capture should show `refreshes held` equal to N on every
-   frame.
+   frame. Done at 60 Hz on 2026-12-19 (results above); 120 Hz is untested.
 2. **144 or 165 Hz without VRR.** `lock` should log "not in force". Compare
    `FrameBlend = 1` against off.
 3. **G-Sync or FreeSync display.** Try `Renderer = direct3d11` first, then
