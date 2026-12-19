@@ -81,6 +81,7 @@
 #include "blur_borders.h"
 #include "config.h"
 #include "display_aspect.h"
+#include "pointer_map.h"
 #include "crc32.h"
 #include "sha256.h"
 #include "util.h"
@@ -2669,10 +2670,19 @@ static bool g_overlay_modal;
 /* The desktop pointer belongs to interactive UI, not the game image. SDL
  * focus keeps it usable outside the game and over other application windows;
  * no capture, relative motion or mouse-button routing changes are needed. */
+static int g_pointer_mode = kSnesPointer_Hidden;
+/* SdlRenderer_BeginDraw's picture rectangle with its output size. */
+static SnesPresentedViewport g_sdl_presented_viewport;
+static bool PointerOverPicture(void);
 static void RefreshGameCursor(bool force) {
   if (!g_window) return;
-  const bool visible = g_overlay_modal ||
+  bool visible = g_overlay_modal ||
       SDL_GetKeyboardFocus() != g_window || SDL_GetMouseFocus() != g_window;
+  /* A title's pointer policy only widens when the pointer shows; panels and
+   * other windows keep it visible whatever the title chose. */
+  if (!visible && g_pointer_mode == kSnesPointer_Visible) visible = true;
+  else if (!visible && g_pointer_mode == kSnesPointer_OverPicture)
+    visible = PointerOverPicture();
   if (force || visible != g_cursor) {
     snesrecomp_sdl_show_cursor(visible);
     g_cursor = visible;
@@ -2684,6 +2694,52 @@ static void SetOverlayModal(bool modal) {
   /* The launcher may have changed SDL's cursor while it owned its window. */
   RefreshGameCursor(true);
 }
+
+/* ── Pointer to field (host_main.h) ──
+ * The presenter that drew the last frame recorded its picture rectangle;
+ * the field is the logical one, so hi-res dot density never changes the
+ * answer. A modal panel's frozen backdrop covers the same rectangle. */
+static int PresentedViewport(SnesPresentedViewport *v) {
+  memset(v, 0, sizeof(*v));
+#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
+  if (g_config.output_method == kOutputMethod_OpenGL)
+    return snesrecomp_opengl_presented_viewport(v);
+#endif
+  *v = g_sdl_presented_viewport;
+  return v->valid;
+}
+
+int snesrecomp_desktop_pointer_to_field(float wx, float wy, int *fx, int *fy) {
+  if (!g_window) return 0;
+  SnesPresentedViewport v;
+  if (!PresentedViewport(&v)) return 0;
+  int ww = 0, wh = 0;
+  SDL_GetWindowSize(g_window, &ww, &wh);
+  return SnesPointerMapToField(&v, ww, wh, wx, wy,
+                               snesrecomp_desktop_frame_width(),
+                               snesrecomp_desktop_frame_height(), fx, fy);
+}
+
+static bool PointerOverPicture(void) {
+#if SNESRECOMP_SDL3
+  float x = 0.0f, y = 0.0f;
+  SDL_GetMouseState(&x, &y);
+#else
+  int ix = 0, iy = 0;
+  SDL_GetMouseState(&ix, &iy);
+  const float x = (float)ix, y = (float)iy;
+#endif
+  return snesrecomp_desktop_pointer_to_field(x, y, NULL, NULL) != 0;
+}
+
+void snesrecomp_desktop_set_pointer_mode(int mode) {
+  if (mode != kSnesPointer_Visible && mode != kSnesPointer_OverPicture)
+    mode = kSnesPointer_Hidden;
+  if (mode == g_pointer_mode) return;
+  g_pointer_mode = mode;
+  RefreshGameCursor(true);
+}
+int snesrecomp_desktop_pointer_mode(void) { return g_pointer_mode; }
 
 static void SetAudioPaused(bool paused);
 static void ResetAudioTimeline(void);
@@ -4372,6 +4428,9 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
   g_sdl_present_rect.y = viewport.y;
   g_sdl_present_rect.w = viewport.width;
   g_sdl_present_rect.h = viewport.height;
+  g_sdl_presented_viewport = (SnesPresentedViewport){
+      1, output_width, output_height,
+      viewport.x, viewport.y, viewport.width, viewport.height};
   g_sdl_renderer_rect.w = width;
   g_sdl_renderer_rect.h = height;
   HostProfileToken lock_start=ProfileStart();
@@ -7897,6 +7956,8 @@ error_reading:;
 
   snesrecomp_sdl_show_cursor(true);
   g_cursor = true;
+  g_pointer_mode = kSnesPointer_Hidden;
+  g_sdl_presented_viewport.valid = 0;
   SDL_DestroyWindow(window);
   PadPollerStop();
   SDL_Quit();

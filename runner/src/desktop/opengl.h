@@ -30,6 +30,10 @@ void snesrecomp_opengl_set_viewport(void (*compute)(int, int, int, int,
 /* Physical hi-res dots are half a logical column wide. This affects display
  * geometry only, including custom viewport callbacks, never texture data. */
 void snesrecomp_opengl_set_horizontal_scale(int scale);
+/* The picture rectangle the last present used (pointer_map.h); returns 0
+ * before the first present. */
+struct SnesPresentedViewport;
+int snesrecomp_opengl_presented_viewport(struct SnesPresentedViewport *out);
 struct SnesHdGpu;
 struct SnesHdGpuImage;
 struct SnesHdGpuStats;

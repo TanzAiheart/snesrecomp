@@ -125,6 +125,8 @@ with the title's identity and hooks, and one call to
 `snesrecomp_desktop_main()`. Launcher, ROM resolution, config, presenters,
 audio, gamepads, overlays, pacing and crash reporting all improve on a
 submodule pull rather than needing a per-port edit.
+A title that adds its own interface (a mouse in its menus, an accessibility
+filter) uses the opt-in hooks in [TITLE_UI_HOOKS.md](TITLE_UI_HOOKS.md).
 
 ### Include directories: never the repo root
 

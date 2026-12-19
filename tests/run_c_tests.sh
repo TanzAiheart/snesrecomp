@@ -46,6 +46,12 @@ echo "=== slang preset selection and parameters (no GPU, no librashader) ==="
     -lm -o "$OUT/slang_preset_test"
 "$OUT/slang_preset_test"
 
+echo "=== window-to-field pointer mapping (no SDL) ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src/desktop" \
+    "$ROOT/tests/host/pointer_map_test.c" -o "$OUT/pointer_map_test"
+"$OUT/pointer_map_test"
+
 echo "=== launcher ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -D_POSIX_C_SOURCE=200809L -I "$ROOT/runner/src" -I "$ROOT/external/shared-cores/recomp-mod-core/include" \

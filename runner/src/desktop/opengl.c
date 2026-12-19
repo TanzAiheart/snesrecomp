@@ -41,6 +41,7 @@
 #include "blur_borders.h"
 #include "config.h"
 #include "display_aspect.h"
+#include "pointer_map.h"
 #include "hd_gpu.h"
 #include "headless_capture.h"
 #include "host_report.h"
@@ -64,6 +65,14 @@ static int g_draw_width, g_draw_height;
 static int g_horizontal_scale = 1;
 void snesrecomp_opengl_set_horizontal_scale(int scale) {
   g_horizontal_scale = scale == 2 ? 2 : 1;
+}
+/* The picture rectangle of the last EndDraw, top-left origin, for mapping a
+ * window pointer onto the field (pointer_map.h). glViewport counts y from
+ * the bottom; this records it from the top, as the window sees it. */
+static SnesPresentedViewport g_presented_viewport;
+int snesrecomp_opengl_presented_viewport(SnesPresentedViewport *out) {
+  if (out) *out = g_presented_viewport;
+  return g_presented_viewport.valid;
 }
 static unsigned int g_program, g_flash_program, g_VAO;
 static GlTextureWithSize g_texture;
@@ -644,6 +653,11 @@ static void OpenGLRenderer_EndDraw(void) {
   if (g_config.integer_scaling)
     SnesDisplayAspect_ApplyIntegerScaling(g_draw_width / g_horizontal_scale,
         g_draw_height, SnesDisplayAspect_Clamp(g_config.display_aspect), &viewport);
+
+  g_presented_viewport = (SnesPresentedViewport){
+      1, drawable_width, drawable_height, viewport.x,
+      drawable_height - (viewport.y + viewport.height),
+      viewport.width, viewport.height};
 
   GlTextureWithSize image = g_texture;
   SnesHdGpuImage hd_image;

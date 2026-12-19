@@ -72,6 +72,9 @@ static int IntMin(int a, int b) { return a < b ? a : b; }
 static void SDL_SetWindowSize(void *w, int x, int y) { window_w = x; window_h = y; }
 static void SDL_SetWindowPosition(void *w, int x, int y) {}
 static void snesrecomp_sdl_get_global_mouse_state(int *x, int *y) { *x = *y = 0; }
+enum { kSnesPointer_Hidden = 0, kSnesPointer_Visible = 1, kSnesPointer_OverPicture = 2 };
+static int g_pointer_mode, over_picture;
+static bool PointerOverPicture(void) { return over_picture; }
 '''
 
 
@@ -107,6 +110,16 @@ int main(void) {
   g_overlay_modal = false;
   snesrecomp_set_fullscreen(0);
   assert(!g_cursor);
+  /* A title's pointer mode widens only the focused, panel-free case. */
+  g_pointer_mode = kSnesPointer_Visible; RefreshGameCursor(true);
+  assert(g_cursor);
+  g_pointer_mode = kSnesPointer_OverPicture; RefreshGameCursor(true);
+  assert(!g_cursor);
+  over_picture = 1; RefreshGameCursor(false);
+  assert(g_cursor);
+  g_pointer_mode = kSnesPointer_Hidden; RefreshGameCursor(false);
+  assert(!g_cursor);
+  over_picture = 0;
   snesrecomp_set_fullscreen(1);
   g_config_dirty = false;
   snesrecomp_set_window_scale(3);

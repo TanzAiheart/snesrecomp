@@ -434,6 +434,29 @@ void snesrecomp_desktop_request_clock_reset(void);
 int snesrecomp_desktop_set_turbo_speed(int multiplier);
 int snesrecomp_desktop_turbo_speed(void);
 
+/* Map a pointer position in window coordinates (SDL mouse event x/y) onto
+ * the logical field: 0..snesrecomp_desktop_frame_width()-1 by
+ * 0..snesrecomp_desktop_frame_height()-1, widescreen columns included and
+ * hi-res dot density divided out. Uses the picture rectangle the active
+ * presenter (OpenGL or SDL_Renderer) drew the last frame into, including the
+ * title's compute_viewport and integer scaling. Returns 0 (outputs untouched)
+ * when the pointer is outside the picture or nothing was presented yet;
+ * either output may be NULL. docs/TITLE_UI_HOOKS.md. */
+int snesrecomp_desktop_pointer_to_field(float wx, float wy, int *fx, int *fy);
+
+/* The OS pointer over the focused game window. Hidden is today's policy and
+ * the default: hidden over the game, shown while a host panel is open or the
+ * window lacks focus. Visible always shows it. OverPicture shows it while it
+ * is over the picture and hides it over the bars. Panels and unfocused
+ * windows always show it, whatever the mode. Unknown values mean Hidden. */
+enum {
+  kSnesPointer_Hidden = 0,
+  kSnesPointer_Visible = 1,
+  kSnesPointer_OverPicture = 2,
+};
+void snesrecomp_desktop_set_pointer_mode(int mode);
+int snesrecomp_desktop_pointer_mode(void);
+
 #ifdef __cplusplus
 }
 #endif
