@@ -405,6 +405,27 @@ static bool DisplayVblankClock(double *vblank_at, double *period) {
 #endif
 }
 
+/* Block until the desktop compositor's next pass (DwmFlush), which runs at a
+ * vblank. Vsync-aligned presentation uses it after a present that did not
+ * itself wait for the display (a flip queue with room, as SDL's Direct3D 11
+ * renderer has), so the return is still a vblank sample. False where there
+ * is no compositor to wait for. */
+static bool WaitForCompositor(void) {
+#ifdef _WIN32
+  typedef HRESULT (WINAPI *Flush)(void);
+  static Flush flush;
+  static bool tried;
+  if (!tried) {
+    tried = true;
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    flush = dwm ? (Flush)(void *)GetProcAddress(dwm, "DwmFlush") : NULL;
+  }
+  return flush && SUCCEEDED(flush());
+#else
+  return false;
+#endif
+}
+
 /* All-thread process CPU, sampled only at the runtime window boundaries. */
 static double ProcessCpuSeconds(void) {
 #ifdef _WIN32
@@ -466,6 +487,10 @@ typedef struct FrameTiming {
    * each frame was actually held for (docs/FRAME_PACING.md). */
   double vblank_at, refresh_period;
   unsigned lock_refreshes;
+  /* The first present's draw_frame alpha, and its predicted scanout under
+   * vsync-aligned presentation (0 otherwise). Every present is in the
+   * companion <timing csv>.presents.csv. */
+  double alpha, scanout_at;
 #if SNESRECOMP_PRIVATE_REVIEW
   double present_cpu;
   double audio_producer_wait;
@@ -477,6 +502,15 @@ typedef struct FrameTiming {
 } FrameTiming;
 static FrameTiming *g_frame_timings;
 static unsigned g_frame_timing_count;
+/* One row per present (several per simulated frame when presentation is
+ * decoupled), written to <timing csv>.presents.csv. */
+enum { kPresentTimingCapacity = 4 * kFrameTimingCapacity };
+typedef struct PresentTiming {
+  unsigned frame, aligned, fitted, blocked, flushed;
+  double dispatched, returned, alpha, scanout, period, margin, dwm_vblank, dwm_period;
+} PresentTiming;
+static PresentTiming *g_present_timings;
+static unsigned g_present_timing_count;
 static unsigned g_frame_timing_fields, g_frame_timing_dropped;
 static FrameTiming *g_frame_timing_active, *g_frame_timing_picture;
 static FrameTiming *g_frame_timing_present_scope;
@@ -572,6 +606,7 @@ static FrameTiming *BeginFrameTimingPresent(unsigned frame) {
 
 static bool DisplayVblankClock(double *vblank_at, double *period);
 static unsigned g_lock_refreshes;
+static double g_present_scanout;
 static void EndFrameTimingPresent(FrameTiming *prior) {
   if (g_frame_timing_present_scope) {
     if (!g_frame_timing_present_scope->presentations) {
@@ -580,6 +615,8 @@ static void EndFrameTimingPresent(FrameTiming *prior) {
       if (!DisplayVblankClock(&t->vblank_at, &t->refresh_period))
         t->vblank_at = t->refresh_period = 0;
       t->lock_refreshes = g_lock_refreshes;
+      t->alpha = g_present_alpha;
+      t->scanout_at = g_present_scanout;
     }
     ++g_frame_timing_present_scope->presentations;
   } else if (g_frame_timing_present_depth) ++g_frame_timing_unmatched_presents;
@@ -792,6 +829,45 @@ static bool FramePacingLockAllowed(void) {
          g_config.output_method != kOutputMethod_SDLSoftware;
 }
 
+/* Vsync-aligned decoupled presentation (presentation_vsync hook,
+ * docs/SMOOTH_MOTION.md): swap interval 1, one present per refresh, alpha
+ * for the predicted scanout. Only in paced real-time play on a presenter
+ * that can wait for the display; everything else keeps the timer-paced
+ * decoupled path. The main loop also requires !capture_mode
+ * (paced_realtime). */
+static bool PresentationAligned(void) {
+  return g_game->presentation_vsync && PresentationDecoupled() &&
+         g_game->presentation_vsync() != 0 &&
+         !g_config.disable_frame_delay && !g_turbo && !g_unpaced &&
+         !g_present_unseen && !g_netplay_session &&
+         g_config.output_method != kOutputMethod_SDLSoftware;
+}
+static SnesHostVblankEstimator g_vblank;
+static double g_vsync_margin;        /* time a present needs before its vblank */
+static double g_vsync_last_scanout;  /* predicted scanout of the last present, 0 none */
+/* Predicted scanout of the present in progress, 0 when not vsync-aligned;
+ * kept in the per-present timing record. */
+static double g_present_scanout;
+
+/* glFinish after each swap while a refresh lock or vsync-aligned
+ * presentation is in force: the swap then returns at the flip, which is the
+ * vblank both of them measure. */
+static void ApplyPresentHardSync(void) {
+#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
+  snesrecomp_opengl_set_hard_sync(g_lock_refreshes != 0 || PresentationAligned());
+#endif
+}
+
+/* The display's refresh period as a hint for the vblank estimator: SDL's
+ * mode for the window's display, else DWM's composition clock. Only the
+ * period is taken from either; the phase comes from present returns. */
+static double RefreshPeriodHint(void) {
+  double refresh = DisplayRefreshPrecise();
+  if (refresh > 1) return 1.0 / refresh;
+  double vblank, period;
+  return DisplayVblankClock(&vblank, &period) ? period : 0;
+}
+
 /* The rate the simulation clock runs at: the game's own, or while locked a
  * floor just above refresh/N that blocking presents always beat. */
 static double PacingHz(void) {
@@ -805,9 +881,7 @@ static void SetFramePacingLock(unsigned refreshes, double hz, const char *why) {
   g_lock_hz = refreshes ? hz : 0;
   snes_host_lock_monitor_reset(&g_lock_monitor);
   RtlAudioSetPaceScale(refreshes ? hz / g_simulation_hz : 1.0);
-#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
-  snesrecomp_opengl_set_hard_sync(refreshes != 0);
-#endif
+  ApplyPresentHardSync();
   g_reset_clock = true;
   if (refreshes)
     host_report_breadcrumb("frame pacing: locked, %u refresh%s per frame, game at %.4f Hz (%+.3f%%)",
@@ -857,8 +931,10 @@ static void UpdateFramePacingLock(double now) {
  * its own timer when the display does not match the simulation rate: waiting
  * on both clocks can otherwise stretch a game frame across two refreshes.
  * Keep the saved Off/On/Adaptive choice for a matching display.
- * A refresh lock (FramePacing = lock) asks for its N refreshes per frame. */
+ * A refresh lock (FramePacing = lock) asks for its N refreshes per frame.
+ * Vsync-aligned decoupled presentation presents once per refresh. */
 static int VSyncInterval(void) {
+  if (PresentationAligned()) return 1;
   if (PresentationDecoupled() || g_config.disable_frame_delay || g_turbo || g_unpaced) return 0;
   if (g_lock_refreshes) return (int)g_lock_refreshes;
   double refresh = DisplayRefresh();
@@ -1007,6 +1083,22 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
         *last_turbo_present = 0.0;
     }
     UpdateFramePacingLock(now);
+    ApplyPresentHardSync();
+    {
+        static int reported = -1;
+        int aligned = PresentationAligned();
+        /* Only for a title that offers it: others log nothing new. */
+        if (g_game->presentation_vsync && PresentationDecoupled() && aligned != reported) {
+            reported = aligned;
+            if (aligned)
+                host_report_breadcrumb("presentation: vsync-aligned, one present per refresh "
+                                       "(display reports %.3f Hz)", DisplayRefreshPrecise());
+            else
+                host_report_breadcrumb("presentation: timer-paced at swap interval 0%s",
+                    g_game->presentation_vsync()
+                        ? " (turbo, unpaced, netplay or this presenter)" : "");
+        }
+    }
     int interval = VSyncInterval();
     if (!turbo_changed && interval == *last_interval)
         return;
@@ -5579,6 +5671,67 @@ static void RunInGameLauncher(bool *running, const char **exit_reason) {
 }
 
 static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv);
+
+/* The frame timing capture's per-present record. Times are absolute; the
+ * writer makes them relative to the profile window like the per-frame rows. */
+static void NotePresentTiming(double dispatched, double returned, bool aligned, bool blocked,
+                              bool flushed) {
+  if (!g_present_timings || g_present_timing_count >= kPresentTimingCapacity) return;
+  PresentTiming *p = &g_present_timings[g_present_timing_count++];
+  *p = (PresentTiming){
+    .frame = g_present_frame, .aligned = aligned, .blocked = blocked, .flushed = flushed,
+    .fitted = aligned && snes_host_vblank_fitted(&g_vblank),
+    .dispatched = dispatched, .returned = returned, .alpha = g_present_alpha,
+    .scanout = aligned ? g_present_scanout : 0,
+    .period = aligned ? snes_host_vblank_period(&g_vblank) : 0,
+    .margin = aligned ? g_vsync_margin : 0,
+  };
+  if (!DisplayVblankClock(&p->dwm_vblank, &p->dwm_period))
+    p->dwm_vblank = p->dwm_period = 0;
+}
+
+/* Forget the vblank phase (another display, a mode change, leaving the
+ * aligned path); the period hint stays. */
+static void ResetVsyncAlignment(void) {
+  snes_host_vblank_reset(&g_vblank, RefreshPeriodHint());
+  g_vsync_margin = 0;
+  g_vsync_last_scanout = 0;
+}
+
+/* One vsync-aligned present, planned by snes_host_vsync_plan: alpha for the
+ * predicted scanout, swap interval 1, the return fed back to the estimator. */
+static void PresentAligned(SnesHostClock *clock, const SnesHostVsyncPlan *plan,
+                           uint64_t *presentations) {
+  double dispatched = MonotonicSeconds();
+  g_present_alpha = snes_host_clock_alpha(clock, plan->scanout);
+  g_present_scanout = plan->scanout;
+  DrawPpuFrameWithPerf();
+  double returned = MonotonicSeconds();
+  double period = snes_host_vblank_period(&g_vblank);
+  /* Back at once and well before its vblank: the present was queued, not
+   * waited for. Wait for the compositor instead, so the return is still a
+   * vblank. A present that did wait (OpenGL with glFinish) is left alone:
+   * its own return is the better sample. */
+  bool flushed = returned - dispatched < 0.25 * period &&
+                 returned < plan->scanout - 0.25 * period && WaitForCompositor();
+  if (flushed) returned = MonotonicSeconds();
+  ++*presentations;
+  ++clock->presentations;
+  clock->missed_presentations += plan->skipped;
+  g_vsync_margin = snes_host_vsync_margin(g_vsync_margin, period, plan->scanout, returned);
+  bool blocked = snes_host_vsync_presented(&g_vblank, dispatched, plan->scanout, returned);
+  g_vsync_last_scanout = plan->scanout;
+  NotePresentTiming(dispatched, returned, true, blocked, flushed);
+  g_present_scanout = 0;
+}
+
+static SnesHostVsyncPlan PlanAlignedPresent(void) {
+  if (!(g_vsync_margin > 0))
+    g_vsync_margin = snes_host_vsync_margin(0, snes_host_vblank_period(&g_vblank), 0, 0);
+  return snes_host_vsync_plan(&g_vblank, MonotonicSeconds(), g_vsync_margin,
+                              g_vsync_last_scanout);
+}
+
 /* Shared Gameplay Diagnostics duties, then the title's own hook. */
 static void HostAfterRunFrame(const SnesDesktopHostGame *game, const SnesDesktopHostFrameStats *st) {
   if (game->replay_session) {
@@ -6725,6 +6878,7 @@ error_reading:;
   g_observation_presentations=&presentations;
   const char *frame_timing_path = HostGetenv("FRAME_TIMING");
   if (frame_timing_path) g_frame_timings = calloc(kFrameTimingCapacity, sizeof(*g_frame_timings));
+  if (g_frame_timings) g_present_timings = calloc(kPresentTimingCapacity, sizeof(*g_present_timings));
   bool profile_requested = g_frame_timings ||
       (HostGetenv("HOST_PROFILE") && atoi(HostGetenv("HOST_PROFILE")) != 0);
   unsigned profile_first = HostGetenv("HOST_PROFILE_START_FRAME")
@@ -6737,6 +6891,8 @@ error_reading:;
   SnesHostClock video_clock;
   g_observation_clock=&video_clock;
   double presentation_hz = WantedPresentationHz(DisplayRefresh());
+  ResetVsyncAlignment();
+  bool was_aligned = false;
   if (presentation_hz <= 0) presentation_hz = g_simulation_hz;
   snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
   double next_display_check = 0;
@@ -7172,6 +7328,14 @@ error_reading:;
       }
     }
     const bool paced_turbo = g_turbo_hz > 0;
+    /* Vsync-aligned: the simulation is due when the next present's
+     * predicted scanout reaches it, and the blocking present (or the plan's
+     * wait) paces the loop instead of the presentation deadline. */
+    bool paced_aligned = paced_custom && PresentationAligned();
+    if (paced_aligned != was_aligned) {
+      was_aligned = paced_aligned;
+      ResetVsyncAlignment();
+    }
     double video_now = MonotonicSeconds();
     if (video_now >= next_display_check) {
       double hz = WantedPresentationHz(DisplayRefresh());
@@ -7180,14 +7344,24 @@ error_reading:;
         presentation_hz = video_clock.presentation_hz = hz;
         video_clock.next_presentation = video_now;
       }
+      /* Another display or a mode change: a new period, a new phase. */
+      snes_host_vblank_set_hint(&g_vblank, RefreshPeriodHint());
       next_display_check = video_now + 0.25;
     }
     if (g_reset_clock) {
       snes_host_clock_reset(&video_clock, video_now, PacingHz(), presentation_hz);
       g_reset_clock = false;
     }
+    SnesHostVsyncPlan vsync_plan = {0};
+    if (paced_aligned) vsync_plan = PlanAlignedPresent();
     if ((paced_realtime || paced_turbo) &&
-        !snes_host_clock_simulation_due(&video_clock, MonotonicSeconds())) {
+        !snes_host_clock_simulation_due(&video_clock,
+            paced_aligned ? vsync_plan.scanout : MonotonicSeconds())) {
+      if (paced_aligned) {
+        if (vsync_plan.present) PresentAligned(&video_clock, &vsync_plan, &presentations);
+        else WaitUntil(vsync_plan.wait_until);
+        continue;
+      }
       if (snes_host_clock_presentation_due(&video_clock, MonotonicSeconds())) {
         if (paced_custom) {
           double presented_at = MonotonicSeconds();
@@ -7195,6 +7369,7 @@ error_reading:;
               ? snes_host_clock_alpha(&video_clock, presented_at) : 1;
           DrawPpuFrameWithPerf();
           ++presentations;
+          NotePresentTiming(presented_at, MonotonicSeconds(), false, false, false);
           /* Count deadlines at dispatch, not after the render/upload cost:
            * crossing the next deadline while drawing does not consume it. */
           snes_host_clock_presentation_done(&video_clock, presented_at);
@@ -7481,14 +7656,21 @@ error_reading:;
     }
     else
       snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
-    if (!g_snes->disableRender && !stalled &&
+    bool final_frame = run_frames && frameCtr >= run_frames;
+    if (!g_snes->disableRender && !stalled && paced_aligned && !final_frame) {
+      /* Present now if this refresh has none yet; else the loop's next pass
+       * waits for the right vblank. */
+      SnesHostVsyncPlan plan = PlanAlignedPresent();
+      if (plan.present) PresentAligned(&video_clock, &plan, &presentations);
+    } else if (!g_snes->disableRender && !stalled &&
         (!paced_custom || snes_host_clock_presentation_due(&video_clock, MonotonicSeconds()) ||
-         (run_frames && frameCtr >= run_frames))) {
+         final_frame)) {
       double presented_at = MonotonicSeconds();
       g_present_alpha = paced_custom && presentation_hz != g_simulation_hz
           ? snes_host_clock_alpha(&video_clock, presented_at) : 1;
       DrawPpuFrameWithPerf();
       ++presentations;
+      NotePresentTiming(presented_at, MonotonicSeconds(), false, false, false);
       snes_host_clock_presentation_done(&video_clock, presented_at);
       if (paced_realtime) NoteFramePacingPresent(MonotonicSeconds());
     }
@@ -7511,7 +7693,7 @@ error_reading:;
   if (g_frame_timings) {
     FILE *f = fopen(frame_timing_path, "w");
     if (f) {
-      fprintf(f, "frame,present_seconds,guest_periods,guest_ms,raster_ms,acquire_ms,compose_ms,present_ms,trace_ms,hook_ms,events_ms,wait_ms,field,replay,aggregate,field_seconds,period_ns,presentations,vblank_seconds,refresh_seconds,lock_refreshes");
+      fprintf(f, "frame,present_seconds,guest_periods,guest_ms,raster_ms,acquire_ms,compose_ms,present_ms,trace_ms,hook_ms,events_ms,wait_ms,field,replay,aggregate,field_seconds,period_ns,presentations,vblank_seconds,refresh_seconds,lock_refreshes,present_alpha,scanout_seconds");
 #if SNESRECOMP_PRIVATE_REVIEW
       fprintf(f, ",present_cpu_ms,present_non_cpu_ms,picture_changed,cx4_raw_ns,cx4_ns,cx4_timed_batches,cx4_timed_spans,cx4_clock_reads,cx4_clock_pair_ns,cx4_unmatched_raw_ns,cx4_unmatched_ns,cx4_unmatched_batches,cx4_overflow_raw_ns,cx4_overflow_ns,cx4_overflow_batches,cx4_entries,audio_producer_wait_ms,audio_producer_delay_calls,cx4_native_jobs,cx4_declined_jobs,cx4_shadow_jobs,cx4_shadow_equal,cx4_shadow_mismatch");
       fprintf(f, ",superfx_raw_ns,superfx_ns,superfx_other_raw_ns,superfx_other_ns,superfx_other_batches,superfx_replay_raw_ns,superfx_replay_ns,superfx_replay_batches,superfx_unmatched_raw_ns,superfx_unmatched_ns,superfx_unmatched_batches,superfx_overflow_raw_ns,superfx_overflow_ns,superfx_overflow_batches,superfx_timed_batches,superfx_timed_spans,superfx_clock_reads,superfx_clock_pair_ns,superfx_starts,superfx_stops,superfx_nested_batches,superfx_identity_changes,superfx_identity_invalidations,superfx_entries");
@@ -7528,6 +7710,8 @@ error_reading:;
         fprintf(f, ",%.9f,%.9f,%u",
             t->refresh_period > 0 ? t->vblank_at - profile_window_start : 0,
             t->refresh_period, t->lock_refreshes);
+        fprintf(f, ",%.6f,%.9f", t->presentations ? t->alpha : -1,
+            t->scanout_at > 0 ? t->scanout_at - profile_window_start : 0);
 #if SNESRECOMP_PRIVATE_REVIEW
         fprintf(f, ",%.6f,%.6f", t->present_cpu >= 0 ? t->present_cpu * 1000 : -1,
             t->present_cpu >= 0 ? fmax(0, t->stages[kProfilePresent] - t->present_cpu) * 1000 : -1);
@@ -7580,6 +7764,30 @@ error_reading:;
       fclose(f);
     } else {
       host_report_breadcrumb("could not write frame timing file: %s", frame_timing_path);
+    }
+    if (g_present_timings) {
+      /* Every present: alpha used, predicted scanout (vsync-aligned only),
+       * and the estimator's period beside DWM's clock for comparison. */
+      char presents_path[1200];
+      snprintf(presents_path, sizeof(presents_path), "%s.presents.csv", frame_timing_path);
+      FILE *pf = fopen(presents_path, "w");
+      if (pf) {
+        fprintf(pf, "present,frame,dispatch_seconds,return_seconds,alpha,aligned,"
+                    "scanout_seconds,vblank_period_seconds,fitted,blocked,flushed,margin_seconds,"
+                    "dwm_vblank_seconds,dwm_refresh_seconds\n");
+        for (unsigned n = 0; n < g_present_timing_count; ++n) {
+          const PresentTiming *p = &g_present_timings[n];
+          fprintf(pf, "%u,%u,%.9f,%.9f,%.6f,%u,%.9f,%.9f,%u,%u,%u,%.9f,%.9f,%.9f\n",
+              n, p->frame, p->dispatched - profile_window_start,
+              p->returned - profile_window_start, p->alpha, p->aligned,
+              p->scanout > 0 ? p->scanout - profile_window_start : 0, p->period,
+              p->fitted, p->blocked, p->flushed, p->margin,
+              p->dwm_period > 0 ? p->dwm_vblank - profile_window_start : 0, p->dwm_period);
+        }
+        fclose(pf);
+      }
+      free(g_present_timings);
+      g_present_timings = NULL;
     }
     free(g_frame_timings);
     g_frame_timings = NULL;

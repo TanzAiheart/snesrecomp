@@ -118,3 +118,213 @@ bool snes_host_lock_monitor_note(SnesHostLockMonitor *m, double now,
   m->last = now;
   return m->samples < 30 || m->mean >= 0.85 * expected_period;
 }
+
+/* ---- Vsync-aligned presentation: the vblank estimator ------------------- */
+
+static bool valid_period(double p) { return isfinite(p) && p >= 1e-3 && p <= 0.1; }
+
+/* Median of n (<= SNES_HOST_VBLANK_SAMPLES) values; sorts `v` in place. */
+static double median(double *v, unsigned n) {
+  for (unsigned i = 1; i < n; ++i) {
+    double x = v[i];
+    unsigned j = i;
+    while (j > 0 && v[j - 1] > x) { v[j] = v[j - 1]; --j; }
+    v[j] = x;
+  }
+  return n & 1 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+}
+
+/* Ring position of the i-th oldest sample. */
+static unsigned slot(const SnesHostVblankEstimator *e, unsigned i) {
+  return (e->head + SNES_HOST_VBLANK_SAMPLES - e->count + i) % SNES_HOST_VBLANK_SAMPLES;
+}
+
+static void push(SnesHostVblankEstimator *e, double t, int64_t k) {
+  e->t[e->head] = t;
+  e->k[e->head] = k;
+  e->head = (e->head + 1) % SNES_HOST_VBLANK_SAMPLES;
+  if (e->count < SNES_HOST_VBLANK_SAMPLES) ++e->count;
+  e->last_t = t;
+  e->last_k = k;
+}
+
+/* A new epoch: forget phase and samples, keep the period as the seed. */
+static void restart(SnesHostVblankEstimator *e) {
+  e->count = e->head = 0;
+  e->misfits = 0;
+  e->fitted = false;
+  e->jitter = 0;
+  ++e->epochs;
+}
+
+void snes_host_vblank_reset(SnesHostVblankEstimator *e, double hint_period) {
+  *e = (SnesHostVblankEstimator){0};
+  if (valid_period(hint_period)) e->hint = e->period = hint_period;
+}
+
+void snes_host_vblank_set_hint(SnesHostVblankEstimator *e, double hint_period) {
+  if (!valid_period(hint_period)) return;
+  if (e->hint > 0 && fabs(hint_period / e->hint - 1) <= 0.005) {
+    e->hint = hint_period;
+    return;
+  }
+  e->hint = e->period = hint_period;
+  restart(e);
+}
+
+/* Period and anchor from the window: median pairwise slope, median offset. */
+static void refit(SnesHostVblankEstimator *e) {
+  double v[SNES_HOST_VBLANK_SAMPLES];
+  unsigned half = e->count / 2, n = 0;
+  for (unsigned i = 0; i + half < e->count; ++i) {
+    unsigned a = slot(e, i), b = slot(e, i + half);
+    if (e->k[b] > e->k[a]) v[n++] = (e->t[b] - e->t[a]) / (double)(e->k[b] - e->k[a]);
+  }
+  if (n) {
+    double p = median(v, n);
+    /* Small corrections only; a real change of rate starts a new epoch. */
+    if (valid_period(p) && fabs(p / e->period - 1) < 0.02) e->period = p;
+  }
+  for (unsigned i = 0; i < e->count; ++i) {
+    unsigned s = slot(e, i);
+    v[i] = e->t[s] - (double)e->k[s] * e->period;
+  }
+  e->anchor = median(v, e->count);
+  for (unsigned i = 0; i < e->count; ++i) {
+    unsigned s = slot(e, i);
+    v[i] = fabs(e->t[s] - (double)e->k[s] * e->period - e->anchor);
+  }
+  e->jitter = median(v, e->count);
+  e->fitted = e->count >= SNES_HOST_VBLANK_FITTED;
+}
+
+/* After WARMUP samples of a new epoch: settle the seed period, index them. */
+static void seed(SnesHostVblankEstimator *e) {
+  double d[SNES_HOST_VBLANK_WARMUP];
+  unsigned n = 0;
+  for (unsigned i = 1; i < e->count; ++i)
+    d[n++] = e->t[slot(e, i)] - e->t[slot(e, i - 1)];
+  double interval = median(d, n);
+  double p = e->hint > 0 ? e->hint : e->period;
+  if (valid_period(p)) {
+    /* Returns every refresh, or every N while presents run long: the hint
+     * holds. Anything else means the hint is wrong for this display. */
+    double ratio = interval / p, whole = floor(ratio + 0.5);
+    if (whole < 1 || fabs(ratio - whole) > 0.15) p = interval;
+  } else {
+    p = interval;
+  }
+  if (!valid_period(p)) return;
+  e->period = p;
+  double t0 = e->t[slot(e, 0)];
+  int64_t prev = -1;
+  for (unsigned i = 0; i < e->count; ++i) {
+    unsigned s = slot(e, i);
+    int64_t k = llround((e->t[s] - t0) / p);
+    if (k <= prev) k = prev + 1;
+    e->k[s] = prev = k;
+  }
+  e->last_k = prev;
+  e->anchor = t0;
+  refit(e);
+}
+
+void snes_host_vblank_note(SnesHostVblankEstimator *e, double t) {
+  if (!isfinite(t)) return;
+  ++e->samples;
+  if (e->count && (t <= e->last_t || t - e->last_t > 0.5)) restart(e);
+  if (!e->count) {
+    if (!valid_period(e->period)) e->period = valid_period(e->hint) ? e->hint : 1.0 / 60;
+    push(e, t, 0);
+    e->anchor = t;
+    return;
+  }
+  if (e->count < SNES_HOST_VBLANK_WARMUP) {
+    /* Provisional indexes; seed() redoes them once the period is settled. */
+    push(e, t, e->last_k + 1);
+    if (e->count == SNES_HOST_VBLANK_WARMUP) seed(e);
+    return;
+  }
+  double p = e->period;
+  int64_t k = llround((t - e->anchor) / p);
+  double residual = t - (e->anchor + (double)k * p);
+  bool misfit = k <= e->last_k || fabs(residual) > 0.25 * p;
+  e->misfits = (e->misfits << 1 | misfit) & 0xffff;
+  if (misfit) {
+    /* A second return within one refresh, or far off the fit. Six of the
+     * last sixteen: the display is no longer the one fitted. */
+    ++e->rejected;
+    unsigned recent = 0;
+    for (unsigned bits = e->misfits; bits; bits &= bits - 1) ++recent;
+    if (recent >= 6) {
+      restart(e);
+      push(e, t, 0);
+      e->anchor = t;
+    }
+    return;
+  }
+  push(e, t, k);
+  refit(e);
+}
+
+bool snes_host_vblank_fitted(const SnesHostVblankEstimator *e) { return e->fitted; }
+
+double snes_host_vblank_period(const SnesHostVblankEstimator *e) {
+  if (valid_period(e->period)) return e->period;
+  return valid_period(e->hint) ? e->hint : 0;
+}
+
+double snes_host_vblank_next(const SnesHostVblankEstimator *e, double at) {
+  double p = snes_host_vblank_period(e);
+  if (!(p > 0) || !e->count) return at;
+  /* Before the fit: a grid through the last return at the seed period. */
+  double base = e->count >= SNES_HOST_VBLANK_WARMUP ? e->anchor : e->last_t;
+  double n = ceil((at - base) / p - 1e-9);
+  return base + n * p;
+}
+
+SnesHostVsyncPlan snes_host_vsync_plan(const SnesHostVblankEstimator *e, double now,
+                                       double margin, double last_scanout) {
+  SnesHostVsyncPlan plan = {.scanout = snes_host_vblank_next(e, now + margin),
+                            .wait_until = now, .present = true};
+  double p = snes_host_vblank_period(e);
+  if (!(p > 0) || !(last_scanout > 0)) return plan;
+  if (plan.scanout < last_scanout + 0.5 * p) {
+    /* That refresh already has its present. Wake when it is scanned out,
+     * as a blocking present would have, and present for the next one. */
+    plan.scanout = snes_host_vblank_next(e, last_scanout + 0.5 * p);
+    plan.wait_until = plan.scanout - p;
+    plan.present = false;
+    return plan;
+  }
+  if (margin < p && now < plan.scanout - p) {
+    /* Dispatched now, a quick present could still make the vblank before
+     * the one planned, and show this alpha a refresh early. Wait for it. */
+    plan.wait_until = plan.scanout - p;
+    plan.present = false;
+    return plan;
+  }
+  double gap = floor((plan.scanout - last_scanout) / p + 0.5);
+  plan.skipped = gap > 1 ? (unsigned)(gap - 1) : 0;
+  return plan;
+}
+
+bool snes_host_vsync_presented(SnesHostVblankEstimator *e, double dispatched_at,
+                               double scanout, double returned_at) {
+  double p = snes_host_vblank_period(e);
+  bool blocked = !(p > 0) || returned_at - dispatched_at >= 0.25 * p ||
+                 returned_at >= scanout - 0.25 * p;
+  snes_host_vblank_note(e, blocked ? returned_at : scanout);
+  return blocked;
+}
+
+double snes_host_vsync_margin(double margin, double period, double scanout,
+                              double returned_at) {
+  if (!(period > 0)) return margin;
+  double lo = fmin(0.0005, 0.25 * period), hi = 2.5 * period;
+  if (!(margin > 0)) margin = 0.25 * period;
+  else if (returned_at > scanout + 0.5 * period) margin = margin * 1.5 + 0.0005;
+  else if (returned_at < scanout - 0.5 * period) margin -= 0.5 * period;  /* early */
+  else margin -= 0.000005;   /* 1 ms back down over 200 presents */
+  return fmax(lo, fmin(hi, margin));
+}

@@ -35,7 +35,232 @@ static void completed_work_is_not_idle(double work, double present) {
   assert(idle<1e-9 && fabs(now-120*(work+present))<1e-9);
 }
 
+/* ---- Vsync-aligned presentation ------------------------------------------ */
+
+static unsigned long long g_rng = 0x9e3779b97f4a7c15ull;
+static double rnd(void) {                 /* deterministic, [0, 1) */
+  g_rng = g_rng * 6364136223846793005ull + 1442695040888963407ull;
+  return (double)(g_rng >> 11) / 9007199254740992.0;
+}
+
+/* A synthetic display: vblank k at phase + k * period. A present that blocks
+ * returns at its vblank plus latency and scheduling jitter, now and then a
+ * millisecond and a half late. */
+typedef struct Display {
+  double period, phase, latency;
+  double jump_at, jump;   /* from jump_at on, vblanks are `jump` later */
+} Display;
+static double phase_of(const Display *d, double at) {
+  return d->jump_at > 0 && at >= d->jump_at ? d->phase + d->jump : d->phase;
+}
+static double vblank_at(const Display *d, double k) {
+  double t = d->phase + k * d->period;
+  return t + (phase_of(d, t) - d->phase);
+}
+static double first_vblank(const Display *d, double at) {
+  return ceil((at - phase_of(d, at)) / d->period - 1e-12);
+}
+static double returned_at(const Display *d, double k) {
+  double late = rnd() < 0.03 ? 0.0015 : 0;
+  return vblank_at(d, k) + d->latency + rnd() * 0.0006 + late;
+}
+
+/* Feed `n` returns, missing a refresh 2% of the time. Returns the last index. */
+static double feed(SnesHostVblankEstimator *e, const Display *d, double k, int n) {
+  for (int i = 0; i < n; ++i) {
+    k += rnd() < 0.02 ? 2 : 1;
+    snes_host_vblank_note(e, returned_at(d, k));
+  }
+  return k;
+}
+
+/* The fit predicts the next vblank (as the host sees it: vblank + latency +
+ * median jitter) within a tenth of a refresh, at the true period. */
+static void check_fit(const SnesHostVblankEstimator *e, const Display *d, double k,
+                      const char *what) {
+  double next = snes_host_vblank_next(e, vblank_at(d, k) + 0.3 * d->period);
+  double want = vblank_at(d, k + 1) + d->latency + 0.0003;
+  double period_error = snes_host_vblank_period(e) / d->period - 1;
+  printf("vblank %-28s period %.6f ms (%+.4f%%), next vblank off by %+.3f ms, "
+         "jitter %.3f ms, epochs %llu, rejected %llu\n", what,
+         snes_host_vblank_period(e) * 1000, period_error * 100, (next - want) * 1000,
+         e->jitter * 1000, (unsigned long long)e->epochs, (unsigned long long)e->rejected);
+  assert(snes_host_vblank_fitted(e));
+  assert(fabs(period_error) < 1e-3);
+  assert(fabs(next - want) < 0.1 * d->period);
+}
+
+/* The whole presentation loop against a synthetic display: simulation on
+ * the host clock, presents planned by snes_host_vsync_plan, blocking (or not)
+ * at the display's vblanks. */
+typedef struct LoopStats {
+  unsigned presents, refreshes, double_presents, wrong_vblank, unblocked, even_steps, steps;
+  unsigned long long sim_frames;
+} LoopStats;
+static LoopStats run_loop(Display d, double hint_period, bool blocking, double seconds,
+                          double sim_cost, double present_cost) {
+  const double sim = SNES_HOST_NTSC_HZ, warm = 2.0;
+  SnesHostClock c;
+  snes_host_clock_reset(&c, 0, sim, 1 / d.period);
+  SnesHostVblankEstimator e;
+  snes_host_vblank_reset(&e, hint_period);
+  LoopStats s = {0};
+  double now = 0, margin = 0, last_scanout = 0, last_alpha = -1, last_vblank = -1;
+  unsigned long long last_frame = ~0ull;
+  double first_counted = -1, last_counted = -1;
+  while (now < seconds) {
+    if (!(margin > 0)) margin = snes_host_vsync_margin(0, snes_host_vblank_period(&e), 0, 0);
+    SnesHostVsyncPlan plan = snes_host_vsync_plan(&e, now, margin, last_scanout);
+    assert(plan.scanout >= now);
+    if (snes_host_clock_simulation_due(&c, plan.scanout)) {
+      double started = now;
+      now += sim_cost * (rnd() < 0.05 ? 3 : 1);
+      snes_host_clock_simulation_done_from_start(&c, started, now, false, 1);
+      continue;
+    }
+    if (!plan.present) {
+      assert(plan.wait_until >= now - 1e-12 && plan.wait_until < plan.scanout);
+      now = plan.wait_until;
+      continue;
+    }
+    double alpha = snes_host_clock_alpha(&c, plan.scanout);
+    assert(alpha >= 0 && alpha <= 1);
+    if (c.simulation_frames == last_frame) {
+      assert(alpha >= last_alpha - 1e-12);          /* monotonic within a game frame */
+      if (now > warm) {
+        ++s.steps;
+        double want = (plan.scanout - last_scanout) * sim;
+        if (fabs((alpha - last_alpha) - want) < 0.05 * want) ++s.even_steps;
+      }
+    }
+    last_frame = c.simulation_frames;
+    last_alpha = alpha;
+    double vblank = first_vblank(&d, now + present_cost);
+    double returned = blocking ? returned_at(&d, vblank) : now + present_cost;
+    if (now > warm) {
+      ++s.presents;
+      if (blocking && vblank == last_vblank) ++s.double_presents;
+      /* The vblank the estimate expected for this present is the real one. */
+      if (blocking && floor((plan.scanout - d.latency - 0.0003 - phase_of(&d, plan.scanout)) /
+                            d.period + 0.5) != vblank)
+        ++s.wrong_vblank;
+      if (first_counted < 0) first_counted = vblank;
+      last_counted = vblank;
+    }
+    last_vblank = vblank;
+    margin = snes_host_vsync_margin(margin, snes_host_vblank_period(&e), plan.scanout, returned);
+    bool blocked = snes_host_vsync_presented(&e, now, plan.scanout, returned);
+    if (now > warm && blocking && !blocked) ++s.unblocked;
+    last_scanout = plan.scanout;
+    now = returned;
+  }
+  s.refreshes = first_counted >= 0 ? (unsigned)(last_counted - first_counted + 1) : 0;
+  s.sim_frames = c.simulation_frames;
+  printf("vsync loop %.2f Hz (hint %.2f Hz, %s): %u presents / %u refreshes, %u doubled, "
+         "%u wrong vblank, %u seen as not blocking, %u/%u even alpha steps, %llu game frames in %.0f s, "
+         "%llu epochs\n",
+         1 / d.period, hint_period > 0 ? 1 / hint_period : 0,
+         blocking ? "blocking" : "not blocking", s.presents, s.refreshes, s.double_presents,
+         s.wrong_vblank, s.unblocked, s.even_steps, s.steps, s.sim_frames, seconds,
+         (unsigned long long)e.epochs);
+  return s;
+}
+
+static void vsync_aligned_presentation(void) {
+  /* Convergence: 240 Hz (really 239.76) with jitter, late returns, misses. */
+  Display d = {.period = 1001.0 / 240000, .phase = 0.001234, .latency = 0.0002};
+  SnesHostVblankEstimator e;
+  snes_host_vblank_reset(&e, 1.0 / 240);
+  double k = feed(&e, &d, 100, 300);
+  check_fit(&e, &d, k, "239.76 Hz, hint 240:");
+  assert(e.epochs == 0);
+
+  /* The refresh changes and nobody says so: eight misfits start an epoch
+   * whose period comes from the returns themselves (the hint is wrong). */
+  Display d144 = {.period = 1.0 / 144, .phase = vblank_at(&d, k) + 0.0021, .latency = 0.0002};
+  k = feed(&e, &d144, 0, 200);
+  check_fit(&e, &d144, k, "to 144 Hz, stale hint:");
+  assert(e.epochs >= 1);
+
+  /* The 0.25 s display check reports the change: converged within 24. */
+  snes_host_vblank_set_hint(&e, 1.0 / 74.97);
+  Display d75 = {.period = 1 / 74.97, .phase = vblank_at(&d144, k) + 0.003, .latency = 0.0002};
+  k = feed(&e, &d75, 0, 24);
+  check_fit(&e, &d75, k, "to 74.97 Hz, hint updated:");
+
+  /* A hint far off from the start (DWM reporting another monitor): 240 Hz
+   * returns with a 60 Hz hint. */
+  snes_host_vblank_reset(&e, 1.0 / 60);
+  k = feed(&e, &d, 0, 100);
+  check_fit(&e, &d, k, "240 Hz, 60 Hz hint:");
+
+  /* A pause longer than 0.5 s restarts the phase, and it re-fits. */
+  snes_host_vblank_reset(&e, 1.0 / 144);
+  k = feed(&e, &d144, 0, 100);
+  unsigned long long epochs = e.epochs;
+  k = feed(&e, &d144, k + 300, 40);
+  assert(e.epochs == epochs + 1);
+  check_fit(&e, &d144, k, "144 Hz after a 2 s pause:");
+
+  /* Nothing to go on: the next vblank is "now", and garbage is ignored. */
+  snes_host_vblank_reset(&e, NAN);
+  assert(snes_host_vblank_next(&e, 1.5) == 1.5);
+  snes_host_vblank_note(&e, NAN);
+  assert(e.count == 0);
+
+  /* Margin: grows on a miss, decays otherwise, stays in range. */
+  double m = snes_host_vsync_margin(0, 0.004, 0, 0);
+  assert(fabs(m - 0.001) < 1e-12);
+  double grown = snes_host_vsync_margin(m, 0.004, 1.0, 1.004);
+  assert(grown > m && grown <= 0.002);
+  assert(snes_host_vsync_margin(grown, 0.004, 1.0, 1.0002) < grown);
+  for (int i = 0; i < 100000; ++i) m = snes_host_vsync_margin(m, 0.004, 1.0, 1.0002);
+  assert(fabs(m - 0.0005) < 1e-12);
+
+  /* The loop: one present per refresh, at the vblank predicted, alpha in
+   * [0, 1], monotonic within a game frame and stepping evenly. */
+  static const struct { double hz, hint; } kLoops[] = {
+    {239.76, 240}, {144, 144}, {74.97, 75}, {120, 120},
+    {165, 165}, {60, 60},
+  };
+  for (size_t i = 0; i < sizeof(kLoops) / sizeof(kLoops[0]); ++i) {
+    Display ld = {.period = 1 / kLoops[i].hz, .phase = 0.0007, .latency = 0.0002};
+    LoopStats s = run_loop(ld, 1 / kLoops[i].hint, true, 10, 0.0012, 0.0006);
+    assert(s.double_presents == 0);
+    assert(s.presents >= 0.98 * s.refreshes);
+    assert(s.wrong_vblank <= s.presents / 50 && s.unblocked <= s.presents / 50);
+    assert(s.even_steps >= 0.95 * s.steps);
+    assert(s.sim_frames >= 598 && s.sim_frames <= 602);
+  }
+  /* The vblank phase moves under a running loop (the window went to another
+   * display at the same rate): a new epoch locks on to it. */
+  {
+    Display ld = {.period = 1 / 144.0, .phase = 0.0007, .latency = 0.0002,
+                  .jump_at = 5.0, .jump = 0.45 / 144};
+    LoopStats s = run_loop(ld, 1 / 144.0, true, 10, 0.0012, 0.0006);
+    assert(s.double_presents == 0);
+    assert(s.wrong_vblank <= s.presents / 50 && s.unblocked <= s.presents / 50);
+  }
+  /* Presents that take longer than a refresh land on every other one. */
+  {
+    Display ld = {.period = 1 / 240.0, .phase = 0.0007, .latency = 0.0002};
+    LoopStats s = run_loop(ld, 1 / 240.0, true, 10, 0.0012, 0.005);
+    assert(s.double_presents == 0);
+    assert(s.presents >= 0.45 * s.refreshes && s.presents <= 0.55 * s.refreshes);
+    assert(s.wrong_vblank <= s.presents / 50 && s.unblocked <= s.presents / 50);
+    assert(s.even_steps >= 0.95 * s.steps);
+  }
+  /* Presents that do not block (vsync off in the driver, a hidden desktop):
+   * the plan paces them on the predicted grid instead of spinning. */
+  Display nb = {.period = 1 / 144.0, .phase = 0, .latency = 0};
+  LoopStats s = run_loop(nb, 1 / 144.0, false, 10, 0.0012, 0.0006);
+  assert(s.presents >= 0.97 * 144 * 8 && s.presents <= 1.01 * 144 * 8);
+  assert(s.sim_frames >= 598 && s.sim_frames <= 602);
+}
+
 int main(void) {
+  setvbuf(stdout, NULL, _IONBF, 0);
+  vsync_aligned_presentation();
   /* Slow CPU work and serial guest/presentation work must run at their real
    * capacity; re-anchoring after completion adds an artificial idle period. */
   completed_work_is_not_idle(0.018,0);

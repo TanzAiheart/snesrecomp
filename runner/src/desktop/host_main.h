@@ -395,6 +395,16 @@ typedef struct SnesDesktopHostGame {
    * fast frame already sees it. Presentation only: guest state must not
    * depend on it. NULL: nothing is called. */
   void (*turbo_changed)(int on);
+  /* Vsync-aligned decoupled presentation (docs/SMOOTH_MOTION.md). Asked
+   * only while presentation_hz decouples. Return nonzero to present with
+   * swap interval 1, once per display refresh, with draw_frame's alpha taken
+   * for the predicted scanout of that present (phase-locked to the host's
+   * own present-return times) instead of the dispatch time. A present that
+   * would land on a refresh that already has one waits instead. Turbo,
+   * unpaced, DisableFrameDelay, netplay, capture, dummy video and the
+   * software renderer keep the timer-paced decoupled path. NULL or zero:
+   * the timer-paced path at swap interval 0, exactly as before. */
+  int (*presentation_vsync)(void);
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

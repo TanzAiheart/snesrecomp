@@ -109,6 +109,99 @@ void snes_host_lock_monitor_reset(SnesHostLockMonitor *m);
 bool snes_host_lock_monitor_note(SnesHostLockMonitor *m, double now,
                                  double expected_period);
 
+/* ---- Vsync-aligned decoupled presentation (presentation_vsync hook) -------
+ *
+ * A title that decouples presentation (presentation_hz) and opts in to
+ * presentation_vsync presents with swap interval 1, once per display
+ * refresh, and interpolates each present for the moment it will be scanned
+ * out rather than the moment it was dispatched. That moment comes from this
+ * estimator, which phase-locks to the host's own present-return times: a
+ * blocking swap with interval 1 (and glFinish) returns at a vblank. The
+ * display's reported refresh (SDL mode, DWM) is used only as a hint for the
+ * period: at 240 Hz DWM's vblank timestamp was measured several refreshes
+ * stale (docs/FRAME_PACING.md), so it is never used for phase.
+ *
+ * Model: vblank k of the current epoch is at anchor + k * period. Samples are
+ * the present-return times with their vblank index. The period is the median
+ * of 32 pairwise slopes across the sample window and the anchor the median
+ * of the per-sample offsets, so late returns (a scheduling hiccup) and missed
+ * refreshes (an index that skips) do not move the fit. A return more than a
+ * quarter refresh off the fit is rejected; six of the last sixteen (the
+ * refresh rate changed under us), a gap of more than 0.5 s, or a new hint more than 0.5%
+ * off the old one start a new epoch. A new epoch takes its period from the
+ * hint when the first eight return intervals are a whole multiple of it,
+ * else from their median (the hint was wrong). */
+#define SNES_HOST_VBLANK_SAMPLES 64
+#define SNES_HOST_VBLANK_WARMUP 8    /* samples before the period is checked */
+#define SNES_HOST_VBLANK_FITTED 16   /* samples before the fit is trusted */
+
+typedef struct SnesHostVblankEstimator {
+  double hint;         /* refresh period the display reports, s (0: unknown) */
+  double period;       /* estimated refresh period, s */
+  double anchor;       /* time of vblank index 0 in this epoch */
+  double jitter;       /* median |residual| of the fit, s */
+  double t[SNES_HOST_VBLANK_SAMPLES];
+  int64_t k[SNES_HOST_VBLANK_SAMPLES];
+  unsigned count, head;          /* ring of accepted samples; head = next slot */
+  double last_t;                 /* last accepted sample */
+  int64_t last_k;
+  unsigned misfits;              /* the last 16 samples, 1 = rejected */
+  bool fitted;
+  uint64_t samples, rejected, epochs;
+} SnesHostVblankEstimator;
+
+void   snes_host_vblank_reset(SnesHostVblankEstimator *e, double hint_period);
+/* A new refresh-period hint (the 0.25 s display check). A change of more
+ * than 0.5% (another display, a mode change) starts a new epoch. */
+void   snes_host_vblank_set_hint(SnesHostVblankEstimator *e, double hint_period);
+/* Note one present's return time. */
+void   snes_host_vblank_note(SnesHostVblankEstimator *e, double returned_at);
+bool   snes_host_vblank_fitted(const SnesHostVblankEstimator *e);
+/* The period predictions use: the fit, else the epoch's seed, else the hint. */
+double snes_host_vblank_period(const SnesHostVblankEstimator *e);
+/* The first predicted vblank at or after `at`. Before the fit, the grid runs
+ * from the last return at the seed period; with no sample at all, `at`. */
+double snes_host_vblank_next(const SnesHostVblankEstimator *e, double at);
+
+/* One step of the presentation loop. `scanout` is the vblank the next present
+ * should land on: the first one at least `margin` (the time a present needs)
+ * after `now`. When that refresh already has a present (`last_scanout`, 0 for
+ * none), `present` is false: wait until `wait_until`, then plan again, rather
+ * than queue a second present for one refresh. It is also false while the
+ * vblank before `scanout` is still ahead and the margin is under a refresh:
+ * a present dispatched then could land a refresh early with the wrong alpha.
+ * `skipped` counts refreshes
+ * since the last present that got none. */
+typedef struct SnesHostVsyncPlan {
+  double scanout, wait_until;
+  unsigned skipped;
+  bool present;
+} SnesHostVsyncPlan;
+SnesHostVsyncPlan snes_host_vsync_plan(const SnesHostVblankEstimator *e, double now,
+                                       double margin, double last_scanout);
+/* After a present dispatched at `dispatched_at` for `scanout` returned at
+ * `returned_at`: note the return in the estimator when the present blocked,
+ * that is when it took a quarter refresh or more, or came back no earlier
+ * than a quarter refresh before its scanout. A blocking present that comes
+ * back far from the fit is still noted: enough of those start a new epoch at
+ * the phase the presenter really waits for. A present that came back at once
+ * and well before its scanout did not wait for the display (a flip queue
+ * with room, vsync forced off, an occluded window): its return is not a
+ * vblank, so the predicted grid point is noted instead, and the plan keeps
+ * such presents on the grid rather than spinning. Returns whether the
+ * present blocked. */
+bool snes_host_vsync_presented(SnesHostVblankEstimator *e, double dispatched_at,
+                               double scanout, double returned_at);
+/* Adapt the margin: grow it when a present returned a refresh or more after
+ * its predicted scanout (it missed), cut it by half a refresh when it came
+ * back half a refresh or more early (the margin was too long, or presents do
+ * not block), shrink it slowly otherwise. Kept within
+ * [min(0.5 ms, period / 4), 2.5 periods]: a present that takes longer than a
+ * refresh needs a margin that long to land where planned. A margin of 0
+ * starts at period / 4. */
+double snes_host_vsync_margin(double margin, double period, double scanout,
+                              double returned_at);
+
 #ifdef __cplusplus
 }
 #endif
