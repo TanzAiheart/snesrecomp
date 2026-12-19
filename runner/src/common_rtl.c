@@ -1343,7 +1343,23 @@ bool RtlSaveSnapshot(const char *filename) {
 static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_file,
                                      bool local);
 
+/* RtlStateLoadCount / RtlStateLoadSource (common_rtl.h). */
+enum { kRtlStateLoadUnnoted = -0x7FFF };
+static int s_load_source_note = kRtlStateLoadUnnoted;
+static int s_loading_source = kRtlStateLoadFile;
+static int s_last_load_source = kRtlStateLoadFile;
+static uint64_t s_state_loads;
+void RtlNoteStateLoadSource(int source) { s_load_source_note = source; }
+uint64_t RtlStateLoadCount(void) { return s_state_loads; }
+int RtlStateLoadSource(void) { return s_last_load_source; }
+static void rtl_take_load_source(int unnoted) {
+  s_loading_source = s_load_source_note == kRtlStateLoadUnnoted
+      ? unnoted : s_load_source_note;
+  s_load_source_note = kRtlStateLoadUnnoted;
+}
+
 bool RtlLoadSnapshot(const char *filename) {
+  rtl_take_load_source(kRtlStateLoadFile);
   if (g_rtl_game_info && g_rtl_game_info->snapshot_allowed &&
       !g_rtl_game_info->snapshot_allowed()) return false;
   FILE *f = fopen(filename, "rb");
@@ -1430,10 +1446,12 @@ static bool s_rollback_save;
 bool RtlIsRollbackSave(void) {return s_rollback_save;}
 
 bool RtlLoadSnapshotFromMemory(const void *data, size_t size) {
+  rtl_take_load_source(kRtlStateLoadOther);
   return rtl_load_snapshot_memory(data, size, false, false);
 }
 
 bool RtlLoadSnapshotFromMemoryLocal(const void *data, size_t size) {
+  rtl_take_load_source(kRtlStateLoadOther);
   return rtl_load_snapshot_memory(data, size, false, true);
 }
 
@@ -1511,6 +1529,10 @@ static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_fi
   if (g_rtl_game_info && g_rtl_game_info->on_state_loaded)
     g_rtl_game_info->on_state_loaded(hdr[1]);
   ++s_state_generation;
+  if (!s_rollback_load) {
+    ++s_state_loads;
+    s_last_load_source = s_loading_source;
+  }
   return true;
 }
 
@@ -2202,10 +2224,12 @@ void RtlSaveLoad(int cmd, int slot) {
    * needs to distinguish them without the user remembering. */
   host_report_breadcrumb("savestate %s: %s",
       cmd == kSaveLoad_Save ? "save" : "load", name);
-  if (cmd == kSaveLoad_Save)
+  if (cmd == kSaveLoad_Save) {
     RtlSaveSnapshot(name);
-  else
+  } else {
+    RtlNoteStateLoadSource(slot);
     RtlLoadSnapshot(name);
+  }
 }
 
 

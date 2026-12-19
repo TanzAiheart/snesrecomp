@@ -1237,6 +1237,17 @@ static void FrameBlendConfigure(void) {
 #endif
 }
 
+/* on_state_loaded (host_main.h): once per run of successful loads, after
+ * on_reset. GameReset follows every load the host makes itself; the main
+ * loop's timeline check catches one a netplay session applied. */
+static uint64_t g_state_loads_reported;
+static void ReportStateLoad(void) {
+  const uint64_t loads = RtlStateLoadCount();
+  if (loads == g_state_loads_reported) return;
+  g_state_loads_reported = loads;
+  if (g_game->on_state_loaded) g_game->on_state_loaded(RtlStateLoadSource());
+}
+
 static void GameReset(void) {
   g_enhanced_field_valid = false;
   SnesPresentationHistoryClear();
@@ -1246,6 +1257,7 @@ static void GameReset(void) {
   g_blend_frame = 0;
 #endif
   g_reset_clock = true;
+  ReportStateLoad();
 }
 
 /* The Reset hotkey, and the script's `reset`: one path, so a test of the
@@ -7137,6 +7149,7 @@ error_reading:;
       snes_rewind_shutdown();
       snes_rewind_configure();
       g_state_generation = RtlStateGeneration();
+      ReportStateLoad();
     }
     SDL_Event event;
 #if SNESRECOMP_TRACE

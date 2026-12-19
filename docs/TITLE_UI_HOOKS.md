@@ -1,4 +1,4 @@
-# Title UI hooks: pointer, synthesized input, colour filter
+# Title UI hooks: pointer, synthesized input, state loads, colour filter
 
 Small, opt-in desktop-host facilities for a title that adds its own
 interface on top of the game (mouse in menus, accessibility filters). Every
@@ -67,6 +67,41 @@ NULL, the default, changes nothing.
 Use it for presses the player asked for through another device: a mouse
 click that should become A, a hover that should step the game's own cursor
 with d-pad presses. Write RAM only where the game itself would.
+
+## State loaded
+
+```c
+void (*on_state_loaded)(int source);   /* SnesDesktopHostGame */
+```
+
+Called when a save state has been loaded, so a title can drop what it built
+from the timeline the player left: half-spoken text, a lap split, a per-slot
+statistics sidecar. `on_reset` cannot tell this apart: it also fires when the
+console is reset and whenever a host panel (settings, save states, rewind)
+closes over a frozen guest, with or without a load.
+
+| Load | `source` |
+|---|---|
+| A numbered slot or the quick slot: hotkey, savestate menu, input script, Lua `savestate.loadslot`, debug server | the slot number (quick slot `SNES_SAVESTATE_QUICK_SLOT`) |
+| A state file by path: `--load-state`, `--resume-state`, Lua `savestate.load(path)` | `kRtlStateLoadFile` (-1) |
+| A rewind commit | `kRtlStateLoadRewind` (-2) |
+| Any other in-memory snapshot: a state a netplay session applied, a diagnostics replay checkpoint | `kRtlStateLoadOther` (-3) |
+
+Not reported: a console reset, a panel closed without a load, a load that
+failed (the machine is untouched), and the rollbacks run-ahead and netplay
+make internally. Those return to a moment the player already saw, and
+run-ahead makes one every frame.
+
+It runs on the main thread after the load and after that load's `on_reset`,
+before the next frame. A state a netplay session applied is reported at the
+start of the next main-loop pass. If several loads happen before a report
+(a netplay load, then a hotkey load), one call names the last source.
+NULL, the default, changes nothing.
+
+The count and source live in the runtime (`RtlStateLoadCount`,
+`RtlStateLoadSource`, `common_rtl.h`). A caller that loads a slot by path
+names it first with `RtlNoteStateLoadSource(slot)`, as `RtlSaveLoad` and the
+savestate menu do.
 
 ## Colour filter (colour-blind daltonization)
 

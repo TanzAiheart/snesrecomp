@@ -258,6 +258,7 @@ void snes_rewind_commit(void) {
     if (!s_open) return;
     s_open = 0;
     if (!slot || !slot->valid) return;
+    RtlNoteStateLoadSource(kRtlStateLoadRewind);
     if (!RtlLoadSnapshotFromMemoryLocal(slot->blob, slot->len)) {
         /* Refused (bad magic, version drift, short read). The machine is
          * untouched -- the loader validates before it writes anything -- so

@@ -418,6 +418,19 @@ typedef struct SnesDesktopHostGame {
    * applied for every title that selects one (config, SNESRECOMP_COLOR_FILTER
    * or snes_color_lut_set_vision); default none is byte-identical. */
   int color_filter_supported;
+  /* A save state was loaded: a numbered or quick slot (hotkey, savestate
+   * menu, script, Lua, debug server), a state file (--load-state,
+   * --resume-state, Lua savestate.load(path)), a rewind commit, or a state
+   * a netplay session applied. `source` is the slot number (>= 0, quick slot
+   * SNES_SAVESTATE_QUICK_SLOT) or kRtlStateLoadFile / kRtlStateLoadRewind /
+   * kRtlStateLoadOther (common_rtl.h). Called on the main thread right after
+   * the host's on_reset for that load, before the next frame runs (a state a
+   * netplay session applied: at the start of the next main-loop pass).
+   * Several loads between two calls are reported once, with the last
+   * source. Not called for a reset,
+   * a closed overlay, or the rollbacks run-ahead and netplay make internally.
+   * NULL: nothing is called. docs/TITLE_UI_HOOKS.md. */
+  void (*on_state_loaded)(int source);
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

@@ -369,6 +369,23 @@ void RtlSramFilePath(char *buf, size_t buflen);
 void RtlMigrateLegacySram(const char *legacy_title);
 bool RtlSaveSnapshot(const char *filename);
 bool RtlLoadSnapshot(const char *filename);
+/* Where a state load came from, for the desktop host's on_state_loaded
+ * (docs/TITLE_UI_HOOKS.md): a save slot number (>= 0), or one of these. */
+enum {
+  kRtlStateLoadFile = -1,     /* a state file by path (no slot noted) */
+  kRtlStateLoadRewind = -2,   /* the rewind ring */
+  kRtlStateLoadOther = -3,    /* another in-memory snapshot: a netplay peer's
+                               * state, a diagnostics replay checkpoint */
+};
+/* Name the source of the next RtlLoadSnapshot* call, whatever its outcome
+ * (that call takes the note). Unnoted: kRtlStateLoadFile for a path,
+ * kRtlStateLoadOther for memory. */
+void RtlNoteStateLoadSource(int source);
+/* Successful state loads so far, and the source of the last one. Rollback
+ * loads (run-ahead, netplay rollback) are not counted: they return to a
+ * moment the player already saw. */
+uint64_t RtlStateLoadCount(void);
+int RtlStateLoadSource(void);
 /* Opt-in native execution extension for title state callbacks. Save/load in
  * state_*_extra; apply in on_state_loaded, after generic post-load cleanup.
  * Version/size checked, pointer-free; intended for matching runtime builds. */
