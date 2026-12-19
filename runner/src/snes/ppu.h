@@ -349,6 +349,14 @@ struct Ppu {
   uint8_t wsOamMotionGrace[128];
   uint8_t lastMosaicModulo;
   uint8_t lastBrightnessMult;
+  /* Host-only, honoured by detached draws only (PpuDrawDetachedLine; smooth
+   * motion E5, snes_motion.h). Fractions, in 1/256, of the next step above
+   * INIDISP's brightness and above each COLDATA component (r, g, b). Each
+   * output channel is the linear blend, by that fraction, of the line drawn
+   * at the integer value and at the next one. All zero: exactly the integer
+   * picture. Never set on, and ignored by, the live PPU. */
+  uint8_t fineBrightness;
+  uint8_t fineFixed[3];
   bool lineHasSprites;
   // Active kPpuRenderFlags_* set by PpuBeginDrawing. Kept outside the stable
   // snapshot region because it is host rendering policy, not emulated state.

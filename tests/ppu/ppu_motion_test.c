@@ -1,4 +1,5 @@
-/* Smooth motion record (E1) and transformed render (E2), synthetic.
+/* Smooth motion record (E1), transformed render (E2) and fine levels (E5),
+ * synthetic.
  * A live field is drawn line by line with a raster scroll split, a palette
  * change and OAM; the recorder captures it; the record is drawn again:
  *  - identity, k = 1: byte-identical to the live field;
@@ -7,7 +8,12 @@
  *  - k = 2 and 4 with a fractional BG1 move: each output column phase equals
  *    the live field at the floor()ed scroll for that phase; equal phases are
  *    drawn once;
- *  - history: latest / previous / drop, and that the live PPU is untouched.
+ *  - history: latest / previous / drop, and that the live PPU is untouched;
+ *  - E5, in mode 1 (span renderer), mode 4 (compatibility renderer) and
+ *    mode 7 EXTBG (native mode 7 line), with fixed-colour add, subtract and
+ *    half math: whole brightness and COLDATA levels through the levels hook
+ *    equal live fields drawn with those registers; a half step is, per
+ *    channel, the rounded mean of the two neighbouring integer fields.
  * No ROM or platform frontend. */
 #include <math.h>
 #include <stdbool.h>
@@ -47,17 +53,26 @@ static void set_pixel_4bpp(Ppu *ppu, unsigned tile_base, unsigned x, unsigned y,
   *hi = (uint16_t)((*hi & ~(0x0101u << bit)) | ((color >> 2 & 1) << bit) | ((color >> 3 & 1) << (bit + 8)));
 }
 
+/* E5 scene variants: brightness, COLDATA, colour math, mode. */
+static uint8_t g_scene_inidisp = 0x0f, g_scene_mode = 1, g_scene_cgadsub;
+static uint16_t g_scene_fixed;
+
 static void setup_scene(Ppu *ppu) {
   ppu_reset(ppu);
-  ppu->inidisp = 0x0f;
-  ppu->bgmode = 1;
+  ppu->inidisp = g_scene_inidisp;
+  ppu->bgmode = g_scene_mode;
+  ppu->fixedColor = g_scene_fixed;
+  ppu->cgadsub = g_scene_cgadsub;
+  ppu->m7matrix[0] = ppu->m7matrix[3] = 0x100;
+  if (g_scene_mode == 7) ppu->setini = 0x40;   /* EXTBG: the native mode 7 line */
   ppu->screenEnabled[0] = 0x11;   /* BG1 + OBJ */
   ppu->bgXsc[0] = 0x04;           /* BG1 map at word 0x400 */
   ppu->bgTileAdr = 0x0001;        /* BG1 tiles at word 0x1000 */
   ppu->obsel = 0x02;              /* OBJ tiles at word 0x4000, 8x8 / 16x16 */
   for (unsigned i = 0; i < 256; ++i)
     ppu->cgram[i] = (uint16_t)((i * 7 & 31) | ((i * 13 & 31) << 5) | ((i * 3 & 31) << 10));
-  ppu->cgram[0] = 0;
+  /* With colour math, a backdrop that subtracting from does not floor. */
+  ppu->cgram[0] = g_scene_cgadsub ? (uint16_t)(20 | 25 << 5 | 30 << 10) : 0;
   for (unsigned t = 0; t < 16; ++t)
     for (unsigned y = 0; y < 8; ++y)
       for (unsigned x = 0; x < 8; ++x) {
@@ -73,6 +88,7 @@ static void setup_scene(Ppu *ppu) {
 }
 
 typedef struct Field { int bg1_dx, bg1_dy, sprite_dx; } Field;
+
 
 /* Draw a live field: a scroll split every 16 lines and a palette entry
  * that changes at line 100, as HDMA would. */
@@ -107,6 +123,131 @@ static void move_oam(void *context, const SnesMotionRecord *record,
     const SnesMotionPhase *phase, unsigned first_y, uint16_t oam[256], uint8_t high_oam[32]) {
   (void)context; (void)record; (void)phase; (void)first_y; (void)high_oam;
   oam[0] = (uint16_t)((oam[0] & 0xff00) | ((oam[0] + g_sprite_dx) & 0xff));
+}
+
+static bool same_rows(const uint8_t *a, size_t pitch_a, const uint8_t *b, size_t pitch_b, int w, int h);
+
+/* E5 levels hook: brightness and COLDATA in 1/256 steps; -1 keeps. */
+static int g_lv_brightness = -1, g_lv_fixed[3] = {-1, -1, -1};
+static void set_levels(void *context, const SnesMotionRecord *record,
+    const SnesMotionPhase *phase, unsigned y, const SnesRenderRegisters *regs,
+    SnesMotionLevels *levels) {
+  (void)context; (void)record; (void)phase; (void)y; (void)regs;
+  if (g_lv_brightness >= 0) levels->brightness = (uint16_t)g_lv_brightness;
+  for (int c = 0; c < 3; ++c)
+    if (g_lv_fixed[c] >= 0) levels->fixed[c] = (uint16_t)g_lv_fixed[c];
+}
+static uint16_t rgb555(unsigned r, unsigned g, unsigned b) { return (uint16_t)(r | g << 5 | b << 10); }
+
+/* Per byte (alpha excluded): mid is the rounded mean of lo and hi. Counts
+ * the channels where lo and hi differ. */
+static bool rounded_mean(const uint8_t *mid, const uint8_t *lo, const uint8_t *hi, size_t bytes,
+    unsigned long *varied) {
+  for (size_t i = 0; i < bytes; ++i) {
+    if ((i & 3) == 3) continue;
+    if (lo[i] != hi[i]) ++*varied;
+    if (mid[i] != (uint8_t)((lo[i] + hi[i] + 1) >> 1)) return false;
+  }
+  return true;
+}
+
+static void draw_field(Ppu *ppu, uint8_t *pixels, const struct Field *f);
+
+/* E5 for one scene variant: the record is drawn at full brightness and
+ * fixed colour (10, 20, 5); live fields are drawn at the values asked for. */
+static void check_levels(Ppu *live, uint8_t *field, uint8_t *lo, uint8_t *hi, uint8_t *out,
+    uint8_t mode, uint8_t cgadsub, const char *name) {
+  char message[160];
+  static const struct Field plain = {0, 0, 0};
+  const SnesMotionTransform t = {NULL, NULL, set_levels};
+  SnesMotionRenderStats stats;
+  g_scene_mode = mode; g_scene_cgadsub = cgadsub;
+  g_scene_inidisp = 0x0f; g_scene_fixed = rgb555(10, 20, 5);
+  SnesMotionBeginField(100);
+  draw_field(live, field, &plain);
+  const SnesMotionRecord *record = SnesMotionEndField();
+  snprintf(message, sizeof(message), "%s: recorded", name);
+  check(record && !record->refused, message);
+  if (!record || record->refused) return;
+  const Ppu before = *live;
+  const size_t bytes = (size_t)kPitch * kH;
+
+  /* Whole brightness levels equal live fields at that INIDISP. */
+  bool whole = true;
+  for (int level = 0; level <= 15; ++level) {
+    g_lv_brightness = level * 256;
+    g_scene_inidisp = (uint8_t)level;
+    draw_field(live, lo, &plain);
+    whole &= SnesMotionRender(record, 1, &t, NULL, out, kPitch, &stats) &&
+        same_rows(out, kPitch, lo, kPitch, kW, kH);
+  }
+  snprintf(message, sizeof(message), "%s: brightness l*256 equals the integer field, l = 0..15", name);
+  check(whole, message);
+  /* Half steps: the rounded mean of the neighbours, channel by channel. */
+  bool half = true;
+  unsigned long varied = 0;
+  for (int level = 0; level < 15; ++level) {
+    g_scene_inidisp = (uint8_t)level; draw_field(live, lo, &plain);
+    g_scene_inidisp = (uint8_t)(level + 1); draw_field(live, hi, &plain);
+    g_lv_brightness = level * 256 + 128;
+    half &= SnesMotionRender(record, 1, &t, NULL, out, kPitch, &stats) &&
+        rounded_mean(out, lo, hi, bytes, &varied);
+  }
+  snprintf(message, sizeof(message), "%s: brightness l + 1/2 lies between l and l + 1 (%lu channels differ)",
+           name, varied);
+  check(half && varied > 0, message);
+  printf("  %s\n", message);
+  g_lv_brightness = -1;
+  g_scene_inidisp = 0x0f;
+
+  /* Whole COLDATA through the hook equals a live field with that COLDATA. */
+  g_lv_fixed[0] = 11 * 256; g_lv_fixed[1] = 0; g_lv_fixed[2] = 31 * 256;
+  g_scene_fixed = rgb555(11, 0, 31);
+  draw_field(live, lo, &plain);
+  check(SnesMotionRender(record, 1, &t, NULL, out, kPitch, &stats) &&
+        same_rows(out, kPitch, lo, kPitch, kW, kH), "whole COLDATA through the hook equals the integer field");
+  /* COLDATA (10.5, 20.5, 5.5) between (10, 20, 5) and (11, 21, 6). */
+  g_scene_fixed = rgb555(10, 20, 5); draw_field(live, lo, &plain);
+  g_scene_fixed = rgb555(11, 21, 6); draw_field(live, hi, &plain);
+  g_lv_fixed[0] = 10 * 256 + 128; g_lv_fixed[1] = 20 * 256 + 128; g_lv_fixed[2] = 5 * 256 + 128;
+  varied = 0;
+  half = SnesMotionRender(record, 1, &t, NULL, out, kPitch, &stats) && rounded_mean(out, lo, hi, bytes, &varied);
+  snprintf(message, sizeof(message), "%s: COLDATA + 1/2 lies between the integer fields (%lu channels differ)",
+           name, varied);
+  check(half && varied > 0, message);
+  printf("  %s\n", message);
+  /* Red alone at 10.25: green and blue are the integer field's. */
+  g_lv_fixed[0] = 10 * 256 + 64; g_lv_fixed[1] = 20 * 256; g_lv_fixed[2] = 5 * 256;
+  g_scene_fixed = rgb555(11, 20, 5); draw_field(live, hi, &plain);
+  bool quarter = SnesMotionRender(record, 1, &t, NULL, out, kPitch, &stats);
+  for (size_t i = 0; i < bytes && quarter; i += 4) {
+    quarter = out[i] == lo[i] && out[i + 1] == lo[i + 1] &&
+        out[i + 2] == (uint8_t)((lo[i + 2] * 192u + hi[i + 2] * 64u + 128u) >> 8);
+  }
+  snprintf(message, sizeof(message), "%s: COLDATA red + 1/4 blends red only, by 1/4", name);
+  check(quarter, message);
+  /* Both at once: the brightness table blend inside the fixed colour blend. */
+  g_lv_brightness = 7 * 256 + 128;
+  g_lv_fixed[0] = 10 * 256; g_lv_fixed[1] = 20 * 256; g_lv_fixed[2] = 5 * 256;
+  bool both = SnesMotionRender(record, 1, &t, NULL, lo, kPitch, &stats);
+  g_lv_fixed[0] = 11 * 256; g_lv_fixed[1] = 21 * 256; g_lv_fixed[2] = 6 * 256;
+  both = both && SnesMotionRender(record, 1, &t, NULL, hi, kPitch, &stats);
+  g_lv_fixed[0] = 10 * 256 + 128; g_lv_fixed[1] = 20 * 256 + 128; g_lv_fixed[2] = 5 * 256 + 128;
+  varied = 0;
+  both = both && SnesMotionRender(record, 1, &t, NULL, out, kPitch, &stats) &&
+      rounded_mean(out, lo, hi, bytes, &varied);
+  snprintf(message, sizeof(message), "%s: brightness 7.5 with COLDATA + 1/2", name);
+  check(both, message);
+  g_lv_brightness = -1;
+  g_lv_fixed[0] = g_lv_fixed[1] = g_lv_fixed[2] = -1;
+  /* draw_field changed the live PPU on purpose; the renders must not. */
+  Ppu after_draw = *live;
+  check(SnesMotionRender(record, 1, &t, NULL, out, kPitch, &stats), "levels render");
+  snprintf(message, sizeof(message), "%s: a levels render leaves the live PPU untouched", name);
+  check(!memcmp(&after_draw, live, sizeof(after_draw)) && !live->fineBrightness &&
+        !live->fineFixed[0] && !live->fineFixed[1] && !live->fineFixed[2], message);
+  (void)before;
+  g_scene_mode = 1; g_scene_cgadsub = 0; g_scene_fixed = 0; g_scene_inidisp = 0x0f;
 }
 
 static bool same_rows(const uint8_t *a, size_t pitch_a, const uint8_t *b, size_t pitch_b, int w, int h) {
@@ -154,7 +295,7 @@ int main(void) {
   check(!memcmp(&before, live, sizeof(before)), "rendering leaves the live PPU untouched");
 
   /* Integer transforms against live fields with the same registers. */
-  SnesMotionTransform t = {move_line, move_oam};
+  SnesMotionTransform t = {move_line, move_oam, NULL};
   g_dx_numerator = 3; g_dx_denominator = 1; g_sprite_dx = 5;
   check(SnesMotionRender(record, 1, &t, NULL, out, kPitch, &stats), "moved render");
   const Field moved = {3, 0, 5};
@@ -219,6 +360,31 @@ int main(void) {
   PpuSetPixelsRequested(was);
   record = SnesMotionEndField();
   check(record && (record->refused & kSnesMotionRefuse_Incomplete), "a field drawn without pixels is not recorded");
+  /* E5: fine brightness and COLDATA. */
+  {
+    uint8_t *lo = malloc((size_t)kPitch * kH), *hi = malloc((size_t)kPitch * kH);
+    if (!lo || !hi) return 2;
+    static const struct { uint8_t mode, cgadsub; const char *name; } kVariants[] = {
+      {1, 0x21, "mode 1, add"}, {1, 0x61, "mode 1, add half"},
+      {1, 0xa1, "mode 1, subtract"}, {1, 0xe1, "mode 1, subtract half"},
+      {4, 0x21, "mode 4, add"}, {4, 0xa1, "mode 4, subtract"},
+      {7, 0x21, "mode 7 EXTBG, add"}, {7, 0xe3, "mode 7 EXTBG, subtract half"},
+    };
+    for (size_t i = 0; i < sizeof(kVariants) / sizeof(kVariants[0]); ++i)
+      check_levels(live, field, lo, hi, out, kVariants[i].mode, kVariants[i].cgadsub, kVariants[i].name);
+    /* A uniform level does not split phases: k = 2 with brightness 7.5 is
+     * one draw. */
+    SnesMotionBeginField(101);
+    draw_field(live, field, &plain);
+    record = SnesMotionEndField();
+    g_lv_brightness = 7 * 256 + 128;
+    const SnesMotionTransform lt = {NULL, NULL, set_levels};
+    check(record && SnesMotionRender(record, 2, &lt, NULL, out, (size_t)kPitch * 2, &stats) &&
+          stats.renders == 1, "uniform levels draw one phase at k = 2");
+    g_lv_brightness = -1;
+    free(lo); free(hi);
+  }
+
   /* Disarmed: no observer, no record. */
   SnesMotionSetEnabled(false, 0);
   SnesMotionBeginField(17);

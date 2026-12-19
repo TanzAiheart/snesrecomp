@@ -11,8 +11,9 @@ not the moment it is seen.
 This page describes the opt-in that fixes the presentation side (engine item
 E3 of the smooth-motion design), and then the engine pieces a title uses to
 draw the in-between pictures: the motion record (E1), the transformed render
-(E2) and a k-times presentation surface (E4), under
-[Drawing in-betweens](#drawing-in-betweens-e1-e2-e4). None of them
+(E2), a k-times presentation surface (E4) and fractional brightness and fixed
+colour (E5), under
+[Drawing in-betweens](#drawing-in-betweens-e1-e2-e4-e5). None of them
 interpolates anything by itself; what moves between frames, and by how much,
 is still the title's decision. All of them are presentation only: the guest
 runs the same frames with them on or off.
@@ -186,7 +187,7 @@ Still to check on real hardware, ideally with the frame pacing kit:
   vsync; plus the one frame any between-frames interpolation costs.
 - Mixed refresh rates on two monitors and dragging the window between them.
 
-## Drawing in-betweens (E1, E2, E4)
+## Drawing in-betweens (E1, E2, E4, E5)
 
 A present between game frames N-1 and N at weight `alpha` should show the
 picture of N with whatever moved moved back by `(1 - alpha)` of its step. A
@@ -198,9 +199,11 @@ means to draw that picture without touching the game:
 - **E2, the transformed render**: draw a record again on private PPU copies,
   with the registers and OAM rewritten, at a sub-pixel scale;
 - **E4, a k-times surface**: present that sub-pixel picture without rounding
-  it back to whole pixels.
+  it back to whole pixels;
+- **E5, fine levels**: draw a line of that picture at a master brightness or
+  fixed colour (COLDATA) between two register values, for fades.
 
-Not here: fractional brightness (E5) and a GPU compositor (E6).
+Not here: a GPU compositor (E6).
 
 ### Opting in
 
@@ -351,13 +354,70 @@ while a display shader is chosen (a CRT or scanline shader reads its input's
 size as the console's). HD Mode 7 is not drawn while k > 1. Every change of k
 reallocates the presenter's texture, so keep k steady while it is wanted.
 
+### E5: fine brightness and fixed colour
+
+INIDISP's brightness has 16 levels and a game fades by stepping it; Breath of
+Fire steps it once every 2 fields at a door (15 to 0, cut, 0 to 15). An
+in-between that only has whole levels shows ramp, hold, ramp, hold. E5 lets a
+transform draw a line at a level between two register values. It is only
+reachable through `SnesMotionRender`: the transform's third member,
+
+```c
+static void FadeLevels(void *ctx, const SnesMotionRecord *r, const SnesMotionPhase *ph,
+                       unsigned y, const SnesRenderRegisters *regs, SnesMotionLevels *lv) {
+  const double *b = ctx;                  /* brightness, in INIDISP steps */
+  lv->brightness = (uint16_t)lround(*b * 256);
+}
+const SnesMotionTransform t = {MoveLine, NULL, FadeLevels};
+```
+
+`SnesMotionLevels` holds `brightness` in 1/256 of an INIDISP step (level *l*
+is `l * 256`, 0..3840; Belthasar's `bri256` *b* is `b * 15`) and `fixed[3]`,
+COLDATA's red, green and blue in 1/256 of a unit (0..7936). It starts as the
+line's own registers (after the line callback) times 256; values over the
+maximum are clamped. The integer parts replace the line's brightness nibble
+and COLDATA; the forced blank bit still blanks the line.
+
+How a fraction is drawn, so that whole values are exactly the registers'
+picture and a fraction lies between its two neighbours:
+
+- **Brightness.** The PPU composes through a per-line table from 5-bit
+  component to 8-bit output (`brightnessMult`, and its halved copy). On a
+  detached line with a fraction *f* the table is filled with
+  `(a * (256 - f) + b * f + 128) >> 8`, *a* and *b* being the hardware levels
+  at the integer brightness and the next one. Composition is unchanged. The
+  compatibility renderer and the native mode 7 line read the same table.
+- **Fixed colour.** Colour math is per channel and the fixed colour enters it
+  before the table, with clamping and halving, so a table cannot express it.
+  A line with a COLDATA fraction is drawn twice, with the fractional
+  components at their integer value and one above, and each channel is
+  blended by its own component's fraction. Only such lines pay for it.
+
+Both together give, per channel, the bilinear blend of the four integer
+pictures. The fractions live in host-only `Ppu` fields (`fineBrightness`,
+`fineFixed`) that only detached draws (`PpuDrawDetachedLine`) honour; the
+live PPU never sets them, and nothing guest-visible, serialized or hashed
+changes. Phases with the same levels are still drawn once.
+
+**HD Mode 7 is not drawn in a motion render** (E2 never drew it): a record
+does not carry the HD frame, and its GPU path has its own brightness uniform.
+A title that shows HD Mode 7 during a fade keeps whole levels there.
+
 ### Diagnostics
 
 - `SNESRECOMP_MOTION_GATE=1` records every shown field (any title, opted in
   or not), draws it again with no transform at k = 1 and compares the result
-  with the field just drawn. It prints the first few differences and, at
-  exit, `{"snesrecomp_motion_gate":{"fields":..,"identical":..,"different":..,
-  "refused":..,"failed":..,"refused_<reason>":..}}`.
+  with the field just drawn, then draws it again through an E5 levels hook
+  that keeps whole levels and compares that too (`levels_identical`,
+  `levels_different`). It prints the first few differences and, at exit,
+  `{"snesrecomp_motion_gate":{"fields":..,"identical":..,"different":..,
+  "refused":..,"failed":..,"refused_<reason>":..,"levels_identical":..,...}}`.
+- `SNESRECOMP_MOTION_GATE=2` also draws each identical field at every line's
+  brightness *l*, *l* + 1/2 and *l* + 1 (*l* below the captured level, at
+  most 14), and the same for each COLDATA component, and checks every
+  channel of the half step is the rounded mean of the two integer pictures.
+  `half_brightness` and `half_fixed` are `[channels where the two integer
+  pictures differ, of those exactly the mean, not]`.
 - `SNESRECOMP_MOTION_BENCH=<k>[d]` records every shown field and draws it again
   at scale k with a synthetic move (BG1-3 by 1/4, 1/2 and 3/4 px, sprites by
   5/8 px; `d` moves both axes), for its cost.
@@ -416,6 +476,53 @@ k = 1 (243 pairs), k = 2 (82 pairs, 71 with a half-pixel part) and k = 4 at
 to about one present per frame; without dumping, the same runs made about four
 renders a frame (0.25, 0.30 and 0.40 ms mean at k = 1, 2, 4).
 
+### E5 results, 2026-12-19
+
+Release build (clang, Windows), headless, unpaced, 3,000 frames per run.
+Breath of Fire is the `bof-wt/m10` tree built against this engine.
+
+**Unit test** (`tests/ppu/ppu_motion_test.c`): in mode 1 (span renderer)
+with fixed-colour add, add-half, subtract and subtract-half, mode 4
+(compatibility renderer) with add and subtract, and mode 7 EXTBG (native
+mode 7 line) with add and subtract-half: brightness `l * 256` through the
+hook equals a live field drawn at INIDISP *l* for l = 0..15; whole COLDATA
+through the hook equals a live field with that COLDATA; *l* + 1/2 and
+COLDATA + 1/2 are per channel the rounded mean of the neighbouring live
+fields (0.5 to 2.6 million differing channels per variant for brightness,
+50 to 140 thousand for COLDATA); a red-only quarter blends red alone, by a
+quarter; and the live PPU is untouched.
+
+**Gate** (`SNESRECOMP_MOTION_GATE=2`), every field identical, identical
+through the levels hook, and every half step the exact rounded mean:
+
+| Run | Fields | Half brightness channels | Half COLDATA channels |
+| --- | --- | --- | --- |
+| BoF boot and name entry, 4:3 | 3,000 | 54,385,219 | 0 (no fixed-colour math) |
+| same, 16:9 | 3,000 | 54,385,219 | 0 |
+| BoF, five save states with scripted walking, 4:3 | 15,000 | 612,946,259 | 236,704,337 |
+| same, 16:9 | 15,000 | 748,901,156 | 354,484,433 |
+| Frame pacing test ROM | 3,000 | 515,966,208 | 0 |
+
+`GATE=1` on Breath of Fire boot: 3,000 / 3,000 identical, 3,000 / 3,000
+identical through the levels hook.
+
+**Guest state.** Against the engine without E5 (591bf3bc), the WRAM trace
+and end dumps were identical for every run above and for a feature-off run
+of each (BoF 4:3, 16:9, pacing test); the presented screenshot at frame 2,400
+was identical too, with the feature off and on.
+
+**Door fades (probe).** A scratch build (not committed) drew, for every
+field whose brightness differs from the field before it, that field at the
+previous level, a quarter, half and three quarters of the way, and its own
+level. Breath of Fire's map changes in three of the save states fade 15 to
+0, one step every 2 fields, black, then 0 to 15, as the design measured;
+240 such fields at 4:3 and 240 at 16:9 (and 194 in the boot run's fades) all
+came out with mean luma in order across the five pictures (a field going
+from 7 to 6: 3.219, 3.081, 2.943, 2.803, 2.664). A render at a
+fractional brightness cost 0.25 to 0.37 ms median at 4:3 and 0.37 to 0.87 ms
+at 16:9 (p95 0.5 / 3.7 ms), in line with the plain k = 1 renders above: the table is rebuilt
+per line instead of per change, 32 entries.
+
 ### Limits and not verified
 
 - Only presentation through the desktop host is wired. Nothing was shown on a
@@ -428,4 +535,9 @@ renders a frame (0.25, 0.30 and 0.40 ms mean at k = 1, 2, 4).
   changes `ppu->vram` without counting would be missed within a field.
 - Drawing a WS shadow record asks the title's provider again and so bumps the
   shadow's own statistics and tile history (presentation state only).
-- E5 (fractional brightness) and E6 (a GPU compositor) are not part of this.
+- E6 (a GPU compositor) is not part of this. E5 levels are not applied to
+  HD Mode 7, which motion renders do not draw.
+- The cost of a COLDATA fraction (the affected lines drawn twice) was not
+  timed on a game; Breath of Fire's fades only step brightness.
+- Choosing the levels (fitting the fade's period, so a step every 2 fields
+  becomes an even ramp) is the title's job; no title does it yet.

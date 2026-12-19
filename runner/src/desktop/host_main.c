@@ -2003,21 +2003,30 @@ static SDL_HitTestResult HitTestCallback(SDL_Window *win, const SDL_Point *pt, v
 
 /* Smooth motion record (snes_motion.h, docs/SMOOTH_MOTION.md). Diagnostics:
  * SNESRECOMP_MOTION_GATE=1 draws every recorded field again with no
- * transform at k = 1 and compares it with the field just drawn;
+ * transform at k = 1 and compares it with the field just drawn, and again
+ * through the E5 levels hook with whole levels; SNESRECOMP_MOTION_GATE=2
+ * also draws each field at brightness and fixed colour half a step between
+ * two integer values and checks every channel is the rounded mean of the
+ * two integer pictures;
  * SNESRECOMP_MOTION_BENCH=<k>[d] draws every recorded field again with a
  * synthetic sub-pixel move (d: on both axes) at scale k, for its cost. Both
  * record for any title, opted in or not. Presentation only. */
 static int g_motion_gate = -1, g_motion_bench_k, g_motion_bench_diagonal;
 static struct {
   unsigned fields, identical, different, refused, reasons[8], failed;
+  unsigned levels_identical, levels_different;
+  /* GATE=2: fields checked, and channels where the two integer pictures
+   * differ, where the half step is their rounded mean, and where not. */
+  unsigned half_fields;
+  uint64_t half_varied[2], half_exact[2], half_wrong[2];
 } g_motion_gate_stats;
-static uint8_t *g_motion_scratch;
-static size_t g_motion_scratch_bytes;
+static uint8_t *g_motion_scratch, *g_motion_half[3];
+static size_t g_motion_scratch_bytes, g_motion_half_bytes;
 
 static bool MotionWanted(void) {
   if (g_motion_gate < 0) {
     const char *v = HostGetenv("MOTION_GATE");
-    g_motion_gate = v && atoi(v) > 0;
+    g_motion_gate = v && atoi(v) > 0 ? atoi(v) : 0;
     v = HostGetenv("MOTION_BENCH");
     if (v) {
       g_motion_bench_k = atoi(v);
@@ -2064,6 +2073,67 @@ static void MotionBenchOam(void *context, const SnesMotionRecord *record,
   }
 }
 
+/* E5 gate: whole levels, unchanged (the levels path must draw exactly what
+ * the registers do). */
+static void MotionGateWholeLevels(void *context, const SnesMotionRecord *record,
+    const SnesMotionPhase *phase, unsigned y, const SnesRenderRegisters *regs,
+    SnesMotionLevels *levels) {
+  (void)context; (void)record; (void)phase; (void)y; (void)regs; (void)levels;
+}
+/* E5 gate, GATE=2: every line's brightness (what 0) or every fixed colour
+ * component (what 1) at the integer below the captured one (or the
+ * captured one), plus step / 256. */
+typedef struct MotionHalfStep { int what; unsigned step; } MotionHalfStep;
+static void MotionGateHalfLevels(void *context, const SnesMotionRecord *record,
+    const SnesMotionPhase *phase, unsigned y, const SnesRenderRegisters *regs,
+    SnesMotionLevels *levels) {
+  (void)record; (void)phase; (void)y; (void)regs;
+  const MotionHalfStep *h = context;
+  if (h->what == 0) {
+    const unsigned l = levels->brightness >> 8;
+    levels->brightness = (uint16_t)(((l < 15 ? l : 14) << 8) + h->step);
+  } else {
+    for (int c = 0; c < 3; ++c) {
+      const unsigned v = levels->fixed[c] >> 8;
+      levels->fixed[c] = (uint16_t)(((v < 31 ? v : 30) << 8) + h->step);
+    }
+  }
+}
+
+static void MotionGateHalfStep(const SnesMotionRecord *record) {
+  const size_t row = (size_t)record->width * 4, bytes = row * record->height;
+  if (bytes > g_motion_half_bytes) {
+    for (int i = 0; i < 3; ++i) {
+      free(g_motion_half[i]);
+      g_motion_half[i] = malloc(bytes);
+    }
+    g_motion_half_bytes = g_motion_half[0] && g_motion_half[1] && g_motion_half[2] ? bytes : 0;
+    if (!g_motion_half_bytes) return;
+  }
+  ++g_motion_gate_stats.half_fields;
+  for (int what = 0; what < 2; ++what) {
+    for (int i = 0; i < 3; ++i) {
+      MotionHalfStep h = {what, (unsigned)i * 128};
+      const SnesMotionTransform t = {NULL, NULL, MotionGateHalfLevels};
+      if (!SnesMotionRender(record, 1, &t, &h, g_motion_half[i], row, NULL)) {
+        ++g_motion_gate_stats.failed;
+        return;
+      }
+    }
+    const uint8_t *lo = g_motion_half[0], *mid = g_motion_half[1], *hi = g_motion_half[2];
+    for (size_t i = 0; i < bytes; ++i) {
+      if ((i & 3) == 3 || lo[i] == hi[i]) continue;
+      ++g_motion_gate_stats.half_varied[what];
+      if (mid[i] == (uint8_t)((lo[i] + hi[i] + 1) >> 1)) {
+        ++g_motion_gate_stats.half_exact[what];
+      } else if (++g_motion_gate_stats.half_wrong[what] <= 4) {
+        fprintf(stderr, "[motion_gate] frame %u %s half step: byte %zu low %u half %u high %u\n",
+                record->frame, what ? "fixed colour" : "brightness", i, lo[i], mid[i], hi[i]);
+      }
+    }
+  }
+}
+
 static void MotionCheckField(const SnesMotionRecord *record) {
   if (!record || (!g_motion_gate && !g_motion_bench_k)) return;
   if (g_motion_gate) {
@@ -2084,6 +2154,18 @@ static void MotionCheckField(const SnesMotionRecord *record) {
           if (memcmp(out + y * row, g_my_pixels + (size_t)y * g_ppu->renderPitch, row)) first = y;
         if (first < 0) {
           ++g_motion_gate_stats.identical;
+          const SnesMotionTransform whole = {NULL, NULL, MotionGateWholeLevels};
+          if (!SnesMotionRender(record, 1, &whole, NULL, out, row, NULL)) {
+            ++g_motion_gate_stats.failed;
+          } else {
+            bool same = true;
+            for (int y = 0; y < record->height && same; ++y)
+              same = !memcmp(out + y * row, g_my_pixels + (size_t)y * g_ppu->renderPitch, row);
+            if (same) ++g_motion_gate_stats.levels_identical;
+            else if (++g_motion_gate_stats.levels_different <= 8)
+              fprintf(stderr, "[motion_gate] frame %u differs through the levels hook\n", record->frame);
+          }
+          if (g_motion_gate >= 2) MotionGateHalfStep(record);
         } else {
           if (++g_motion_gate_stats.different <= 8) {
             const uint32_t *a = (const uint32_t *)(out + first * row);
@@ -2103,7 +2185,7 @@ static void MotionCheckField(const SnesMotionRecord *record) {
     const unsigned k = (unsigned)g_motion_bench_k;
     const size_t pitch = (size_t)record->width * 4 * k;
     uint8_t *out = MotionScratch(pitch * record->height * k);
-    const SnesMotionTransform move = {MotionBenchLine, MotionBenchOam};
+    const SnesMotionTransform move = {MotionBenchLine, MotionBenchOam, NULL};
     if (out) SnesMotionRender(record, k, &move, NULL, out, pitch, NULL);
   }
 }
@@ -2113,11 +2195,21 @@ static void MotionReport(bool profile) {
     fprintf(stderr, "{\"snesrecomp_motion_gate\":{\"fields\":%u,\"identical\":%u,\"different\":%u,"
         "\"refused\":%u,\"failed\":%u,\"refused_incomplete\":%u,\"refused_hires\":%u,"
         "\"refused_extra_objects\":%u,\"refused_line_enhancer\":%u,\"refused_overlay\":%u,"
-        "\"refused_memory\":%u,\"refused_overscan\":%u}}\n",
+        "\"refused_memory\":%u,\"refused_overscan\":%u,\"levels_identical\":%u,"
+        "\"levels_different\":%u,\"half_fields\":%u,\"half_brightness\":[%llu,%llu,%llu],"
+        "\"half_fixed\":[%llu,%llu,%llu]}}\n",
         g_motion_gate_stats.fields, g_motion_gate_stats.identical, g_motion_gate_stats.different,
         g_motion_gate_stats.refused, g_motion_gate_stats.failed, g_motion_gate_stats.reasons[0],
         g_motion_gate_stats.reasons[1], g_motion_gate_stats.reasons[2], g_motion_gate_stats.reasons[3],
-        g_motion_gate_stats.reasons[4], g_motion_gate_stats.reasons[5], g_motion_gate_stats.reasons[6]);
+        g_motion_gate_stats.reasons[4], g_motion_gate_stats.reasons[5], g_motion_gate_stats.reasons[6],
+        g_motion_gate_stats.levels_identical, g_motion_gate_stats.levels_different,
+        g_motion_gate_stats.half_fields,
+        (unsigned long long)g_motion_gate_stats.half_varied[0],
+        (unsigned long long)g_motion_gate_stats.half_exact[0],
+        (unsigned long long)g_motion_gate_stats.half_wrong[0],
+        (unsigned long long)g_motion_gate_stats.half_varied[1],
+        (unsigned long long)g_motion_gate_stats.half_exact[1],
+        (unsigned long long)g_motion_gate_stats.half_wrong[1]);
   SnesMotionProfile m;
   SnesMotionGetProfile(&m);
   if (profile && (m.record_count || m.render_count)) {

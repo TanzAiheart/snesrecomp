@@ -94,6 +94,14 @@ void ppu_draw_whole_line_legacy(Ppu *ppu, int line) {
   }
 }
 
+/* One 0-31 component at the line's brightness. A detached draw at a
+ * fractional brightness (smooth motion E5) has its blended table in
+ * brightnessMult already; the live PPU never sets fineBrightness. */
+static inline uint8_t ppu_legacy_level(const Ppu *ppu, int c) {
+  return ppu->fineBrightness ? ppu->brightnessMult[c & 31]
+                             : ppu_brightness_level((unsigned)c, PPU_brightness(ppu));
+}
+
 static void ppu_render_pixel(Ppu *ppu, int x, int y) {
   int r = 0, r2 = 0;
   int g = 0, g2 = 0;
@@ -148,17 +156,17 @@ static void ppu_render_pixel(Ppu *ppu, int x, int y) {
   }
   int row = y - 1;
   uint8 *pixelBuffer = (uint8 *)&ppu->renderBuffer[row * ppu->renderPitch + (x + ppu->extraFrameLeft) * 4];
-  pixelBuffer[0] = ppu_brightness_level((unsigned)b, PPU_brightness(ppu));
-  pixelBuffer[1] = ppu_brightness_level((unsigned)g, PPU_brightness(ppu));
-  pixelBuffer[2] = ppu_brightness_level((unsigned)r, PPU_brightness(ppu));
+  pixelBuffer[0] = ppu_legacy_level(ppu, b);
+  pixelBuffer[1] = ppu_legacy_level(ppu, g);
+  pixelBuffer[2] = ppu_legacy_level(ppu, r);
   pixelBuffer[3] = 0;
   /* Hi-res: the even column is the sub-screen pixel (r2/g2/b2 above), at the
    * same frame column as the main one. */
   if (ppu->hiresBuffer && ppu->hiresLines[y < 240 ? y : 0]) {
     uint8 *sub = &ppu->hiresBuffer[row * ppu->hiresPitch + (x + ppu->extraFrameLeft) * 4];
-    sub[0] = ppu_brightness_level((unsigned)b2, PPU_brightness(ppu));
-    sub[1] = ppu_brightness_level((unsigned)g2, PPU_brightness(ppu));
-    sub[2] = ppu_brightness_level((unsigned)r2, PPU_brightness(ppu));
+    sub[0] = ppu_legacy_level(ppu, b2);
+    sub[1] = ppu_legacy_level(ppu, g2);
+    sub[2] = ppu_legacy_level(ppu, r2);
     sub[3] = 0;
   }
 }

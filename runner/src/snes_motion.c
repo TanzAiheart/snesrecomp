@@ -52,6 +52,9 @@ struct SnesMotionRecordPrivate {
 
 typedef struct MotionPlan {
   SnesRenderRegisters regs[kSnesMotionLines];
+  /* E5: per line, the fraction above the brightness and COLDATA r, g, b in
+   * regs (Ppu fineBrightness, fineFixed). All zero without a levels hook. */
+  uint8_t fine[kSnesMotionLines][4];
   uint16_t line_oam[kSnesMotionLines]; /* index into oam images */
   unsigned oam_images;
   uint16_t (*oam)[256];
@@ -313,12 +316,40 @@ static MotionPlan *PlanSlot(unsigned index, unsigned oam_images) {
   return plan;
 }
 
+/* E5: ask the title for line y's fine levels and split them into the
+ * register image's integer parts and the PPU's fractions. */
+static void ApplyLevels(MotionPlan *plan, const SnesMotionRecord *record,
+    const SnesMotionPhase *phase, const SnesMotionTransform *transform, void *context,
+    unsigned y) {
+  SnesRenderRegisters *regs = &plan->regs[y];
+  SnesMotionLevels levels;
+  levels.brightness = (uint16_t)((regs->inidisp & 0xf) << 8);
+  for (int c = 0; c < 3; ++c) levels.fixed[c] = (uint16_t)(((regs->fixedColor >> (5 * c)) & 0x1f) << 8);
+  transform->levels(context, record, phase, y, regs, &levels);
+  unsigned brightness = levels.brightness;
+  if (brightness > kSnesMotionBrightnessMax) brightness = kSnesMotionBrightnessMax;
+  regs->inidisp = (uint8_t)((regs->inidisp & 0xf0) | (brightness >> 8));
+  plan->fine[y][0] = (uint8_t)brightness;
+  uint16_t fixed = (uint16_t)(regs->fixedColor & 0x8000);
+  for (int c = 0; c < 3; ++c) {
+    unsigned v = levels.fixed[c];
+    if (v > kSnesMotionFixedMax) v = kSnesMotionFixedMax;
+    fixed = (uint16_t)(fixed | (v >> 8) << (5 * c));
+    plan->fine[y][1 + c] = (uint8_t)v;
+  }
+  regs->fixedColor = fixed;
+}
+
 static void BuildPlan(MotionPlan *plan, const SnesMotionRecord *record,
     const SnesMotionPhase *phase, const SnesMotionTransform *transform, void *context) {
   memcpy(plan->regs, record->regs, sizeof(plan->regs));
   if (transform && transform->line)
     for (unsigned y = 0; y < kSnesMotionLines; ++y)
       transform->line(context, record, phase, y, &plan->regs[y]);
+  memset(plan->fine, 0, sizeof(plan->fine));
+  if (transform && transform->levels)
+    for (unsigned y = 0; y < kSnesMotionLines; ++y)
+      ApplyLevels(plan, record, phase, transform, context, y);
   unsigned image = 0;
   for (unsigned y = 0; y < kSnesMotionLines; ++y) {
     if (y && record->oam[y] == record->oam[y - 1] && record->high_oam[y] == record->high_oam[y - 1]) {
@@ -337,6 +368,7 @@ static void BuildPlan(MotionPlan *plan, const SnesMotionRecord *record,
 static bool SamePlan(const MotionPlan *a, const MotionPlan *b) {
   return a->oam_images == b->oam_images &&
       !memcmp(a->regs, b->regs, sizeof(a->regs)) &&
+      !memcmp(a->fine, b->fine, sizeof(a->fine)) &&
       !memcmp(a->line_oam, b->line_oam, sizeof(a->line_oam)) &&
       !memcmp(a->oam, b->oam, sizeof(*a->oam) * a->oam_images) &&
       !memcmp(a->high_oam, b->high_oam, sizeof(*a->high_oam) * a->oam_images);
@@ -367,6 +399,8 @@ static void RenderPlan(Ppu *p, const SnesMotionRecord *record, const MotionPlan 
   unsigned oam = ~0u;
   for (unsigned y = 0; y < kSnesMotionLines; ++y) {
     memcpy(p, &plan->regs[y], sizeof(plan->regs[y]));
+    p->fineBrightness = plan->fine[y][0];
+    memcpy(p->fineFixed, &plan->fine[y][1], sizeof(p->fineFixed));
     if (record->cgram[y] != palette) {
       palette = record->cgram[y];
       memcpy(p->cgram, palette, sizeof(p->cgram));

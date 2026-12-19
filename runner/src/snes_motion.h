@@ -1,7 +1,7 @@
 #ifndef SNESRECOMP_SNES_MOTION_H
 #define SNESRECOMP_SNES_MOTION_H
 
-/* Smooth motion, engine items E1 and E2 (docs/SMOOTH_MOTION.md).
+/* Smooth motion, engine items E1, E2 and E5 (docs/SMOOTH_MOTION.md).
  *
  * E1, the motion record: while a title opts in, the host keeps an immutable
  * copy of each SHOWN field (the one CaptureSimulationFrame drew, including
@@ -127,9 +127,34 @@ typedef void SnesMotionLineFn(void *context, const SnesMotionRecord *record,
 typedef void SnesMotionOamFn(void *context, const SnesMotionRecord *record,
     const SnesMotionPhase *phase, unsigned first_y, uint16_t oam[256],
     uint8_t high_oam[32]);
+/* E5: a line's brightness and fixed colour finer than the registers hold.
+ * brightness is INIDISP's master brightness in 1/256 of a step: level l is
+ * l * 256, so 0..3840 (kSnesMotionBrightnessMax); Belthasar's bri256 b is
+ * b * 15. fixed[] is COLDATA's red, green and blue in 1/256 of a unit:
+ * component c is c * 256, so 0..7936 (kSnesMotionFixedMax). Each output
+ * channel is the linear blend of the line drawn at the integer value below
+ * and the one above, so whole values draw exactly what the registers would,
+ * and a fraction lies between the two neighbouring integer pictures. */
+enum {
+  kSnesMotionBrightnessMax = 15 * 256,
+  kSnesMotionFixedMax = 31 * 256,
+};
+typedef struct SnesMotionLevels {
+  uint16_t brightness;
+  uint16_t fixed[3];  /* r, g, b */
+} SnesMotionLevels;
+/* Set line y's levels for one phase. levels starts as regs' own values (the
+ * INIDISP brightness and COLDATA after the line callback), times 256; values
+ * above the maximum are clamped. The result replaces regs' brightness nibble
+ * and COLDATA (their integer parts) for this line; INIDISP's forced blank bit
+ * still blanks the line. Called on the calling thread, after line. */
+typedef void SnesMotionLevelsFn(void *context, const SnesMotionRecord *record,
+    const SnesMotionPhase *phase, unsigned y, const SnesRenderRegisters *regs,
+    SnesMotionLevels *levels);
 typedef struct SnesMotionTransform {
   SnesMotionLineFn *line;   /* NULL: registers as captured */
   SnesMotionOamFn *oam;     /* NULL: OAM as captured */
+  SnesMotionLevelsFn *levels; /* NULL: whole levels, as the registers say (E5) */
 } SnesMotionTransform;
 
 typedef struct SnesMotionRenderStats {
