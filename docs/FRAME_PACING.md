@@ -65,7 +65,10 @@ This is the "sync to exact content framerate" option found in emulators.
   third of its range.
 - **Not in force** during turbo, `--unpaced`, `DisableFrameDelay`, netplay,
   a game with its own presentation rate (`presentation_hz`), dummy or
-  offscreen video, or the software renderer.
+  offscreen video, or the software renderer. A game with its own rate can
+  opt in to presenting once per refresh instead, with its in-between pictures
+  timed for the refresh they are seen on: see
+  [SMOOTH_MOTION.md](SMOOTH_MOTION.md).
 
 ## Variable refresh (G-Sync, FreeSync, "adaptive sync")
 
@@ -167,6 +170,11 @@ vblank after it completes. The difference between consecutive frames' vblank
 indexes is the number of refreshes that frame was held for. At 240 Hz this
 estimate proved unreliable (results below); there, divide the present
 interval by `refresh_seconds` instead.
+
+The same capture also writes each frame's first `present_alpha` and, under
+vsync-aligned presentation, its predicted `scanout_seconds`, plus a
+companion `<csv>.presents.csv` with one row per present
+([SMOOTH_MOTION.md](SMOOTH_MOTION.md#measuring-it)).
 
 For measurement only, `SNESRECOMP_FRAME_PACING=auto|lock|vrr` overrides the
 setting for one run. `SNESRECOMP_FRAME_PACING_LOCK_REFRESHES=N` forces a lock
