@@ -389,6 +389,12 @@ typedef struct SnesDesktopHostGame {
    * consumed: no S-DSP, MSU-1 or clip output, so the game resumes exactly
    * as it would have. NULL (or zero) pauses the device, as before. */
   int (*settings_menu_audio)(void);
+  /* Fast-forward (the Turbo hotkey, a script's `turbo on|off`, the host
+   * clearing it) went on (1) or off (0). Called once per change on the main
+   * thread, at a frame boundary before the next frame runs, so the first
+   * fast frame already sees it. Presentation only: guest state must not
+   * depend on it. NULL: nothing is called. */
+  void (*turbo_changed)(int on);
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

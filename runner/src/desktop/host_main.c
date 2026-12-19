@@ -1026,6 +1026,17 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
     }
 }
 
+/* Fast-forward on/off, told to the title once per change (turbo_changed),
+ * at a frame boundary before the next frame runs. Every way turbo changes
+ * (the hotkey, a script, the launcher clearing it) passes through here. */
+static void NoteTurboChange(const SnesDesktopHostGame *game) {
+  static bool notified;
+  const bool on = g_turbo != 0;
+  if (on == notified) return;
+  notified = on;
+  if (game->turbo_changed) game->turbo_changed(on ? 1 : 0);
+}
+
 /* Called after each completed real-time present while locked. */
 static void NoteFramePacingPresent(double now) {
     if (!g_lock_refreshes) return;
@@ -7325,6 +7336,7 @@ error_reading:;
     inputs |= HeadlessCapture_InputWord(frameCtr + 1);
     SyncPresentationVSync(capture_mode, &last_turbo, &last_turbo_present,
         &last_vsync_interval, &next_vsync_check);
+    NoteTurboChange(game);
     if (g_script_quit) {
       running = false;
       exit_reason = g_script_failed ? "script until timed out" : "script quit";
