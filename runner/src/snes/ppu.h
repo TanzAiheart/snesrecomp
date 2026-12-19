@@ -639,6 +639,16 @@ void ppu_drawInspectionLine(Ppu* ppu, int line, bool pixels);
 void PpuDrawDetachedLine(Ppu *ppu, int line);
 /* Let detached lines use the global WS shadow (world-keyed BG tiles) too. */
 void PpuSetDetachedWsShadow(bool on);
+bool PpuDetachedWsShadow(void);
+
+/* Host-only observer of the live picture: called with the live machine's Ppu
+ * just before each visible line (1..240) of its picture is drawn with pixels,
+ * on the replay path (ppu_renderRasterLine) and the line-owned one
+ * (ppu_runLine) alike. Not for state-only lines, detached or private copies,
+ * or isolated guest-scope work. The observer must only read the Ppu. A line
+ * drawn twice is observed twice. NULL (the default) observes nothing. */
+typedef void PpuPictureLineObserver(const Ppu *ppu, int line, void *context);
+void PpuSetPictureLineObserver(PpuPictureLineObserver *observer, void *context);
 
 void ppu_sec_reset(void);
 void ppu_sec_read(double *eval, double *line, double *bg, double *spr,

@@ -60,6 +60,7 @@ struct RecompLauncherCSettings;
 struct SnesHdGpu;
 struct SnesHdGpuImage;
 struct SnesHdGpuStats;
+struct SnesMotionRecord;
 struct SDL_Window;
 union SDL_Event;
 
@@ -431,6 +432,22 @@ typedef struct SnesDesktopHostGame {
    * a closed overlay, or the rollbacks run-ahead and netplay make internally.
    * NULL: nothing is called. docs/TITLE_UI_HOOKS.md. */
   void (*on_state_loaded)(int source);
+
+  /* Smooth motion record (docs/SMOOTH_MOTION.md, E1). Asked before each
+   * shown field (the one CaptureSimulationFrame draws, run-ahead's speculated
+   * picture included). While it returns nonzero the host keeps the last
+   * three shown fields as immutable records (snes_motion.h) that the title's
+   * draw_frame can draw again with SnesMotionRender, and drops them on every
+   * on_reset. Presentation only: recording never changes guest state. NULL
+   * or zero records nothing and costs nothing. */
+  int (*motion_record)(void);
+  /* Bytes of title data per record (record->game), zeroed per record. */
+  size_t motion_game_bytes;
+  /* After a shown field is recorded, before end_sim_frame: fill
+   * record->game (camera, object table, map id). The record may be refused
+   * (record->refused); the title may still note why. Guest memory may be
+   * read, never written. */
+  void (*motion_capture)(struct SnesMotionRecord *record);
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

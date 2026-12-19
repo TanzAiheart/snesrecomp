@@ -78,6 +78,7 @@
 #include "common_cpu_infra.h"
 #include "snes/tier2_capture.h"
 #include "framedump.h"
+#include "snes_motion.h"
 #include "state_dump.h"
 #include "blur_borders.h"
 #include "config.h"
@@ -1251,6 +1252,7 @@ static void ReportStateLoad(void) {
 static void GameReset(void) {
   g_enhanced_field_valid = false;
   SnesPresentationHistoryClear();
+  SnesMotionDropHistory();
   if (g_game->on_reset) g_game->on_reset();
 #if defined(SNESRECOMP_HOST_HAS_BLEND)
   if (g_blend) recomp_frame_blend_reset(g_blend);   /* never blend across a jump */
@@ -1986,6 +1988,137 @@ static SDL_HitTestResult HitTestCallback(SDL_Window *win, const SDL_Point *pt, v
   return SDL_HITTEST_NORMAL;
 }
 
+/* Smooth motion record (snes_motion.h, docs/SMOOTH_MOTION.md). Diagnostics:
+ * SNESRECOMP_MOTION_GATE=1 draws every recorded field again with no
+ * transform at k = 1 and compares it with the field just drawn;
+ * SNESRECOMP_MOTION_BENCH=<k>[d] draws every recorded field again with a
+ * synthetic sub-pixel move (d: on both axes) at scale k, for its cost. Both
+ * record for any title, opted in or not. Presentation only. */
+static int g_motion_gate = -1, g_motion_bench_k, g_motion_bench_diagonal;
+static struct {
+  unsigned fields, identical, different, refused, reasons[8], failed;
+} g_motion_gate_stats;
+static uint8_t *g_motion_scratch;
+static size_t g_motion_scratch_bytes;
+
+static bool MotionWanted(void) {
+  if (g_motion_gate < 0) {
+    const char *v = HostGetenv("MOTION_GATE");
+    g_motion_gate = v && atoi(v) > 0;
+    v = HostGetenv("MOTION_BENCH");
+    if (v) {
+      g_motion_bench_k = atoi(v);
+      if (g_motion_bench_k < 1 || g_motion_bench_k > kSnesMotionMaxScale) g_motion_bench_k = 0;
+      g_motion_bench_diagonal = strchr(v, 'd') != NULL;
+    }
+  }
+  const bool want = g_motion_gate || g_motion_bench_k ||
+      (g_game->motion_record && g_game->motion_record());
+  SnesMotionSetEnabled(want, want ? g_game->motion_game_bytes : 0);
+  return want;
+}
+
+static uint8_t *MotionScratch(size_t bytes) {
+  if (bytes > g_motion_scratch_bytes) {
+    uint8_t *p = realloc(g_motion_scratch, bytes);
+    if (!p) return NULL;
+    g_motion_scratch = p;
+    g_motion_scratch_bytes = bytes;
+  }
+  return g_motion_scratch;
+}
+
+/* The bench's move: BG1-3 by 1/4, 1/2 and 3/4 px, sprites by 5/8 px. */
+static void MotionBenchLine(void *context, const SnesMotionRecord *record,
+    const SnesMotionPhase *phase, unsigned y, SnesRenderRegisters *regs) {
+  (void)context; (void)record; (void)y;
+  for (int layer = 0; layer < 3; ++layer) {
+    const double d = (layer + 1) / 4.0;
+    regs->hScroll[layer] = (uint16_t)(regs->hScroll[layer] + (int)floor(phase->fx + d));
+    if (g_motion_bench_diagonal)
+      regs->vScroll[layer] = (uint16_t)(regs->vScroll[layer] + (int)floor(phase->fy + d));
+  }
+}
+static void MotionBenchOam(void *context, const SnesMotionRecord *record,
+    const SnesMotionPhase *phase, unsigned first_y, uint16_t oam[256], uint8_t high_oam[32]) {
+  (void)context; (void)record; (void)first_y; (void)high_oam;
+  const int dx = -(int)floor(phase->fx + 0.625), dy = -(int)floor(phase->fy + 0.625);
+  for (int slot = 0; slot < 128; ++slot) {
+    uint16_t pos = oam[slot * 2];
+    pos = (uint16_t)((pos & 0xff00) | ((pos + dx) & 0xff));
+    if (g_motion_bench_diagonal) pos = (uint16_t)((pos & 0x00ff) | (((pos >> 8) + dy) & 0xff) << 8);
+    oam[slot * 2] = pos;
+  }
+}
+
+static void MotionCheckField(const SnesMotionRecord *record) {
+  if (!record || (!g_motion_gate && !g_motion_bench_k)) return;
+  if (g_motion_gate) {
+    ++g_motion_gate_stats.fields;
+    if (record->refused) {
+      ++g_motion_gate_stats.refused;
+      for (unsigned i = 0; i < 8; ++i)
+        if (record->refused & (1u << i)) ++g_motion_gate_stats.reasons[i];
+    } else {
+      const size_t row = (size_t)record->width * 4;
+      uint8_t *out = MotionScratch(row * record->height);
+      if (!out || row > g_ppu->renderPitch ||
+          !SnesMotionRender(record, 1, NULL, NULL, out, row, NULL)) {
+        ++g_motion_gate_stats.failed;
+      } else {
+        int first = -1;
+        for (int y = 0; y < record->height && first < 0; ++y)
+          if (memcmp(out + y * row, g_my_pixels + (size_t)y * g_ppu->renderPitch, row)) first = y;
+        if (first < 0) {
+          ++g_motion_gate_stats.identical;
+        } else {
+          if (++g_motion_gate_stats.different <= 8) {
+            const uint32_t *a = (const uint32_t *)(out + first * row);
+            const uint32_t *b = (const uint32_t *)(g_my_pixels + (size_t)first * g_ppu->renderPitch);
+            int x = 0;
+            while (x < record->width && a[x] == b[x]) ++x;
+            fprintf(stderr, "[motion_gate] frame %u differs: first at row %d column %d "
+                    "(redrawn %08x, live %08x), width %d, side %u/%u, ws_shadow %d\n",
+                    record->frame, first, x, a[x], b[x], record->width,
+                    record->side_left, record->side_right, record->ws_shadow);
+          }
+        }
+      }
+    }
+  }
+  if (g_motion_bench_k && !record->refused) {
+    const unsigned k = (unsigned)g_motion_bench_k;
+    const size_t pitch = (size_t)record->width * 4 * k;
+    uint8_t *out = MotionScratch(pitch * record->height * k);
+    const SnesMotionTransform move = {MotionBenchLine, MotionBenchOam};
+    if (out) SnesMotionRender(record, k, &move, NULL, out, pitch, NULL);
+  }
+}
+
+static void MotionReport(bool profile) {
+  if (g_motion_gate > 0)
+    fprintf(stderr, "{\"snesrecomp_motion_gate\":{\"fields\":%u,\"identical\":%u,\"different\":%u,"
+        "\"refused\":%u,\"failed\":%u,\"refused_incomplete\":%u,\"refused_hires\":%u,"
+        "\"refused_extra_objects\":%u,\"refused_line_enhancer\":%u,\"refused_overlay\":%u,"
+        "\"refused_memory\":%u,\"refused_overscan\":%u}}\n",
+        g_motion_gate_stats.fields, g_motion_gate_stats.identical, g_motion_gate_stats.different,
+        g_motion_gate_stats.refused, g_motion_gate_stats.failed, g_motion_gate_stats.reasons[0],
+        g_motion_gate_stats.reasons[1], g_motion_gate_stats.reasons[2], g_motion_gate_stats.reasons[3],
+        g_motion_gate_stats.reasons[4], g_motion_gate_stats.reasons[5], g_motion_gate_stats.reasons[6]);
+  SnesMotionProfile m;
+  SnesMotionGetProfile(&m);
+  if (profile && (m.record_count || m.render_count)) {
+    host_report_breadcrumb("video profile: stage=motion-record count=%u total_ms=%.3f mean_ms=%.4f "
+        "max_ms=%.3f vram_copies=%llu lines=%llu", m.record_count, m.record_ms,
+        m.record_count ? m.record_ms / m.record_count : 0, m.record_max_ms,
+        (unsigned long long)m.vram_copies, (unsigned long long)m.line_count);
+    host_report_breadcrumb("video profile: stage=motion-render count=%u total_ms=%.3f mean_ms=%.4f "
+        "max_ms=%.3f phases=%u draws=%u%s", m.render_count, m.render_ms,
+        m.render_count ? m.render_ms / m.render_count : 0, m.render_max_ms, m.render_phases,
+        m.render_draws, g_motion_bench_k ? (g_motion_bench_diagonal ? " bench=diagonal" : " bench=horizontal") : "");
+  }
+}
+
 /* Simulation owns this call: HDMA and the raster IRQ execute exactly once per
  * simulated frame even when that frame is not presented, and never for an
  * interpolated present. The game's draw_ppu_frame runs guest code (the
@@ -1995,8 +2128,16 @@ static void CaptureSimulationFrame(unsigned number) {
   const bool pixels = PpuPixelsRequested();
   if (pixels) PreparePpuFrame();
   if (pixels && g_game->begin_sim_frame) g_game->begin_sim_frame(number);
+  /* A field drawn without pixels records as incomplete: a cut. */
+  const bool motion = MotionWanted();
+  if (motion) SnesMotionBeginField(number);
   if (g_rtl_game_info && g_rtl_game_info->draw_ppu_frame)
     g_rtl_game_info->draw_ppu_frame();
+  if (motion) {
+    SnesMotionRecord *record = SnesMotionEndField();
+    MotionCheckField(record);
+    if (record && g_game->motion_capture) g_game->motion_capture(record);
+  }
   if (pixels && g_game->end_sim_frame) g_game->end_sim_frame(g_my_pixels, number);
   if (pixels && g_game->publish_native_field) g_game->publish_native_field(g_my_pixels, number);
   /* Produce a whole-frame output from this completed simulation, before a
@@ -7980,6 +8121,8 @@ error_reading:;
           g_timings[i].count ? g_timings[i].total * 1000 / g_timings[i].count : 0,
           g_timings[i].maximum * 1000, g_timings[i].maximum_frame);
   }
+  MotionReport(g_profile);
+  SnesMotionShutdown();
 
   if (g_config.autosave && !g_netplay_session)
     HandleCommand(kKeys_Save + 0, true);

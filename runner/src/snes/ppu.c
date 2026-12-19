@@ -78,6 +78,9 @@ static _Thread_local unsigned s_detached_line_depth;
  * rows of its own field from a detached copy (FFMQ's zoomed-out view) turns
  * it on around those lines (PpuSetDetachedWsShadow). Host thread only. */
 static bool s_detached_ws_shadow;
+/* Host-only live-picture observer (PpuSetPictureLineObserver). */
+static PpuPictureLineObserver *s_picture_observer;
+static void *s_picture_observer_context;
 
 #ifdef SNESRECOMP_INTERP_PROFILE
 static double g_ppu_sec_eval_ms = 0;
@@ -1026,6 +1029,9 @@ static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
     if (!s_detached_line_depth) s_state_lines++;
     return;
   }
+  if (s_picture_observer && !s_detached_line_depth && !s_guest_scope &&
+      g_snes && ppu == g_snes->ppu)
+    s_picture_observer(ppu, line, s_picture_observer_context);
 
   /* With a hi-res surface bound, pseudo hi-res lines take the compatibility
    * renderer too: it computes both dots of each column. */
@@ -1070,6 +1076,12 @@ static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
 }
 
 void PpuSetDetachedWsShadow(bool on) { s_detached_ws_shadow = on; }
+bool PpuDetachedWsShadow(void) { return s_detached_ws_shadow; }
+
+void PpuSetPictureLineObserver(PpuPictureLineObserver *observer, void *context) {
+  s_picture_observer = observer;
+  s_picture_observer_context = observer ? context : NULL;
+}
 
 void PpuDrawDetachedLine(Ppu *ppu, int line) {
   if (!s_pixels_requested) return;
