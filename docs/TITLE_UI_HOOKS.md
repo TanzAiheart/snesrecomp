@@ -67,3 +67,56 @@ NULL, the default, changes nothing.
 Use it for presses the player asked for through another device: a mouse
 click that should become A, a hover that should step the game's own cursor
 with d-pad presses. Write RAM only where the game itself would.
+
+## Colour filter (colour-blind daltonization)
+
+```c
+#include "snes/color_lut.h"
+int snes_color_lut_set_vision(int kind, int strength_percent); /* SNES_VISION_* */
+int snes_color_lut_vision(void);
+int snes_color_lut_vision_strength(void);
+```
+
+`SNES_VISION_NONE` (default) leaves every presented pixel byte-identical.
+`SNES_VISION_PROTAN_FIX`, `DEUTAN_FIX` and `TRITAN_FIX` daltonize: they
+simulate the deficiency with the full-severity Machado, Oliveira & Fernandes
+(2009) matrices in linear light, then move the lost difference into channels
+the viewer can still tell apart, scaled by `strength_percent` (0-100,
+default 70). `*_SIM` simulates the deficiency, for testing what a player
+sees. The filter composes with the `SNESRECOMP_SCREEN` screen models: the
+lookup table is built through both steps.
+
+The desktop host applies it at present time only:
+
+- to the presented buffer, after the frozen-frame copy and before the OSD,
+  so OSD text and toasts keep their colours;
+- to the frozen frame under a host panel, so a change made in the settings
+  menu shows at once behind it;
+- to the HD Mode 7 jobs' palette, objects and fixed colour on the GPU path,
+  so an HD Mode 7 scene is filtered like the rest of the game (a line in
+  direct-colour mode and a title's own `render_hd_surface` are not).
+
+The PPU's own buffer, thumbnails, rewind and every hash or dump of guest
+state are untouched. Frame dumps and screenshots taken of the presented
+frame show the filter. The table quantizes to 5 bits a channel, which is
+exact for SNES colour but not for a title's own higher-precision
+`present_frame` surface.
+
+Selection, in the order the host applies it (a later step wins):
+
+1. `config.ini` `[Graphics] ColorFilter` (`none`, `protanopia`,
+   `deuteranopia`, `tritanopia`, or one of those with `-sim`) and
+   `ColorFilterStrength` (0-100, default 70), read at start-up and written
+   back only once a file has them or the player sets them;
+2. `SNESRECOMP_COLOR_FILTER=none|protan|deutan|tritan|protan-sim|deutan-sim|tritan-sim`
+   (the full names work too) and `SNESRECOMP_COLOR_FILTER_STRENGTH=0..100`,
+   for testing; an unset variable keeps the config's choice;
+3. the title's `on_machine_ready`, which runs after both and may call
+   `snes_color_lut_set_vision` from its own options file;
+4. the in-game settings rows **COLOUR FILTER** (off and the three
+   daltonizing filters) and **FILTER STRENGTH**, shown when the title sets
+   `color_filter_supported` in its `SnesDesktopHostGame`. A change applies at
+   once, behind the open menu, and is saved to `config.ini`.
+
+`SNESRECOMP_SCREEN=crt|composite|trinitron` selects a screen model the same
+way; it now takes effect in the desktop host too.

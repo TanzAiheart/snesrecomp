@@ -413,6 +413,11 @@ typedef struct SnesDesktopHostGame {
    * layout). Not called while paused or frozen under a panel, and never in a
    * netplay session. NULL changes nothing. docs/TITLE_UI_HOOKS.md. */
   uint32_t (*title_inputs)(uint32_t human);
+  /* Nonzero: the settings menu offers COLOUR FILTER and FILTER STRENGTH
+   * ([Graphics] ColorFilter / ColorFilterStrength). The filter itself is
+   * applied for every title that selects one (config, SNESRECOMP_COLOR_FILTER
+   * or snes_color_lut_set_vision); default none is byte-identical. */
+  int color_filter_supported;
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

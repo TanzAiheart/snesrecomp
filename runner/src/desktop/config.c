@@ -466,6 +466,9 @@ static bool ParseVSync(const char *value, uint8 *result) {
 /* [Graphics] FramePacing, kSnesFramePacing_* in config.h. A config.ini that
  * never had the key stays without it unless the player changes it. */
 static bool s_frame_pacing_key;
+/* [Graphics] ColorFilter / ColorFilterStrength: written back only once a
+ * file has them or the player sets them, like FramePacing. */
+static bool s_color_filter_key, s_color_filter_strength_key;
 bool ParseFramePacing(const char *value, uint8 *result) {
   if (StringEqualsNoCase(value, "auto") || StringEqualsNoCase(value, "timer") ||
       StringEqualsNoCase(value, "0"))
@@ -693,6 +696,15 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.linear_filtering);
     } else if (StringEqualsNoCase(key, "BlurBorders")) {
       return ParseBool(value, &g_config.blur_borders);
+    } else if (StringEqualsNoCase(key, "ColorFilter")) {
+      s_color_filter_key = true;
+      snprintf(g_config.color_filter, sizeof(g_config.color_filter), "%s", value);
+      return true;
+    } else if (StringEqualsNoCase(key, "ColorFilterStrength")) {
+      long v = strtol(value, (char **)NULL, 10);
+      s_color_filter_strength_key = true;
+      g_config.color_filter_strength = v < 0 ? 0 : v > 100 ? 100 : (int)v;
+      return true;
     } else if (StringEqualsNoCase(key, "IntegerScaling")) {
       return ParseBool(value, &g_config.integer_scaling);
     } else if (StringEqualsNoCase(key, "NoSpriteLimits")) {
@@ -864,6 +876,9 @@ void ParseConfigFile(const char *filename) {
   g_config.vsync = kSnesVSync_On;
   g_config.frame_pacing = kSnesFramePacing_Auto;
   s_frame_pacing_key = false;
+  g_config.color_filter[0] = 0;
+  g_config.color_filter_strength = 70;
+  s_color_filter_key = s_color_filter_strength_key = false;
   g_config.coverage_capture = -1;
   g_config.volume = 100;
   /* Audio defaults match the values shipped in config.ini's [Sound]
@@ -1121,6 +1136,8 @@ void WriteConfigFile(const char *filename) {
     { "Graphics",   "FrameBlend" },
     { "Graphics",   "VSync" },
     { "Graphics",   "FramePacing" },
+    { "Graphics",   "ColorFilter" },
+    { "Graphics",   "ColorFilterStrength" },
     { "Graphics",   "Renderer" },
     { "General",    "RunAhead" },
     { "Sound",      "Volume" },
@@ -1207,6 +1224,17 @@ void WriteConfigFile(const char *filename) {
            FramePacingName(g_config.frame_pacing));
   else
     CfgSkip(kvs, N, "Graphics", "FramePacing");
+  if (s_color_filter_key || (g_config.color_filter[0] &&
+                             !StringEqualsNoCase(g_config.color_filter, "none")))
+    CfgSet(kvs, N, "Graphics", "ColorFilter", "%s",
+           g_config.color_filter[0] ? g_config.color_filter : "none");
+  else
+    CfgSkip(kvs, N, "Graphics", "ColorFilter");
+  if (s_color_filter_strength_key || g_config.color_filter_strength != 70)
+    CfgSet(kvs, N, "Graphics", "ColorFilterStrength", "%d",
+           g_config.color_filter_strength);
+  else
+    CfgSkip(kvs, N, "Graphics", "ColorFilterStrength");
   CfgSet(kvs, N, "Graphics", "Renderer", "%s",
          g_config.renderer[0] ? g_config.renderer : "auto");
   CfgSet(kvs, N, "General", "RunAhead", "%d", g_config.run_ahead);

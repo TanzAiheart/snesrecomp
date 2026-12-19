@@ -209,6 +209,12 @@ typedef struct Config {
   uint8 vsync;
   /* [Graphics] FramePacing, kSnesFramePacing_* below (default auto). */
   uint8 frame_pacing;
+  /* [Graphics] ColorFilter: a colour-blind filter applied at present time
+   * (none, protanopia, deuteranopia, tritanopia, or *-sim to simulate; see
+   * snes/color_lut.h and docs/TITLE_UI_HOOKS.md). Kept as written; the host
+   * interprets it. Empty is none. ColorFilterStrength: 0..100 (default 70). */
+  char color_filter[24];
+  int color_filter_strength;
 
   /* config.ini [Rewind], for a host whose descriptor sets rewind_settings.
    * The ring holds whole-machine snapshots on a frame cadence, so depth and

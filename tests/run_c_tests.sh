@@ -52,6 +52,13 @@ echo "=== window-to-field pointer mapping (no SDL) ==="
     "$ROOT/tests/host/pointer_map_test.c" -o "$OUT/pointer_map_test"
 "$OUT/pointer_map_test"
 
+echo "=== present-time colour LUT: vision filters, none is identity ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/host/color_lut_test.c" "$ROOT/runner/src/snes/color_lut.c" \
+    -lm -o "$OUT/color_lut_test"
+"$OUT/color_lut_test"
+
 echo "=== launcher ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -D_POSIX_C_SOURCE=200809L -I "$ROOT/runner/src" -I "$ROOT/external/shared-cores/recomp-mod-core/include" \

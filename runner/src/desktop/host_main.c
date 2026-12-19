@@ -57,6 +57,7 @@
 
 #include "snes/ppu.h"
 #include "snes/hd_jobs.h"
+#include "snes/color_lut.h"
 #include "snes/msu1.h"
 #include "snes/apu.h"
 #include "snes/dsp.h"
@@ -2308,6 +2309,9 @@ static void DrawPpuFrameWithPerfImpl(void) {
         const SnesHdFrame *hd = g_game->present_hd && g_game->hd_frame ? g_game->hd_frame() : NULL;
         if (g_game->present_hd) PrepareHdOsd(hd, surface.width, surface.height);
         SnesPresentationHistoryRecord(destination, pitch, surface.width, surface.height);
+        /* Colour filter (docs/TITLE_UI_HOOKS.md): the picture only, never
+         * the OSD composed next. Inactive by default: nothing is touched. */
+        snes_color_lut_map_rect(destination, (size_t)pitch, surface.width, surface.height);
         ComposeOsd(destination, pitch, surface.width, surface.height, 1);
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
         if (g_config.output_method == kOutputMethod_OpenGL && g_hd_osd_active)
@@ -2428,6 +2432,13 @@ static void DrawPpuFrameWithPerfImpl(void) {
       g_frozen_h = rows;
     }
   }
+  /* Colour filter (docs/TITLE_UI_HOOKS.md), after the frozen copy so a panel
+   * shows the current choice over the unfiltered frame, before the OSD so
+   * its colours stay true. Inactive by default: nothing is touched. The HD
+   * Mode 7 path reads this buffer for its native lines and maps its own
+   * palette (hd_gpu.c). */
+  snes_color_lut_map_rect(pixel_buffer, (size_t)pitch, present_width * render_scale,
+                          g_snes_height * render_scale);
   const SnesHdFrame *hd = NULL;
   if (g_present_horizontal_scale == 1 && g_config.mode7.enabled && !snesrecomp_get_frame_blend()) {
     hd = g_game->hd_frame ? g_game->hd_frame() :
@@ -3393,6 +3404,9 @@ static void PresentFrozenWithOverlay(void) {
                            g_frozen_w * 4, g_frozen_w, g_frozen_h);
   else
     memset(pixel_buffer, 0, (size_t)draw_h * (size_t)pitch);
+  /* The frozen copy is unfiltered: filter it here, so a choice made in the
+   * settings menu shows behind the panel at once. */
+  snes_color_lut_map_rect(pixel_buffer, (size_t)pitch, draw_w, draw_h);
 
   if (panel) {
     if (is_menu) {
@@ -3767,6 +3781,53 @@ static int SetBlurBordersGet(void *ud) { (void)ud; return g_config.blur_borders;
 static void SetBlurBordersSet(void *ud, int v) { (void)ud; g_config.blur_borders = v != 0; g_config_dirty = true; }
 static int SetBlurBordersDimmed(void *ud) { (void)ud; return 0; }   /* every presenter draws it */
 
+/* Colour filter ([Graphics] ColorFilter / ColorFilterStrength, snes/color_lut.h,
+ * docs/TITLE_UI_HOOKS.md). Config first, then SNESRECOMP_COLOR_FILTER /
+ * SNESRECOMP_COLOR_FILTER_STRENGTH and SNESRECOMP_SCREEN over it; a title's
+ * on_machine_ready, which runs after this, may still choose its own. */
+static void ApplyColorFilterConfig(void) {
+  int kind = SNES_VISION_NONE;
+  if (g_config.color_filter[0] &&
+      !snes_color_lut_vision_from_name(g_config.color_filter, &kind)) {
+    fprintf(stderr, "[color_filter] unknown ColorFilter '%s'; using none\n",
+            g_config.color_filter);
+    kind = SNES_VISION_NONE;
+  }
+  (void)snes_color_lut_set_vision(kind, g_config.color_filter_strength);
+  (void)snes_color_lut_setup();
+  if (snes_color_lut_active())
+    fprintf(stderr, "[color_filter] %s, strength %d%%\n",
+            snes_color_lut_vision_name(snes_color_lut_vision()),
+            snes_color_lut_vision_strength());
+}
+/* The menu offers the three daltonizing filters; a *-sim chosen elsewhere
+ * reads as OFF here and is replaced by whatever the player picks. */
+static int SetColorFilterGet(void *ud) {
+  (void)ud;
+  const int v = snes_color_lut_vision();
+  return v >= SNES_VISION_PROTAN_FIX && v <= SNES_VISION_TRITAN_FIX ? v : 0;
+}
+static void SetColorFilterSet(void *ud, int v) {
+  (void)ud;
+  if (v < SNES_VISION_NONE || v > SNES_VISION_TRITAN_FIX) v = SNES_VISION_NONE;
+  (void)snes_color_lut_set_vision(v, snes_color_lut_vision_strength());
+  snprintf(g_config.color_filter, sizeof(g_config.color_filter), "%s",
+           snes_color_lut_vision_name(v));
+  g_config_dirty = true;
+}
+static int SetColorStrengthGet(void *ud) { (void)ud; return snes_color_lut_vision_strength(); }
+static void SetColorStrengthSet(void *ud, int v) {
+  (void)ud;
+  (void)snes_color_lut_set_vision(snes_color_lut_vision(), v);
+  g_config.color_filter_strength = snes_color_lut_vision_strength();
+  g_config_dirty = true;
+}
+static int SetColorStrengthDimmed(void *ud) {
+  (void)ud;
+  const int v = snes_color_lut_vision();
+  return !(v >= SNES_VISION_PROTAN_FIX && v <= SNES_VISION_TRITAN_FIX);
+}
+
 /* "NONE" then every assets/shaders/<name>.glslp (and .slangp, which run
  * through librashader: slang_shader.c) beside the exe (the host runs from
  * the exe's folder), sorted by name; paths stay relative so the game folder
@@ -3954,6 +4015,21 @@ static void RegisterHostSettings(void) {
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
     SnesSlang_RegisterSettings();   /* live .slangp parameters */
 #endif
+  }
+  if (g_game->color_filter_supported) {
+    static const char *const kFilters[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
+    memset(&it, 0, sizeof(it));
+    it.kind = kSnesSetting_Choice; it.label = "COLOUR FILTER";
+    it.get = SetColorFilterGet; it.set = SetColorFilterSet; it.choices = kFilters; it.count = 4;
+    it.help = "SHIFTS COLOURS SO RED/GREEN (PROTAN, DEUTAN) OR BLUE/YELLOW (TRITAN) STAND APART.";
+    snes_settings_menu_add(&it);
+    memset(&it, 0, sizeof(it));
+    it.kind = kSnesSetting_Range; it.label = "FILTER STRENGTH"; it.indent = 1;
+    it.get = SetColorStrengthGet; it.set = SetColorStrengthSet; it.value_text = SetPercentText;
+    it.dimmed = SetColorStrengthDimmed;
+    it.min = 0; it.max = 100; it.step = 10;
+    it.help = "HOW FAR THE FILTER MOVES COLOURS. 0 TURNS IT OFF.";
+    snes_settings_menu_add(&it);
   }
   SettingsHeader("AUDIO");
   memset(&it, 0, sizeof(it));
@@ -6645,6 +6721,7 @@ error_reading:;
   /* In-game settings: the host's display and audio rows, then whatever the
    * title adds from on_machine_ready (the mods are active by now), then
    * achievements and the session's own actions. */
+  ApplyColorFilterConfig();
   if (game->settings_menu) RegisterHostSettings();
   if (game->on_machine_ready) game->on_machine_ready();
   if (game->settings_menu) RegisterHostTailSettings();
