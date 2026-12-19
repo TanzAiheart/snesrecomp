@@ -382,6 +382,13 @@ typedef struct SnesDesktopHostGame {
    * own from on_machine_ready (between audio and achievements). Zero keeps
    * existing hosts exactly as they were. */
   int settings_menu;
+  /* Asked when the settings menu opens and on every menu pump. Nonzero keeps
+   * the audio device running while the menu is open, playing host streams
+   * only (mod_audio.h snes_mod_audio_play_stream: a jukebox, a preview).
+   * The guest stays frozen and its own audio is neither produced nor
+   * consumed: no S-DSP, MSU-1 or clip output, so the game resumes exactly
+   * as it would have. NULL (or zero) pauses the device, as before. */
+  int (*settings_menu_audio)(void);
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

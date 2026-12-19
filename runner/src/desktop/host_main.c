@@ -2574,6 +2574,7 @@ static void SetOverlayModal(bool modal) {
 
 static void SetAudioPaused(bool paused);
 static void ResetAudioTimeline(void);
+static unsigned SetHostOnlyAudio(bool on);
 
 /* Buttons still held when a panel closed, masked from the guest until each
  * is released. The button that closed the panel must not also act in the
@@ -3427,8 +3428,23 @@ static void RunSettingsMenuLoop(bool *running) {
   host_report_breadcrumb("settings menu OPEN - guest frozen until it closes "
                          "(pad B, or Escape on the keyboard)");
   SetOverlayModal(true);
-  SetAudioPaused(true);
+  /* settings_menu_audio: the device keeps running for host streams. Asked
+   * on every pump, so a title can start (or stop) it from a menu item. */
+  bool host_audio = g_game->settings_menu_audio && g_game->settings_menu_audio();
+  unsigned host_audio_blocks = 0;
+  if (host_audio) SetHostOnlyAudio(true);
+  else SetAudioPaused(true);
   while (snes_settings_menu_is_open() && *running) {
+    const bool want_audio =
+        g_game->settings_menu_audio && g_game->settings_menu_audio();
+    if (want_audio != host_audio) {
+      host_audio = want_audio;
+      if (host_audio) SetHostOnlyAudio(true);
+      else {
+        host_audio_blocks += SetHostOnlyAudio(false);
+        SetAudioPaused(true);
+      }
+    }
     PumpOverlayEvents(running, &SettingsKeyDown);
     SnesRa_Idle();
     if (!*running) {
@@ -3460,10 +3476,17 @@ static void RunSettingsMenuLoop(bool *running) {
     g_config_dirty = true;
     if (g_active_config_file) WriteConfigFile(g_active_config_file);
   }
-  ResetAudioTimeline();
+  /* Host-only audio queued nothing stale from the guest: keep it queued so
+   * the streams run on without a gap. Otherwise drop stale guest audio. */
+  if (host_audio) host_audio_blocks += SetHostOnlyAudio(false);
+  else ResetAudioTimeline();
   SetAudioPaused(g_paused);
   OverlayNoteClosed();
-  host_report_breadcrumb("settings menu CLOSED after %u pumps - guest resuming", frames);
+  if (g_game->settings_menu_audio)
+    host_report_breadcrumb("settings menu CLOSED after %u pumps - guest resuming "
+                           "(%u host-only audio blocks)", frames, host_audio_blocks);
+  else
+    host_report_breadcrumb("settings menu CLOSED after %u pumps - guest resuming", frames);
 }
 
 /* The main loop's settings request: [KeyMap] SettingsMenu, the pad gesture,
@@ -3910,6 +3933,10 @@ static _Thread_local unsigned g_apu_lock_depth;
 static _Thread_local bool g_audio_consumer_stalled;
 static _Thread_local uint32_t g_audio_stalled_read;
 static bool g_audio_primed;  /* protected by g_audio_mutex */
+/* The settings menu with settings_menu_audio: the device runs, the guest is
+ * frozen, and only host streams are mixed. Protected by g_audio_mutex. */
+static bool g_audio_host_only;
+static unsigned g_audio_host_only_blocks;  /* blocks mixed so; same mutex */
 #define HOST_AUDIO_PREFILL 2136u
 #define HOST_AUDIO_HIGH_WATER 4096u
 #if SNESRECOMP_SDL3
@@ -3991,7 +4018,14 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
   while (len != 0) {
     if (g_audiobuffer_end - g_audiobuffer_cur == 0) {
       uint32_t available = dsp_available(g_snes->apu->dsp);
-      if (!g_audio_primed && available < HOST_AUDIO_PREFILL) {
+      if (g_audio_host_only) {
+        /* The guest is frozen: leave its ring, servo and fade untouched. */
+        ++g_audio_host_only_blocks;
+        memset(g_audiobuffer, 0, g_frames_per_block * g_audio_channels * sizeof(int16));
+        snes_mod_audio_mix_streams((int16 *)g_audiobuffer, g_frames_per_block,
+                                   (uint32_t)(RtlAudioOutputRate() + 0.5),
+                                   g_audio_channels);
+      } else if (!g_audio_primed && available < HOST_AUDIO_PREFILL) {
         /* Startup/save-load starvation needs a cushion before playback
          * resumes. Retain all native PCM; count the undelivered output just
          * like any other underrun rather than hiding it from diagnostics. */
@@ -4067,6 +4101,25 @@ static void SetAudioPaused(bool paused) {
 #else
   if (g_audio_device) SDL_PauseAudioDevice(g_audio_device, paused);
 #endif
+}
+
+/* Host-only audio over a frozen guest (settings_menu_audio). On: run the
+ * device; from the next block FillAudioBuffer mixes host streams only and
+ * never touches the guest's ring. Off: the next block is guest audio again,
+ * after the prefill cushion, as after a timeline reset. Neither drops the
+ * block being played: it carries the streams, which must not jump (the tail
+ * of guest audio it may hold on the way in is under one block, ~11 ms).
+ * Returns the device blocks mixed while it was on. */
+static unsigned SetHostOnlyAudio(bool on) {
+  if (!g_audio_mutex || !g_audiobuffer) return 0;
+  SDL_LockMutex(g_audio_mutex);
+  const unsigned blocks = g_audio_host_only_blocks;
+  g_audio_host_only = on;
+  g_audio_host_only_blocks = 0;
+  if (!on) g_audio_primed = false;
+  SDL_UnlockMutex(g_audio_mutex);
+  if (on) SetAudioPaused(false);
+  return blocks;
 }
 
 /* ── SDL_Renderer presenter ───────────────────────────────────────────────── */

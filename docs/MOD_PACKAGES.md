@@ -191,7 +191,18 @@ uint32_t snes_mod_audio_stream_underruns(SNESModAudioStream stream);
   step per frame on each of two streams.
 - Streams are host presentation, not guest state: `snes_mod_audio_stop_all`
   (reset, state load) leaves them alone, and they are mixed even while the
-  host plays no guest audio, such as the startup prefill.
+  host plays no guest audio: during the startup prefill and, when the title
+  opts in, over the frozen game in the settings menu.
+
+A title that wants a stream audible in the settings menu (a jukebox page)
+sets `SnesDesktopHostGame.settings_menu_audio`. The host asks it when the
+menu opens and on every menu pump; while it returns nonzero the audio device
+keeps running and plays host streams only, without a gap at either edge (the
+block being played is kept, not cleared). The guest stays frozen: its S-DSP
+ring, the render servo and fade, MSU-1 and clips are neither produced nor
+consumed, so the game resumes exactly as it would have. When the hook is NULL
+or returns zero the device is paused, as before. The breadcrumb at menu close
+counts the host-only blocks played.
 - With no stream active, nothing changes: the guest mix is byte-identical.
 
 ## Plugin registration

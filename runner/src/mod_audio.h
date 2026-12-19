@@ -92,8 +92,9 @@ void snes_mod_audio_mix(int16_t *dst, int frame_count, uint32_t output_rate,
  *
  * Streams are host presentation, not guest state: snes_mod_audio_stop_all()
  * (reset, state load) leaves them playing; their owner stops them. They are
- * also mixed while the host plays no guest audio (startup priming), so they
- * keep playing over a silent guest. */
+ * also mixed while the host plays no guest audio (startup priming, the
+ * settings menu with SnesDesktopHostGame.settings_menu_audio), so they
+ * keep playing over a silent or frozen guest. */
 typedef int SNESModAudioStream;
 #define SNES_MOD_AUDIO_STREAM_INVALID 0
 #define SNES_MOD_AUDIO_MAX_STREAMS 4
