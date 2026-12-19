@@ -34,8 +34,21 @@
 #define COL_NEXT    0xFFFFA94Du
 #define COL_WARN    0xFFFF6B6Bu
 
+#define MAX_DEPTH 8
+
 static SnesSettingItem s_items[MAX_ITEMS];
 static int s_count;
+/* The shown page's items, as indices into s_items. s_sel, s_scroll and
+ * s_confirm are positions in this view. */
+static int s_view[MAX_ITEMS];
+static int s_view_count;
+static int s_page, s_next_page = 1;
+/* Pages opened from the main list: what to restore when each is left. */
+typedef struct PageLevel {
+  int page, sel, scroll, item;   /* item: the Page item that opened the next */
+} PageLevel;
+static PageLevel s_stack[MAX_DEPTH];
+static int s_depth;
 static int s_open, s_sel = -1, s_scroll, s_dirty;
 static int s_confirm = -1;               /* item awaiting its second A, or -1 */
 static uint32_t s_prev_inputs;
@@ -43,25 +56,42 @@ static int s_repeat_dir, s_hrepeat_dir, s_hrepeat_count, s_key_repeat;
 static uint32_t s_repeat_next, s_hrepeat_next;
 static uint32_t s_panel[W * H];
 
+/* The view's item i. */
+#define VIEW(i) (&s_items[s_view[i]])
+
+static void build_view(void) {
+  s_view_count = 0;
+  for (int i = 0; i < s_count; i++)
+    if (s_items[i].page == s_page) s_view[s_view_count++] = i;
+}
+
 int snes_settings_menu_add(const SnesSettingItem *item) {
   if (!item || s_count >= MAX_ITEMS) return 0;
   s_items[s_count++] = *item;
+  if (item->page == s_page) s_view[s_view_count++] = s_count - 1;
   return 1;
 }
-void snes_settings_menu_clear(void) { s_count = 0; s_sel = -1; s_scroll = 0; }
+void snes_settings_menu_clear(void) {
+  s_count = 0; s_sel = -1; s_scroll = 0;
+  s_page = 0; s_depth = 0; s_next_page = 1; s_view_count = 0;
+}
 int snes_settings_menu_count(void) { return s_count; }
-int snes_settings_menu_selected(void) { return s_sel; }
+int snes_settings_menu_selected(void) {
+  return s_sel >= 0 && s_sel < s_view_count ? s_view[s_sel] : -1;
+}
+int snes_settings_menu_new_page(void) { return s_next_page++; }
+int snes_settings_menu_page(void) { return s_page; }
 
 static int selectable(int i) {
-  return i >= 0 && i < s_count && s_items[i].kind != kSnesSetting_Header &&
-         s_items[i].kind != kSnesSetting_Info;
+  return i >= 0 && i < s_view_count && VIEW(i)->kind != kSnesSetting_Header &&
+         VIEW(i)->kind != kSnesSetting_Info;
 }
 
 static void select_step(int dir) {
   int i = s_sel;
-  for (int n = 0; n < s_count; n++) {
+  for (int n = 0; n < s_view_count; n++) {
     i += dir;
-    if (i < 0 || i >= s_count) return;   /* stop at the ends */
+    if (i < 0 || i >= s_view_count) return;   /* stop at the ends */
     if (selectable(i)) {
       s_sel = i;
       s_confirm = -1;
@@ -70,8 +100,41 @@ static void select_step(int dir) {
   }
 }
 
+/* Show `page` with the selection on its first selectable item. */
+static void show_page(int page, int sel, int scroll) {
+  s_page = page;
+  build_view();
+  s_sel = sel;
+  s_scroll = scroll;
+  s_confirm = -1;
+  if (!selectable(s_sel)) {
+    s_sel = -1;
+    select_step(1);
+  }
+}
+
+static void enter_page(void) {
+  if (!selectable(s_sel) || s_depth >= MAX_DEPTH) return;
+  const SnesSettingItem *it = VIEW(s_sel);
+  if (it->target <= 0 || it->target == s_page) return;
+  s_stack[s_depth++] = (PageLevel){ s_page, s_sel, s_scroll, s_view[s_sel] };
+  show_page(it->target, -1, 0);
+}
+
+void snes_settings_menu_back(void) {
+  if (s_depth == 0) return;
+  const PageLevel level = s_stack[--s_depth];
+  show_page(level.page, level.sel, level.scroll);
+  const SnesSettingItem *it = &s_items[level.item];
+  if (it->page_left) it->page_left(it->ud);
+}
+
 void snes_settings_menu_open(void) {
   if (s_open || s_count == 0) return;
+  if (s_page != 0 || s_view_count != s_count) {
+    s_depth = 0;
+    show_page(0, s_sel, s_scroll);
+  }
   s_open = 1;
   s_confirm = -1;
   s_repeat_dir = s_hrepeat_dir = 0;
@@ -82,7 +145,11 @@ void snes_settings_menu_open(void) {
   }
 }
 
-void snes_settings_menu_close(void) { s_open = 0; s_confirm = -1; }
+void snes_settings_menu_close(void) {
+  s_open = 0;
+  s_confirm = -1;
+  while (s_depth > 0) snes_settings_menu_back();   /* runs each page_left */
+}
 int snes_settings_menu_is_open(void) { return s_open; }
 int snes_settings_menu_take_dirty(void) {
   int d = s_dirty;
@@ -94,7 +161,11 @@ int snes_settings_menu_take_dirty(void) {
 /* `mult` speeds a held Range up (1, 10, 100 steps at a time). */
 static void change(int dir, int mult) {
   if (!selectable(s_sel)) return;
-  SnesSettingItem *it = &s_items[s_sel];
+  SnesSettingItem *it = VIEW(s_sel);
+  if (it->kind == kSnesSetting_Page) {
+    if (dir > 0) enter_page();
+    return;
+  }
   if (!it->get || !it->set) return;
   int v = it->get(it->ud), nv = v;
   switch (it->kind) {
@@ -129,7 +200,11 @@ static void change(int dir, int mult) {
 
 static void activate(void) {
   if (!selectable(s_sel)) return;
-  SnesSettingItem *it = &s_items[s_sel];
+  SnesSettingItem *it = VIEW(s_sel);
+  if (it->kind == kSnesSetting_Page) {
+    enter_page();
+    return;
+  }
   if (it->kind == kSnesSetting_Action) {
     if (it->confirm && s_confirm != s_sel) {
       s_confirm = s_sel;
@@ -154,6 +229,7 @@ void snes_settings_menu_poll_nav(uint32_t inputs, uint32_t ticks_ms) {
   s_prev_inputs = inputs;
   if (pressed & SNES_PAD_B) {
     if (s_confirm >= 0) s_confirm = -1;
+    else if (s_depth > 0) snes_settings_menu_back();
     else snes_settings_menu_close();
     return;
   }
@@ -171,7 +247,7 @@ void snes_settings_menu_poll_nav(uint32_t inputs, uint32_t ticks_ms) {
     change(hdir ? hdir : ((pressed & SNES_PAD_RIGHT) ? 1 : -1), 1);
   } else if (!hdir || hdir != s_hrepeat_dir) {
     s_hrepeat_dir = 0;
-  } else if (selectable(s_sel) && s_items[s_sel].kind == kSnesSetting_Range &&
+  } else if (selectable(s_sel) && VIEW(s_sel)->kind == kSnesSetting_Range &&
              (int32_t)(ticks_ms - s_hrepeat_next) >= 0) {
     s_hrepeat_next = ticks_ms + SNES_OVL_REPEAT_RATE;
     change(hdir, held_mult(++s_hrepeat_count));
@@ -201,7 +277,7 @@ void snes_settings_menu_handle_key(int key, int repeat) {
     if (!repeat) {
       s_key_repeat = 0;
       change(dir, 1);
-    } else if (selectable(s_sel) && s_items[s_sel].kind == kSnesSetting_Range) {
+    } else if (selectable(s_sel) && VIEW(s_sel)->kind == kSnesSetting_Range) {
       change(dir, held_mult(++s_key_repeat / 2));
     }
     return;
@@ -209,6 +285,7 @@ void snes_settings_menu_handle_key(int key, int repeat) {
   if (repeat) return;
   if (key == (int)SDLK_ESCAPE || key == (int)SDLK_BACKSPACE) {
     if (s_confirm >= 0) s_confirm = -1;
+    else if (s_depth > 0) snes_settings_menu_back();
     else snes_settings_menu_close();
   } else if (key == (int)SDLK_RETURN || key == (int)SDLK_SPACE) {
     activate();
@@ -296,14 +373,23 @@ static void draw_arrow(int cx, int y, int dir, uint32_t col) {
 static void rasterize(void) {
   for (int i = 0; i < W * H; i++) s_panel[i] = COL_PANEL;
   snes_ovl_fill_rect(s_panel, W, H, 0, 0, W, TITLE_H, COL_BAR);
-  snes_ovl_draw_text(s_panel, W, H, 20, 12, "SETTINGS", COL_TITLE, 2);
+  {
+    /* A page is titled by the item that opened it, in the title's 16 px
+     * glyphs while it fits and in 8 px ones when it does not. */
+    const char *title = s_depth > 0 ? s_items[s_stack[s_depth - 1].item].label
+                                    : "SETTINGS";
+    if ((int)strlen(title) * 16 <= W - 40)
+      snes_ovl_draw_text(s_panel, W, H, 20, 12, title, COL_TITLE, 2);
+    else
+      draw_clipped(20, 16, title, (W - 40) / 8, COL_TITLE);
+  }
 
   /* Keep the selection in view. */
   if (s_sel >= 0) {
     if (s_sel < s_scroll) s_scroll = s_sel;
     if (s_sel >= s_scroll + LIST_ROWS) s_scroll = s_sel - LIST_ROWS + 1;
     /* Show the section header above the first item when scrolled to it. */
-    if (s_scroll > 0 && s_items[s_scroll - 1].kind == kSnesSetting_Header &&
+    if (s_scroll > 0 && VIEW(s_scroll - 1)->kind == kSnesSetting_Header &&
         s_sel - (s_scroll - 1) < LIST_ROWS)
       s_scroll--;
   }
@@ -312,8 +398,8 @@ static void rasterize(void) {
   char val[96], shown[128];
   for (int row = 0; row < LIST_ROWS; row++) {
     const int i = s_scroll + row;
-    if (i >= s_count) break;
-    const SnesSettingItem *it = &s_items[i];
+    if (i >= s_view_count) break;
+    const SnesSettingItem *it = VIEW(i);
     const int y = LIST_Y + row * ROW_H;
     const int x = TEXT_X + it->indent * 16;
     if (it->kind == kSnesSetting_Header) {
@@ -330,6 +416,8 @@ static void rasterize(void) {
     value_string(it, val, sizeof(val));
     if (it->kind == kSnesSetting_Action)
       snprintf(val, sizeof(val), "%s", s_confirm == i ? "PRESS A AGAIN" : "");
+    if (it->kind == kSnesSetting_Page && !val[0])
+      snprintf(val, sizeof(val), ">");
     int pending = 0;
     if (it->restart && it->running && it->get)
       pending = it->running(it->ud) != it->get(it->ud);
@@ -365,12 +453,12 @@ static void rasterize(void) {
 
   /* More above / below. */
   if (s_scroll > 0) draw_arrow(W - 20, LIST_Y - 4, -1, COL_HEADER);
-  if (s_scroll + LIST_ROWS < s_count) draw_arrow(W - 20, LIST_END + 1, 1, COL_HEADER);
+  if (s_scroll + LIST_ROWS < s_view_count) draw_arrow(W - 20, LIST_END + 1, 1, COL_HEADER);
 
   /* The selected item: whether it waits for a restart, then its help. */
   snes_ovl_fill_rect(s_panel, W, H, 20, LIST_END + 6, W - 40, 1, COL_RULE);
   if (selectable(s_sel)) {
-    const SnesSettingItem *it = &s_items[s_sel];
+    const SnesSettingItem *it = VIEW(s_sel);
     int y = HELP_Y;
     if (it->restart) {
       snes_ovl_draw_text(s_panel, W, H, TEXT_X, y, "CHANGES APPLY ON THE NEXT LAUNCH", COL_NEXT, 1);
@@ -387,7 +475,8 @@ static void rasterize(void) {
   snes_ovl_draw_text(s_panel, W, H, 44, hy + 15, "CHOOSE", COL_TEXT, 1);
   snes_ovl_draw_text(s_panel, W, H, 116, hy + 15, "LEFT/RIGHT CHANGE", COL_TEXT, 1);
   snes_ovl_draw_button(s_panel, W, H, 280, hy + 10, 'B', SNES_OVL_COL_B);
-  snes_ovl_draw_text(s_panel, W, H, 304, hy + 15, "BACK TO GAME (ESC)", COL_TEXT, 1);
+  snes_ovl_draw_text(s_panel, W, H, 304, hy + 15,
+                     s_depth > 0 ? "BACK (ESC)" : "BACK TO GAME (ESC)", COL_TEXT, 1);
 }
 
 int snes_settings_menu_overlay_image(const uint32_t **pixels, int *w, int *h) {

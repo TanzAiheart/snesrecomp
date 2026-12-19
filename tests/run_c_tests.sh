@@ -886,6 +886,28 @@ else
     echo "  (skipped: no SDL headers)"
 fi
 
+echo "=== settings menu pages (sub-lists) ==="
+# SDL headers for the keycode names only. Without pkg-config,
+# SNESRECOMP_TEST_SDL3_INCLUDE=<dir holding SDL3/> supplies them.
+MENU_SDL_FLAGS=""
+if [ -n "$KB_SDL_LIBS" ]; then
+    MENU_SDL_FLAGS="$KB_SDL_DEF $KB_SDL_CFLAGS"
+elif [ -n "${SNESRECOMP_TEST_SDL3_INCLUDE:-}" ]; then
+    MENU_SDL_FLAGS="-DSNESRECOMP_SDL3=1 -I$SNESRECOMP_TEST_SDL3_INCLUDE"
+fi
+if [ -n "$MENU_SDL_FLAGS" ]; then
+    # shellcheck disable=SC2086
+    "$CC" -std=c11 -Wall -Wextra -Werror -O1 -DSDL_MAIN_HANDLED $MENU_SDL_FLAGS \
+        -I "$ROOT/runner/src" \
+        "$ROOT/tests/host/settings_menu_test.c" \
+        "$ROOT/runner/src/snes_settings_menu.c" \
+        "$ROOT/runner/src/snes_overlay_draw.c" \
+        -o "$OUT/settings_menu_test"
+    "$OUT/settings_menu_test"
+else
+    echo "  (skipped: no SDL headers)"
+fi
+
 echo "=== standalone save-state browser (no netplay helper) ==="
 if [ -n "$KB_SDL_LIBS" ] && command -v cmake >/dev/null; then
     STANDALONE_SDL=SDL2

@@ -23,6 +23,19 @@ extern "C" {
  * Give it `running` (the value this session started with) and the row says
  * "NEXT LAUNCH" whenever the chosen value differs from what is running.
  *
+ * Pages (sub-lists). Every item lives on a page; page 0 is the main list
+ * and the default, so a menu built without pages is one flat list, as it
+ * always was. Get a page id from snes_settings_menu_new_page(), add a
+ * kSnesSetting_Page item with `target` = that id (A or Right opens it; its
+ * label becomes the page title), and add the page's own items with `page` =
+ * that id. B (or Escape, Backspace) goes back to the list that opened the
+ * page, with its selection; on the main list B closes the menu, and the key
+ * or gesture that opened the menu closes it from any page. Pages nest up to
+ * 8 deep. The page
+ * item's optional page_left(ud) runs when its page is left, by B, by
+ * snes_settings_menu_back() or by the menu closing (a jukebox page stops its
+ * song there). Items may be added to a page while it is shown.
+ *
  * Host wiring, like the save-state browser: open it from a command
  * (snes_settings_menu_open), then while snes_settings_menu_is_open() run a
  * modal loop that calls poll_nav / handle_key and presents
@@ -39,6 +52,7 @@ typedef enum {
   kSnesSetting_Choice,   /* get/set 0..count-1 over `choices` */
   kSnesSetting_Range,    /* get/set min..max by step (held: faster) */
   kSnesSetting_Action,   /* A runs action(); `confirm` asks for a second A */
+  kSnesSetting_Page,     /* A or Right opens page `target` (a sub-list) */
 } SnesSettingKind;
 
 typedef struct SnesSettingItem {
@@ -63,6 +77,12 @@ typedef struct SnesSettingItem {
    * off. NULL: never. */
   int (*dimmed)(void *ud);
   int indent;                         /* option rows under their feature */
+  /* The page this item is listed on: 0 (the main list) or an id from
+   * snes_settings_menu_new_page(). */
+  int page;
+  int target;                         /* Page: the page it opens */
+  /* Page: runs when the page it opened is left (back, or the menu closes). */
+  void (*page_left)(void *ud);
 } SnesSettingItem;
 
 /* Items are copied (strings are not: keep them alive). */
@@ -77,6 +97,15 @@ int snes_settings_menu_is_open(void);
 int snes_settings_menu_take_dirty(void);
 /* The selected item's index (tests). */
 int snes_settings_menu_selected(void);
+
+/* A fresh page id (1, 2, ...) for kSnesSetting_Page.target and item.page.
+ * Ids restart after snes_settings_menu_clear(). */
+int snes_settings_menu_new_page(void);
+/* The page shown: 0 for the main list. */
+int snes_settings_menu_page(void);
+/* Leave the page shown for the list that opened it (as B does); on the main
+ * list this does nothing. For an Action item such as "Back". */
+void snes_settings_menu_back(void);
 
 /* Pad: Up/Down select, Left/Right change, A toggles/runs, B closes. */
 void snes_settings_menu_poll_nav(uint32_t inputs, uint32_t ticks_ms);
