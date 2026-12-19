@@ -295,6 +295,8 @@ void RtlRenderAudio(int16 *audio_buffer, int samples, int channels);
  * omitting it silently assumes 32040 and consumes far too fast at any other
  * rate. Ignored for values outside 8000-192000. */
 void RtlSetAudioOutputRate(int freq);
+/* The device rate set above (32040 until a host sets one). */
+double RtlAudioOutputRate(void);
 /* The host paces the guest at `scale` times its nominal frame rate (a display
  * refresh lock: 60.000 / 60.0988 = 0.99836). The consumer drains natives at
  * the same scale, so the occupancy servo keeps its full +/-0.5% for clock

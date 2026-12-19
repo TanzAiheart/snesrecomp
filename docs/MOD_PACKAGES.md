@@ -157,6 +157,43 @@ existing recovery fade. This preserves the normal device clock and lets the
 fade smooth a discontinuity in the complete delivered mix. With no registered
 or playing clips the mix call is a no-op and native/MSU output is unchanged.
 
+### Streaming voices
+
+A stream is PCM the caller produces on demand rather than a registered clip:
+a private second SPC core playing music at 1x while the game fast-forwards, a
+jukebox, a decoder. `mod_audio.h`:
+
+```c
+typedef int (*SNESModAudioPull)(void *user, int16_t *dst, int max_frames);
+SNESModAudioStream snes_mod_audio_play_stream(SNESModAudioPull pull, void *user,
+                                              uint32_t sample_rate,
+                                              uint32_t channels,
+                                              int gain_percent);
+int      snes_mod_audio_set_stream_gain(SNESModAudioStream stream, int gain_percent);
+void     snes_mod_audio_stop_stream(SNESModAudioStream stream);
+int      snes_mod_audio_stream_active(SNESModAudioStream stream);
+uint32_t snes_mod_audio_stream_underruns(SNESModAudioStream stream);
+```
+
+- Up to `SNES_MOD_AUDIO_MAX_STREAMS` (4) at once; rate 8000-192000 Hz, mono
+  or stereo, gain 0-200%.
+- The mixer pulls source frames as the device consumes them (at most 513
+  buffered per stream) and resamples them onto the device rate by linear
+  interpolation with a 32.32 phase, after the guest S-DSP, MSU-1 and clip mix.
+  It is clocked by the audio device, never by guest frames, so a stream plays
+  at 1x whatever the guest does (turbo, a stall, a frozen menu).
+- `pull` runs on the audio thread with the APU lock held. It returns the frames
+  it wrote; fewer than asked is an underrun (that output is silent, the stream
+  holds its place and stays active), a negative value ends the stream. After
+  `snes_mod_audio_stop_stream` returns, `pull` is never called again for that
+  handle.
+- A gain change ramps over the next device block, so a crossfade is a gain
+  step per frame on each of two streams.
+- Streams are host presentation, not guest state: `snes_mod_audio_stop_all`
+  (reset, state load) leaves them alone, and they are mixed even while the
+  host plays no guest audio, such as the startup prefill.
+- With no stream active, nothing changes: the guest mix is byte-identical.
+
 ## Plugin registration
 
 Game code registers trusted behavior before `main()`:

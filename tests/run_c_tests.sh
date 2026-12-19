@@ -32,6 +32,13 @@ echo "=== bounded audio report windows ==="
     -lm -o "$OUT/audio_report_test"
 "$OUT/audio_report_test"
 
+echo "=== mod audio clips and streaming voices ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" \
+    "$ROOT/tests/mod_audio/mod_audio_test.c" "$ROOT/runner/src/mod_audio.c" \
+    -lm -o "$OUT/mod_audio_test"
+"$OUT/mod_audio_test"
+
 echo "=== slang preset selection and parameters (no GPU, no librashader) ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src/desktop" \

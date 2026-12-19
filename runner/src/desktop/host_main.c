@@ -107,6 +107,7 @@ static void StandardReviewPresented(void);
 #include "widescreen.h"
 #include "snes_savestate_menu.h"
 #include "snes_settings_menu.h"
+#include "mod_audio.h"
 #include "snes_rewind.h"
 #include "snes_overlay_draw.h"
 #include "snes_osd.h"
@@ -3996,6 +3997,12 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
          * like any other underrun rather than hiding it from diagnostics. */
         memset(g_audiobuffer, 0, g_frames_per_block * g_audio_channels * sizeof(int16));
         audio_trace_on_output_underflow(available, g_frames_per_block);
+        /* Host streams do not wait for the guest's cushion (a title may
+         * suppress its own S-DSP output and play a stream instead). With no
+         * stream active this leaves the silence untouched. */
+        snes_mod_audio_mix_streams((int16 *)g_audiobuffer, g_frames_per_block,
+                                   (uint32_t)(RtlAudioOutputRate() + 0.5),
+                                   g_audio_channels);
       } else {
         g_audio_primed = true;
         RtlRenderAudio((int16 *)g_audiobuffer, g_frames_per_block, g_audio_channels);
