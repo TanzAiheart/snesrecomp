@@ -114,6 +114,7 @@ static void StandardReviewPresented(void);
 #include "snes_rewind.h"
 #include "snes_overlay_draw.h"
 #include "snes_overlay_panel.h"
+#include "snes_hud.h"
 #include "snes_osd.h"
 #include "snes_runahead.h"
 #include "snes_ra.h"
@@ -2352,6 +2353,30 @@ static void HdOsdRect(const uint32_t *src, int sw, int sh, int dx, int dy,
     *d = result;
   }
 }
+/* The title HUD (snes_hud.h): a canvas twice the logical field, cleared
+ * where it was drawn last frame, composited over the whole picture under
+ * the OSD. Nothing at all without a registered element; never in capture
+ * footage. */
+static uint32_t *g_hud_canvas;
+static int g_hud_w, g_hud_h;
+static SnesHudRect g_hud_dirty;
+static void ComposeHud(uint8 *dst, int pitch, int dst_w, int dst_h) {
+  if (!snes_hud_count() || HeadlessCapture_Enabled()) return;
+  const int cw = 2 * snesrecomp_desktop_frame_width();
+  const int ch = 2 * snesrecomp_desktop_frame_height();
+  if (cw != g_hud_w || ch != g_hud_h) {
+    uint32_t *canvas = calloc((size_t)cw * (size_t)ch, 4);
+    if (!canvas) return;
+    free(g_hud_canvas);
+    g_hud_canvas = canvas;
+    g_hud_w = cw;
+    g_hud_h = ch;
+    g_hud_dirty = (SnesHudRect){ 0, 0, 0, 0 };
+  }
+  if (!snes_hud_compose(g_hud_canvas, cw, ch, &g_hud_dirty)) return;
+  snes_hud_blit(dst, pitch, dst_w, dst_h, g_hud_canvas, cw, ch, &g_hud_dirty);
+  HdOsdRect(g_hud_canvas, cw, ch, 0, 0, dst_w, dst_h, dst_w, dst_h);
+}
 static void ComposeOsdScaled(uint8 *dst, int pitch, int dst_w, int dst_h,
                             int scale_mul, int scale_div) {
   const int sx = g_present_horizontal_scale * scale_mul;
@@ -2522,6 +2547,7 @@ static void DrawPpuFrameWithPerfImpl(void) {
         /* Colour filter (docs/TITLE_UI_HOOKS.md): the picture only, never
          * the OSD composed next. Inactive by default: nothing is touched. */
         snes_color_lut_map_rect(destination, (size_t)pitch, surface.width, surface.height);
+        ComposeHud(destination, pitch, surface.width, surface.height);
         ComposeOsd(destination, pitch, surface.width, surface.height, 1);
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
         if (g_config.output_method == kOutputMethod_OpenGL && g_hd_osd_active)
@@ -2665,6 +2691,7 @@ static void DrawPpuFrameWithPerfImpl(void) {
          !g_custom_frame ? SnesHdCaptureFrame(g_hd_capture) : NULL;
   }
   PrepareHdOsd(hd, present_width * render_scale, g_snes_height * render_scale);
+  ComposeHud(pixel_buffer, pitch, present_width * render_scale, g_snes_height * render_scale);
   if (!HeadlessCapture_Enabled())   /* OSD/toasts stay out of captured footage */
     ComposeOsdScaled(pixel_buffer, pitch, present_width * render_scale,
                      g_snes_height * render_scale, render_scale, 2);

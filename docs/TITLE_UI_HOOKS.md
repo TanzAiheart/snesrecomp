@@ -237,3 +237,59 @@ The panels are run by `RunModalPanelLoop` in `desktop/host_main.c`, which the
 settings menu uses too; its scripted dumps and behaviour are unchanged.
 `tests/host/overlay_panel_test.c` covers the request, refusal and close
 contract and the pointer mapping onto a fitted panel.
+
+## HUD layer
+
+```c
+#include "snes_hud.h"
+int  snes_hud_register(int (*image)(const uint32_t **px, int *w, int *h,
+                                    SnesHudAnchor *anchor));
+int  snes_hud_register_draw(int (*draw)(uint32_t *px, int stride, int w, int h));
+void snes_hud_set_visible(int id, int visible);
+```
+
+Small title-drawn elements over the game every presented frame: a speedrun
+timer, a caption line, a hover outline. The host composites them where it
+composes the OSD, under the OSD (FPS and toasts stay on top), on both present
+paths (the PPU picture and a title's `present_frame` surface), and into the HD
+Mode 7 OSD layer when that path presents. Like the OSD it is presentation
+only: not in VRAM, a savestate, a replay, rewind or the netplay-visible state.
+It is skipped in headless capture footage and while a modal panel is up (the
+frozen picture behind a panel is copied before the HUD is drawn).
+
+Coordinates are a canvas twice the logical field: 512x448 over a 256x224
+field, wider with widescreen columns (`2 * snesrecomp_desktop_frame_width()`).
+Pixels are ARGB8888 with straight alpha. Two forms, drawn in the order they
+were registered (up to `SNES_HUD_MAX` in all):
+
+- **image**: return a small image and an anchor (`kSnesHud_TopLeft`, `Top`,
+  `TopRight`, `Left`, `Center`, `Right`, `BottomLeft`, `Bottom`,
+  `BottomRight`); it is placed `SNES_HUD_MARGIN` (4) canvas pixels in from
+  the edges. Return 0 to show nothing this frame.
+
+  ```c
+  static uint32_t s_timer[96 * 20];
+  static int timer_image(const uint32_t **px, int *w, int *h, SnesHudAnchor *a) {
+    if (!s_timer_on) return 0;
+    snes_ovl_fill_rect(s_timer, 96, 20, 0, 0, 96, 20, 0xA0000000u);
+    snes_ovl_draw_text(s_timer, 96, 20, 4, 2, TimerText(), 0xFFFFD24Du, 2);
+    *px = s_timer; *w = 96; *h = 20; *a = kSnesHud_TopRight;
+    return 1;
+  }
+  /* on_machine_ready: */ snes_hud_register(timer_image);
+  ```
+
+- **draw**: a per-frame draw callback into the cleared canvas (`stride`
+  pixels a row), for anything not shaped like one rectangle; the
+  `snes_overlay_draw.h` primitives take the same arguments. Return 0 when
+  nothing was drawn.
+
+Both are called once per presented frame on the main thread, never for a
+frame that is not presented. The canvas is cleared only where the previous
+frame drew, and composited only there, so a small element costs about its
+own size. On the PPU path the frame is the field at 1x, so the canvas lands
+at half size: one field pixel shows every other canvas pixel. Draw with 2x2
+pixels (text scale 2) there; a 1-pixel line at an odd coordinate can vanish.
+
+`tests/host/hud_test.c` covers the anchors, clearing, alpha and that the
+dirty-limited blit matches the panel blit pixel for pixel.

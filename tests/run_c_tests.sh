@@ -59,6 +59,13 @@ echo "=== title-registered modal panels (no SDL) ==="
     "$ROOT/runner/src/snes_overlay_draw.c" -o "$OUT/overlay_panel_test"
 "$OUT/overlay_panel_test"
 
+echo "=== title HUD layer: anchors, dirty clearing, blit matches the panel blit ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" \
+    "$ROOT/tests/host/hud_test.c" "$ROOT/runner/src/snes_hud.c" \
+    "$ROOT/runner/src/snes_overlay_draw.c" -o "$OUT/hud_test"
+"$OUT/hud_test"
+
 echo "=== present-time colour LUT: vision filters, none is identity ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src/snes" \
