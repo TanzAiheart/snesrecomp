@@ -66,6 +66,13 @@ echo "=== title HUD layer: anchors, dirty clearing, blit matches the panel blit 
     "$ROOT/runner/src/snes_overlay_draw.c" -o "$OUT/hud_test"
 "$OUT/hud_test"
 
+echo "=== overlay title font, Latin-1 fallback font and 9-slice (no SDL) ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" \
+    "$ROOT/tests/host/overlay_font_test.c" "$ROOT/runner/src/snes_overlay_draw.c" \
+    -o "$OUT/overlay_font_test"
+"$OUT/overlay_font_test"
+
 echo "=== present-time colour LUT: vision filters, none is identity ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src/snes" \

@@ -364,3 +364,67 @@ the session, now also while a host panel is open. The game's own pause
 already presented the views, since it presents the frozen game frame.
 `SnesSecondaryViewWindowID(index)` (`secondary_views.h`) answers the SDL
 window ID of an open view (0 when it has none).
+
+## Overlay font and skin
+
+```c
+#include "snes_overlay_draw.h"
+void snes_ovl_set_font(const SnesOvlFont *font);      /* NULL: FONT8 */
+const SnesOvlFont *snes_ovl_get_font(void);
+const SnesOvlFont *snes_ovl_font_builtin(void);       /* FONT8 as a font */
+const SnesOvlFont *snes_ovl_font_latin1(void);        /* built-in, opt-in */
+int  snes_ovl_font_draw_text(uint32_t *dst, int stride, int h_max,
+                             int x, int y, const char *s, uint32_t col, int scale);
+int  snes_ovl_font_text_width(const char *s, int scale);
+int  snes_ovl_font_line_height(int scale);
+uint32_t snes_ovl_next_codepoint(const char **s);
+void snes_ovl_decode_snes_tile(const uint8_t *tile, int bpp, uint8_t out[64]);
+void snes_ovl_draw_9slice(uint32_t *dst, int stride, int h_max,
+                          int x, int y, int w, int h,
+                          const SnesOvlNineSlice *src, int scale);
+```
+
+For a title's own overlay text (a bestiary, captions) in the game's own
+lettering: the title decodes its font and window frame from the ROM and
+hands them over. Nothing changes until it does.
+
+**Fonts.** A `SnesOvlFont` is an array of `SnesOvlGlyph`s for the code
+points `first .. first+count-1` (Latin-1, or beyond), each with its own
+bitmap size, offset from the pen and the line top, and advance, so a
+proportional ROM font keeps its spacing. Pixels are one byte each: 0
+transparent, 1 the colour the caller passes, 2..15 `palette[]` (ARGB,
+blended by its alpha), for a shadow or outline the ROM font has. A code
+point the font lacks draws `missing` ('?' when 0). Strings are UTF-8; a
+byte that does not start a valid sequence is taken as Latin-1, so a plain
+Latin-1 string works too. `'\n'` starts a new line at the original x,
+`line_height` below. The font is not copied.
+
+`snes_ovl_decode_snes_tile` turns one 8x8 planar tile (1, 2, 4 or 8 bpp,
+the PPU's layout) into 64 colour indices, the usual first step from a ROM
+font or frame to glyph pixels.
+
+**What uses it.** Only `snes_ovl_font_*`. The original `snes_ovl_draw_text`
+and `snes_ovl_draw_char` always draw FONT8, the 8x8 uppercase ASCII font,
+because the host's own panels (settings, save states, rewind, OSD) lay their
+text out in 8-pixel cells; a title's font never reaches them. With no font
+set, `snes_ovl_font_draw_text` draws FONT8 too, pixel for pixel the same as
+`snes_ovl_draw_text` for ASCII (lowercase folded to uppercase, anything else
+`?`), so title code can use the new calls from the start.
+
+**Built-in fallback.** FONT8 has no lowercase. A title without a ROM font
+that wants mixed case calls `snes_ovl_set_font(snes_ovl_font_latin1())`:
+a proportional font with every printable Latin-1 character in 8x11 cells
+(line height 12). Its ASCII is the public-domain font8x8 set the OSD already
+uses; the accented letters are composed from it and the remaining symbols
+are drawn. `tools/gen_ovl_latin1_font.py` generates
+`runner/src/snes_overlay_font_latin1.h`.
+
+**9-slice.** `snes_ovl_draw_9slice` fills a rectangle with a frame cut from
+an ARGB source (`left`, `top`, `right`, `bottom` border sizes): corners as
+they are, edges and centre tiled, all at `scale`. `SNES_OVL_9SLICE_STRETCH`
+stretches the edges and centre instead (nearest), `SNES_OVL_9SLICE_NO_CENTER`
+draws the frame only. Source alpha 0 leaves the destination; partial alpha
+blends. A rectangle smaller than both borders shrinks them evenly.
+
+`tests/host/overlay_font_test.c` covers both; `OVERLAY_FONT_PPM=<path>`
+makes it write a sheet of the Latin-1 font.
