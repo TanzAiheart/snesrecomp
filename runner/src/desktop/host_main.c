@@ -113,6 +113,7 @@ static void StandardReviewPresented(void);
 #include "mod_audio.h"
 #include "snes_rewind.h"
 #include "snes_overlay_draw.h"
+#include "snes_overlay_panel.h"
 #include "snes_osd.h"
 #include "snes_runahead.h"
 #include "snes_ra.h"
@@ -2996,7 +2997,10 @@ static uint32 OverlayFilterGuestInput(uint32 inputs) {
  * in the guest afterwards; and every controller event is handled exactly as
  * the main loop handles it. */
 static void PadPollerLatch(void);
-static void PumpOverlayEvents(bool *running, void (*key_down)(int key, int repeat)) {
+/* `mouse`: a title panel's mouse handler (motion, buttons, wheel); NULL
+ * drops mouse events, as the host's own panels always have. */
+static void PumpOverlayEventsEx(bool *running, void (*key_down)(int key, int repeat),
+                                void (*mouse)(const SDL_Event *event)) {
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
     if (HandleDeviceEvent(&event))
@@ -3010,6 +3014,12 @@ static void PumpOverlayEvents(bool *running, void (*key_down)(int key, int repea
       break;
     case SDL_KEYUP:
       HandleInput(SNESRECOMP_SDL_EVENT_KEY(event), SNESRECOMP_SDL_EVENT_MOD(event), false);
+      break;
+    case SDL_MOUSEMOTION:
+    case SDL_MOUSEBUTTONDOWN:
+    case SDL_MOUSEBUTTONUP:
+    case SDL_MOUSEWHEEL:
+      if (mouse) mouse(&event);
       break;
     default:
       break;
@@ -3025,6 +3035,9 @@ static void PumpOverlayEvents(bool *running, void (*key_down)(int key, int repea
    * got no keyboard buttons at all. Only controls: slot/reset hotkeys must not
    * change the guest behind a modal panel. */
   PollLocalControls(snesrecomp_sdl_get_keyboard_state());
+}
+static void PumpOverlayEvents(bool *running, void (*key_down)(int key, int repeat)) {
+  PumpOverlayEventsEx(running, key_down, NULL);
 }
 
 /* True when `key` is the physical key keybinds.ini gives one of player 1's
@@ -3573,13 +3586,28 @@ static const char *g_raster_inspector_dump;
 /* The in-game settings' scripted check: write the next composited frame
  * here (RunSettingsMenuLoop sets it for one presentation). */
 static const char *g_settings_dump;
+/* A title panel's (snes_overlay_panel.h): SNESRECOMP_PANEL_DUMP's next
+ * picture, set by the panel script's P for one presentation. */
+static const char *g_panel_dump;
+/* Where the last presentation put the title panel, for mapping the
+ * pointer onto it: the frozen draw buffer's size and the panel's
+ * rectangle in it. */
+static struct {
+  int valid, draw_w, draw_h, rx, ry, rw, rh, pw, ph;
+} g_panel_geom;
 
 static void PresentFrozenWithOverlay(void) {
   const uint32_t *panel = NULL;
   int pw = 0, ph = 0;
   int is_menu = (snes_settings_menu_overlay_image(&panel, &pw, &ph) && panel) ||
                 (snes_savestate_menu_overlay_image(&panel, &pw, &ph) && panel);
-  if (!is_menu && !(snes_rewind_overlay_image(&panel, &pw, &ph) && panel))
+  /* A title panel (snes_overlay_panel.h) is placed like the host's menus:
+   * fitted and centred. Only one panel is ever up. */
+  const SnesOverlayPanel *title_panel = is_menu ? NULL : snes_overlay_panel_current();
+  if (title_panel) {
+    is_menu = title_panel->image(&panel, &pw, &ph) && panel && pw > 0 && ph > 0;
+    if (!is_menu) panel = NULL;
+  } else if (!is_menu && !(snes_rewind_overlay_image(&panel, &pw, &ph) && panel))
     panel = NULL;
   const char *inspector_dump = NULL;
 #if SNESRECOMP_TRACE
@@ -3627,11 +3655,21 @@ static void PresentFrozenWithOverlay(void) {
    * settings menu shows behind the panel at once. */
   snes_color_lut_map_rect(pixel_buffer, (size_t)pitch, draw_w, draw_h);
 
+  g_panel_geom.valid = 0;
   if (panel) {
     if (is_menu) {
       /* EndDraw applies SNES pixel-aspect correction to this buffer. Keep
        * the menu's stock proportions before that presentation step. */
       snes_ovl_blit_panel(pixel_buffer, pitch, draw_w, draw_h, panel, pw, ph);
+      if (title_panel &&
+          snes_ovl_fit_rect(draw_w, draw_h, pw, ph, &g_panel_geom.rx, &g_panel_geom.ry,
+                            &g_panel_geom.rw, &g_panel_geom.rh)) {
+        g_panel_geom.valid = 1;
+        g_panel_geom.draw_w = draw_w;
+        g_panel_geom.draw_h = draw_h;
+        g_panel_geom.pw = pw;
+        g_panel_geom.ph = ph;
+      }
     } else {
       /* Full width, anchored to the bottom, at the strip's own height when
        * it fits (1:1 on the stock field, so its text stays crisp), else
@@ -3660,6 +3698,10 @@ static void PresentFrozenWithOverlay(void) {
       dump = g_settings_dump;
       inspector_dump = g_settings_dump;   /* every request, not only the first */
     }
+    if (title_panel) {   /* its own variable only, never OVERLAY_DUMP */
+      dump = g_panel_dump;
+      inspector_dump = g_panel_dump;
+    }
     if (dump && (inspector_dump || !*dumped) && panel) {
       FILE *f = fopen(dump, "wb");
       if (f) {
@@ -3675,6 +3717,7 @@ static void PresentFrozenWithOverlay(void) {
         if (!inspector_dump) *dumped = 1;
         fprintf(stderr, "[overlay_dump] wrote %s (%dx%d, %s)\n", dump, draw_w, draw_h,
                 snes_settings_menu_is_open() ? "settings menu"
+                : title_panel ? (title_panel->name ? title_panel->name : "title panel")
                 : inspector_dump ? "raster inspector" : is_menu ? "save-state browser" : "rewind filmstrip");
       }
     }
@@ -3799,25 +3842,53 @@ static void SettingsKeyDown(int key, int repeat) {
   snes_settings_menu_handle_key(key, repeat);
 }
 
-/* SNESRECOMP_SETTINGS_SCRIPT="D,D,R,A,P,B": pad presses for a headless
- * check, one every six pumps: U D L R A B; P writes the next frame to
- * SNESRECOMP_SETTINGS_DUMP-<n>.ppm (n from 0); W waits a step. A scripted
- * run whose script ends with the menu still open closes it, so a headless
- * run cannot hang in the modal loop. */
-static uint32_t SettingsScriptStep(bool *script_done) {
-  static const char *script = (const char *)1;
-  static unsigned pump, pictures;
-  static char dump_path[1024];
-  if (script == (const char *)1) script = HostGetenv("SETTINGS_SCRIPT");
+/* A modal panel's scripted check: pad presses for a headless run, one
+ * every six pumps: U D L R A B; P writes the next frame to <dump>-<n>.ppm
+ * (n from 0); W waits a step. A title panel's script (mouse_keys) also
+ * takes C<x>:<y>, a left click at panel pixel x,y, and K<keycode>, a key
+ * press (27 = Escape). The settings menu's SNESRECOMP_SETTINGS_SCRIPT /
+ * _DUMP and the title panels' SNESRECOMP_PANEL_SCRIPT / _DUMP each keep
+ * their own position, and run on across openings. */
+typedef struct PanelScript {
+  bool mouse_keys;
+  bool read;                   /* script and dump_prefix read from the env */
+  const char *script, *dump_prefix;
+  unsigned pump, pictures;
+  char dump_path[1024];
+} PanelScript;
+
+typedef struct PanelScriptExtra {
+  int click, click_x, click_y;
+  int key;                     /* 0: none */
+} PanelScriptExtra;
+
+static uint32_t PanelScriptStep(PanelScript *s, bool *script_done, const char **dump,
+                                PanelScriptExtra *extra) {
+  const char *script = s->script;
   *script_done = script && !*script;
-  if (!script || !*script || (++pump % 6) != 3) return 0;
+  if (!script || !*script || (++s->pump % 6) != 3) return 0;
   const char c = *script++;
+  if (s->mouse_keys && (c == 'C' || c == 'K')) {
+    char *end = NULL;
+    const long a = strtol(script, &end, 10);
+    long b = 0;
+    if (c == 'C' && end && *end == ':') b = strtol(end + 1, &end, 10);
+    script = end ? end : script;
+    if (extra && c == 'C') {
+      extra->click = 1;
+      extra->click_x = (int)a;
+      extra->click_y = (int)b;
+    } else if (extra) {
+      extra->key = (int)a;
+    }
+  }
   if (*script == ',') script++;
+  s->script = script;
   if (c == 'P') {
-    const char *prefix = HostGetenv("SETTINGS_DUMP");
+    const char *prefix = s->dump_prefix;
     if (prefix) {
-      snprintf(dump_path, sizeof(dump_path), "%s-%u.ppm", prefix, pictures++);
-      g_settings_dump = dump_path;
+      snprintf(s->dump_path, sizeof(s->dump_path), "%s-%u.ppm", prefix, s->pictures++);
+      *dump = s->dump_path;
     }
     return 0;
   }
@@ -3825,20 +3896,41 @@ static uint32_t SettingsScriptStep(bool *script_done) {
          c == 'R' ? SNES_PAD_RIGHT : c == 'A' ? SNES_PAD_A : c == 'B' ? SNES_PAD_B : 0;
 }
 
-static void RunSettingsMenuLoop(bool *running) {
+/* One modal panel loop for the settings menu and the title panels: the
+ * guest stays frozen (no frame runs, the game's draw is never called), the
+ * audio device pauses unless keep_audio asks for host streams, key presses
+ * go to the panel and never through HandleInput, and buttons held at the
+ * close are masked from the guest until released. */
+typedef struct ModalPanelLoop {
+  int (*is_open)(void);
+  void (*close)(void);
+  void (*key_down)(int key, int repeat);
+  void (*mouse)(const SDL_Event *event);     /* NULL: mouse events dropped */
+  void (*poll_nav)(uint32_t inputs, uint32_t ticks_ms);
+  int (*keep_audio)(void);                   /* NULL: the device pauses */
+  PadGesture *gesture;                       /* pressed again: closes */
+  PanelScript *script;
+  const char **dump;                         /* the script's P target */
+  void (*script_extra)(const PanelScriptExtra *extra);
+  const char *script_left_open;              /* log line: script ended, open */
+  void (*modal_off)(void);                   /* right after the modal flag drops */
+} ModalPanelLoop;
+
+typedef struct ModalPanelRun {
+  unsigned frames, host_audio_blocks;
+} ModalPanelRun;
+
+static ModalPanelRun RunModalPanelLoop(bool *running, const ModalPanelLoop *l) {
   unsigned frames = 0, after_script = 0;
-  host_report_breadcrumb("settings menu OPEN - guest frozen until it closes "
-                         "(pad B, or Escape on the keyboard)");
   SetOverlayModal(true);
-  /* settings_menu_audio: the device keeps running for host streams. Asked
-   * on every pump, so a title can start (or stop) it from a menu item. */
-  bool host_audio = g_game->settings_menu_audio && g_game->settings_menu_audio();
+  /* keep_audio: the device keeps running for host streams. Asked on every
+   * pump, so a title can start (or stop) it from inside the panel. */
+  bool host_audio = l->keep_audio && l->keep_audio();
   unsigned host_audio_blocks = 0;
   if (host_audio) SetHostOnlyAudio(true);
   else SetAudioPaused(true);
-  while (snes_settings_menu_is_open() && *running) {
-    const bool want_audio =
-        g_game->settings_menu_audio && g_game->settings_menu_audio();
+  while (l->is_open() && *running) {
+    const bool want_audio = l->keep_audio && l->keep_audio();
     if (want_audio != host_audio) {
       host_audio = want_audio;
       if (host_audio) SetHostOnlyAudio(true);
@@ -3847,48 +3939,274 @@ static void RunSettingsMenuLoop(bool *running) {
         SetAudioPaused(true);
       }
     }
-    PumpOverlayEvents(running, &SettingsKeyDown);
+    PumpOverlayEventsEx(running, l->key_down, l->mouse);
     SnesRa_Idle();
     if (!*running) {
-      snes_settings_menu_close();
+      l->close();
       break;
     }
     /* The opening gesture, pressed again, closes it. */
-    if (PadGesturePressed(&g_settings_gesture)) {
-      snes_settings_menu_close();
+    if (l->gesture && PadGesturePressed(l->gesture)) {
+      l->close();
       break;
     }
     bool script_done = false;
-    const uint32_t scripted = SettingsScriptStep(&script_done);
+    PanelScriptExtra extra = {0};
+    const uint32_t scripted = PanelScriptStep(l->script, &script_done, l->dump, &extra);
     if (script_done && ++after_script > 60) {
-      fprintf(stderr, "[settings] script finished with the menu open; closing it\n");
-      snes_settings_menu_close();
+      fprintf(stderr, "%s\n", l->script_left_open);
+      l->close();
       break;
     }
-    snes_settings_menu_poll_nav(OverlayNavInputs() | scripted, SDL_GetTicks());
-    if (!snes_settings_menu_is_open()) break;
+    if (l->script_extra && (extra.click || extra.key)) l->script_extra(&extra);
+    l->poll_nav(OverlayNavInputs() | scripted, SDL_GetTicks());
+    if (!l->is_open()) break;
     PresentFrozenWithOverlay();
-    g_settings_dump = NULL;
+    *l->dump = NULL;
     SDL_Delay(8);
     frames++;
   }
-  g_settings_dump = NULL;
+  *l->dump = NULL;
   SetOverlayModal(false);
-  if (snes_settings_menu_take_dirty()) {
-    g_config_dirty = true;
-    if (g_active_config_file) WriteConfigFile(g_active_config_file);
-  }
+  if (l->modal_off) l->modal_off();
   /* Host-only audio queued nothing stale from the guest: keep it queued so
    * the streams run on without a gap. Otherwise drop stale guest audio. */
   if (host_audio) host_audio_blocks += SetHostOnlyAudio(false);
   else ResetAudioTimeline();
   SetAudioPaused(g_paused);
   OverlayNoteClosed();
+  return (ModalPanelRun){ frames, host_audio_blocks };
+}
+
+/* SNESRECOMP_SETTINGS_SCRIPT="D,D,R,A,P,B": pad presses for a headless
+ * check (PanelScriptStep); P writes SNESRECOMP_SETTINGS_DUMP-<n>.ppm. A
+ * scripted run whose script ends with the menu still open closes it, so a
+ * headless run cannot hang in the modal loop. */
+static PanelScript g_settings_script;
+
+static int SettingsMenuKeepAudio(void) {
+  return g_game->settings_menu_audio && g_game->settings_menu_audio();
+}
+static void SettingsMenuPersist(void) {
+  if (snes_settings_menu_take_dirty()) {
+    g_config_dirty = true;
+    if (g_active_config_file) WriteConfigFile(g_active_config_file);
+  }
+}
+
+static void RunSettingsMenuLoop(bool *running) {
+  host_report_breadcrumb("settings menu OPEN - guest frozen until it closes "
+                         "(pad B, or Escape on the keyboard)");
+  if (!g_settings_script.read) {
+    g_settings_script.read = true;
+    /* SNESRECOMP_SETTINGS_SCRIPT="D,D,R,A,P,B": pad presses for a headless
+     * check of the settings menu, one every six pumps (PanelScriptStep). */
+    g_settings_script.script = HostGetenv("SETTINGS_SCRIPT");
+    /* SNESRECOMP_SETTINGS_DUMP=<prefix>: the settings script's P writes the
+     * next presented frame to <prefix>-<n>.ppm (n from 0). */
+    g_settings_script.dump_prefix = HostGetenv("SETTINGS_DUMP");
+  }
+  const ModalPanelLoop loop = {
+    .is_open = snes_settings_menu_is_open,
+    .close = snes_settings_menu_close,
+    .key_down = SettingsKeyDown,
+    .poll_nav = snes_settings_menu_poll_nav,
+    .keep_audio = SettingsMenuKeepAudio,
+    .gesture = &g_settings_gesture,
+    .script = &g_settings_script,
+    .dump = &g_settings_dump,
+    .script_left_open = "[settings] script finished with the menu open; closing it",
+    .modal_off = SettingsMenuPersist,
+  };
+  const ModalPanelRun run = RunModalPanelLoop(running, &loop);
   if (g_game->settings_menu_audio)
     host_report_breadcrumb("settings menu CLOSED after %u pumps - guest resuming "
-                           "(%u host-only audio blocks)", frames, host_audio_blocks);
+                           "(%u host-only audio blocks)", run.frames, run.host_audio_blocks);
   else
-    host_report_breadcrumb("settings menu CLOSED after %u pumps - guest resuming", frames);
+    host_report_breadcrumb("settings menu CLOSED after %u pumps - guest resuming", run.frames);
+}
+
+/* ---- title panels (snes_overlay_panel.h) ----------------------------------
+ * The settings menu's loop with the title's callbacks. SNESRECOMP_PANEL_SCRIPT
+ * drives it headless (PanelScriptStep, plus C<x>:<y> clicks and K<keycode>
+ * keys); its P writes SNESRECOMP_PANEL_DUMP-<n>.ppm. */
+static PanelScript g_panel_script = { .mouse_keys = true };
+
+static void TitlePanelClose(void) {
+  snes_overlay_panel_close(snes_overlay_panel_active());
+}
+static int TitlePanelKeepAudio(void) {
+  const SnesOverlayPanel *p = snes_overlay_panel_current();
+  return p && p->keep_audio && p->keep_audio();
+}
+static void TitlePanelKeyDown(int key, int repeat) {
+  /* A key that is one of player 1's SNES buttons already reaches the panel
+   * through the pad word. */
+  if (KeyIsPadControl(key)) return;
+  const SnesOverlayPanel *p = snes_overlay_panel_current();
+  if (p && p->handle_key) p->handle_key(key, repeat);
+  else if (!repeat && (key == (int)SDLK_ESCAPE || key == (int)SDLK_BACKSPACE))
+    TitlePanelClose();   /* a panel with no keyboard handler still closes */
+}
+static void TitlePanelPollNav(uint32_t inputs, uint32_t ticks_ms) {
+  static uint32_t previous;
+  const SnesOverlayPanel *p = snes_overlay_panel_current();
+  if (p && p->poll_nav) p->poll_nav(inputs, ticks_ms);
+  else if ((inputs & ~previous) & SNES_PAD_B)
+    TitlePanelClose();   /* a panel with no pad handler still closes on B */
+  previous = inputs;
+}
+
+/* The pointer, in window coordinates, onto the panel image of the last
+ * presentation and onto the field. */
+static void TitlePanelMapPointer(float wx, float wy, SnesOverlayMouse *m) {
+  m->field_x = m->field_y = -1;
+  if (!snesrecomp_desktop_pointer_to_field(wx, wy, &m->field_x, &m->field_y))
+    m->field_x = m->field_y = -1;
+  SnesPresentedViewport v;
+  int ww = 0, wh = 0, bx = 0, by = 0;
+  if (!g_window || !g_panel_geom.valid || !PresentedViewport(&v)) return;
+  SDL_GetWindowSize(g_window, &ww, &wh);
+  if (SnesPointerMapToField(&v, ww, wh, wx, wy, g_panel_geom.draw_w, g_panel_geom.draw_h,
+                            &bx, &by))
+    m->inside = snes_overlay_panel_map_point(g_panel_geom.rx, g_panel_geom.ry,
+                                             g_panel_geom.rw, g_panel_geom.rh,
+                                             g_panel_geom.pw, g_panel_geom.ph,
+                                             bx, by, &m->x, &m->y);
+}
+
+static uint32_t g_panel_mouse_buttons;
+static void TitlePanelMouse(const SDL_Event *event) {
+  const SnesOverlayPanel *p = snes_overlay_panel_current();
+  if (!p || !p->handle_mouse || !g_window) return;
+  const uint32_t window = SDL_GetWindowID(g_window);
+  SnesOverlayMouse m = {0};
+  float wx = 0.0f, wy = 0.0f;
+  switch (event->type) {
+  case SDL_MOUSEMOTION:
+    if (event->motion.windowID != window) return;
+    m.event = kSnesOverlayMouse_Move;
+    wx = (float)event->motion.x; wy = (float)event->motion.y;
+    break;
+  case SDL_MOUSEBUTTONDOWN:
+  case SDL_MOUSEBUTTONUP:
+    if (event->button.windowID != window || event->button.button < 1 ||
+        event->button.button > 32) return;
+    m.event = event->type == SDL_MOUSEBUTTONDOWN ? kSnesOverlayMouse_Down : kSnesOverlayMouse_Up;
+    m.button = event->button.button;
+    m.clicks = event->button.clicks;
+    if (m.event == kSnesOverlayMouse_Down) g_panel_mouse_buttons |= 1u << (m.button - 1);
+    else g_panel_mouse_buttons &= ~(1u << (m.button - 1));
+    wx = (float)event->button.x; wy = (float)event->button.y;
+    break;
+  case SDL_MOUSEWHEEL: {
+    if (event->wheel.windowID != window) return;
+    m.event = kSnesOverlayMouse_Wheel;
+    const int flip = event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
+    m.wheel_x = (int)event->wheel.x * flip;
+    m.wheel_y = (int)event->wheel.y * flip;
+    if (!m.wheel_x && !m.wheel_y) return;
+#if SNESRECOMP_SDL3
+    SDL_GetMouseState(&wx, &wy);
+#else
+    int ix = 0, iy = 0;
+    SDL_GetMouseState(&ix, &iy);
+    wx = (float)ix; wy = (float)iy;
+#endif
+    break;
+  }
+  default:
+    return;
+  }
+  m.buttons = g_panel_mouse_buttons;
+  TitlePanelMapPointer(wx, wy, &m);
+  p->handle_mouse(&m);
+}
+
+/* C<x>:<y> and K<keycode> from SNESRECOMP_PANEL_SCRIPT. A click is a left
+ * press and release at that panel pixel, as a real one maps. */
+static void TitlePanelScriptExtra(const PanelScriptExtra *extra) {
+  const SnesOverlayPanel *p = snes_overlay_panel_current();
+  if (!p) return;
+  if (extra->key && p->handle_key) p->handle_key(extra->key, 0);
+  else if (extra->key == (int)SDLK_ESCAPE) TitlePanelClose();
+  if (!extra->click || !p->handle_mouse) return;
+  SnesOverlayMouse m = { .event = kSnesOverlayMouse_Down, .inside = 1,
+                         .x = extra->click_x, .y = extra->click_y,
+                         .field_x = -1, .field_y = -1, .button = 1, .buttons = 1,
+                         .clicks = 1 };
+  if (g_panel_geom.valid && g_panel_geom.pw > 0 && g_panel_geom.ph > 0) {
+    const int bx = g_panel_geom.rx + extra->click_x * g_panel_geom.rw / g_panel_geom.pw;
+    const int by = g_panel_geom.ry + extra->click_y * g_panel_geom.rh / g_panel_geom.ph;
+    m.field_x = bx * snesrecomp_desktop_frame_width() / g_panel_geom.draw_w;
+    m.field_y = by * snesrecomp_desktop_frame_height() / g_panel_geom.draw_h;
+  }
+  p->handle_mouse(&m);
+  m.event = kSnesOverlayMouse_Up;
+  m.buttons = 0;
+  p->handle_mouse(&m);
+}
+
+static void RunTitlePanelLoop(bool *running) {
+  const SnesOverlayPanel *p = snes_overlay_panel_current();
+  const char *name = p && p->name ? p->name : "title panel";
+  host_report_breadcrumb("panel '%s' OPEN - guest frozen until it closes", name);
+  if (!g_panel_script.read) {
+    g_panel_script.read = true;
+    /* SNESRECOMP_PANEL_SCRIPT="W,P,D,A,C100:200,P,K27": a headless check of
+     * a title panel (snes_overlay_panel.h), one step every six pumps:
+     * U D L R A B pad presses, W waits, P dumps, C<x>:<y> clicks at a panel
+     * pixel, K<keycode> presses a key. */
+    g_panel_script.script = HostGetenv("PANEL_SCRIPT");
+    /* SNESRECOMP_PANEL_DUMP=<prefix>: the panel script's P writes the next
+     * presented frame to <prefix>-<n>.ppm (n from 0). */
+    g_panel_script.dump_prefix = HostGetenv("PANEL_DUMP");
+  }
+  g_panel_mouse_buttons = 0;
+  g_panel_geom.valid = 0;
+  const ModalPanelLoop loop = {
+    .is_open = snes_overlay_panel_is_up,
+    .close = TitlePanelClose,
+    .key_down = TitlePanelKeyDown,
+    .mouse = TitlePanelMouse,
+    .poll_nav = TitlePanelPollNav,
+    .keep_audio = TitlePanelKeepAudio,
+    .script = &g_panel_script,
+    .dump = &g_panel_dump,
+    .script_extra = TitlePanelScriptExtra,
+    .script_left_open = "[panel] script finished with the panel open; closing it",
+  };
+  const ModalPanelRun run = RunModalPanelLoop(running, &loop);
+  snes_overlay_panel_end();
+  g_panel_geom.valid = 0;
+  host_report_breadcrumb("panel '%s' CLOSED after %u pumps - guest resuming "
+                         "(%u host-only audio blocks)", name, run.frames,
+                         run.host_audio_blocks);
+}
+
+/* The main loop's title-panel request: a pending snes_overlay_panel_open or
+ * a panel's open_requested. True when a panel opened and ran to its close;
+ * the caller then skips the frame. Refused (the panel's close() runs) in
+ * netplay and while another host panel is up. */
+static bool RunPanelRequest(bool *running) {
+  if (!snes_overlay_panel_count()) return false;
+  const int id = snes_overlay_panel_take_request();
+  if (id < 0) return false;
+  if (snes_rewind_is_open() || snes_savestate_menu_is_open() ||
+      snes_settings_menu_is_open()) {
+    snes_overlay_panel_refuse(id);
+    return false;
+  }
+  if (g_netplay_session) {
+    /* A frozen guest would stall the match. */
+    snes_osd_push("Not available during netplay", 3000);
+    snes_overlay_panel_refuse(id);
+    return false;
+  }
+  snes_overlay_panel_begin(id);
+  RunTitlePanelLoop(running);
+  GameReset();
+  return true;
 }
 
 /* The main loop's settings request: [KeyMap] SettingsMenu, the pad gesture,
@@ -7871,6 +8189,14 @@ error_reading:;
     if (RunSettingsRequest(&running, frameCtr)) {
       if (!running) {
         exit_reason = "quit while the settings menu was open";
+        break;
+      }
+      continue;   /* guest was frozen: no frame to run or present */
+    }
+    /* A title panel (snes_overlay_panel.h); nothing at all without one. */
+    if (RunPanelRequest(&running)) {
+      if (!running) {
+        exit_reason = "quit while a title panel was open";
         break;
       }
       continue;   /* guest was frozen: no frame to run or present */

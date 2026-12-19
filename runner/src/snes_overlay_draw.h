@@ -56,6 +56,11 @@
 void snes_ovl_blit_panel(uint8_t *dst, int pitch, int dst_w, int dst_h,
                          const uint32_t *panel, int panel_w, int panel_h);
 
+/* The rectangle snes_ovl_blit_panel fits a panel into (destination
+ * pixels). Returns 0 for a degenerate size. */
+int snes_ovl_fit_rect(int dst_w, int dst_h, int panel_w, int panel_h,
+                      int *rx, int *ry, int *rw, int *rh);
+
 /* The same, into an explicit destination rectangle.
  *
  * The two overlays want different placements, and centring both is wrong:

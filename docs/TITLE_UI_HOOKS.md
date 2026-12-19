@@ -1,9 +1,9 @@
-# Title UI hooks: pointer, synthesized input, state loads, colour filter
+# Title UI hooks: pointer, synthesized input, state loads, colour filter, panels
 
 Small, opt-in desktop-host facilities for a title that adds its own
-interface on top of the game (mouse in menus, accessibility filters). Every
-one is off unless the title or the player turns it on, and none of them
-touches guest state except through the recorded input word.
+interface on top of the game (mouse in menus, accessibility filters, its own
+pause panels). Every one is off unless the title or the player turns it on,
+and none of them touches guest state except through the recorded input word.
 
 ## Pointer to field
 
@@ -155,3 +155,85 @@ Selection, in the order the host applies it (a later step wins):
 
 `SNESRECOMP_SCREEN=crt|composite|trinitron` selects a screen model the same
 way; it now takes effect in the desktop host too.
+
+## Modal panels
+
+```c
+#include "snes_overlay_panel.h"
+int  snes_overlay_panel_register(const SnesOverlayPanel *panel); /* id or -1 */
+void snes_overlay_panel_open(int id);
+void snes_overlay_panel_close(int id);
+int  snes_overlay_panel_active(void);                             /* id or -1 */
+```
+
+A title's own full-screen panel over the frozen game (a field guide, a help
+page, a map), run by the host with the settings menu's own loop: the guest
+is frozen (no frame runs and the game's draw is never called), the audio
+device pauses, key presses go to the panel and never through the game's
+hotkeys, buttons still held when it closes are masked from the guest until
+released, and a netplay session refuses it with a toast. The title owns the
+pixels and the input handling; the host owns the loop.
+
+```c
+static uint32_t s_px[512 * 448];
+static int s_open;
+static int guide_requested(void) { return (s_open = GuideHotkeyPressed()); }
+static int guide_is_open(void)   { return s_open; }
+static void guide_close(void)    { s_open = 0; }
+static void guide_nav(uint32_t pad, uint32_t ms) { /* SNES_PAD_* edges; B: s_open = 0 */ }
+static void guide_key(int key, int repeat)        { if (key == SDLK_ESCAPE) s_open = 0; }
+static void guide_mouse(const SnesOverlayMouse *m) { /* m->x, m->y: panel pixels */ }
+static int guide_image(const uint32_t **px, int *w, int *h) {
+  snes_ovl_fill_rect(s_px, 512, 448, 0, 0, 512, 448, 0xF00F1118u);
+  snes_ovl_draw_text(s_px, 512, 448, 20, 12, "FIELD GUIDE", 0xFFFFD24Du, 2);
+  *px = s_px; *w = 512; *h = 448;
+  return 1;
+}
+void GuideOnMachineReady(void) {
+  snes_overlay_panel_register(&(SnesOverlayPanel){
+      .name = "field guide", .open_requested = guide_requested,
+      .is_open = guide_is_open, .close = guide_close, .poll_nav = guide_nav,
+      .handle_key = guide_key, .handle_mouse = guide_mouse, .image = guide_image});
+}
+```
+
+The descriptor is copied; keep its strings alive. Every field but `image` is
+optional:
+
+| Field | Called | Notes |
+|---|---|---|
+| `open_requested()` | once per main-loop iteration while no panel is up | nonzero opens it now; edge-detect your hotkey here. Every panel is asked each iteration; the first that asks wins. |
+| `is_open()` | every pump while up | zero closes it. NULL: open until `snes_overlay_panel_close` or the host closes it. |
+| `close()` | once each time the panel leaves the screen, whatever closed it; and when an open request is refused | NULL: nothing. |
+| `poll_nav(pad, ms)` | every pump | player 1's word (`SNES_PAD_*`) and a millisecond tick, as `snes_settings_menu_poll_nav` gets them; edge-detect and repeat yourself (`SNES_OVL_REPEAT_DELAY` / `_RATE`). NULL: B closes. |
+| `handle_key(key, repeat)` | per key press | SDL keycode; keys that are player 1's pad buttons arrive only through `poll_nav`. NULL: Escape or Backspace closes. |
+| `handle_mouse(m)` | per motion, button and wheel event over the window | `m->x`, `m->y` in panel pixels (valid when `m->inside`), `m->field_x/y` from `snesrecomp_desktop_pointer_to_field` (-1 over the bars), `button`, `buttons` held, `clicks`, `wheel_x/y` steps. NULL: mouse events are dropped, as the host's own panels drop them. |
+| `image(px, w, h)` | every pump | ARGB8888, straight alpha, `w` pixels a row. Authored at twice the logical field (512x448 over 256x224) it lands 1:1; any size is fitted and centred, like the settings menu. Return 0 to show only the frozen game this pump. |
+| `keep_audio()` | when it opens and every pump | the panel's `settings_menu_audio`: nonzero keeps the device running for host streams only (`mod_audio.h`), the guest's own audio stays frozen. NULL: the device pauses. |
+
+`snes_overlay_panel_open(id)` opens a panel from anywhere else (a settings
+menu action, say); it is taken at the next main-loop iteration, before any
+`open_requested`. `snes_overlay_panel_close(id)` closes it at the next pump,
+also from inside its own callbacks. The OS pointer shows while a panel is up,
+whatever the pointer mode. The panel's mapping onto the window is the one the
+last presentation used, so it follows the window size, the pixel shape,
+integer scaling and widescreen columns.
+
+Headless checks, the settings menu's grammar (`SNESRECOMP_SETTINGS_SCRIPT`)
+with mouse and keys added:
+
+- `SNESRECOMP_PANEL_SCRIPT="W,P,D,A,P,C100:200,P,K27"`: one step every six
+  pumps. `U D L R A B` press a pad button, `W` waits, `P` writes the next
+  presented frame to `SNESRECOMP_PANEL_DUMP-<n>.ppm` (n from 0), `C<x>:<y>`
+  is a left click at that panel pixel (press and release through
+  `handle_mouse`), `K<keycode>` a key press through `handle_key` (27 is
+  Escape). A script that ends with the panel still open closes it 60 pumps
+  later, so a headless run cannot hang. The script runs on across openings.
+- `SNESRECOMP_PANEL_DUMP=<prefix>`: where `P` writes. The picture is the
+  frozen game at twice the field with the panel and OSD over it, as the
+  presenter receives it (512x448 on the stock field).
+
+The panels are run by `RunModalPanelLoop` in `desktop/host_main.c`, which the
+settings menu uses too; its scripted dumps and behaviour are unchanged.
+`tests/host/overlay_panel_test.c` covers the request, refusal and close
+contract and the pointer mapping onto a fitted panel.

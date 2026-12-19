@@ -52,6 +52,13 @@ echo "=== window-to-field pointer mapping (no SDL) ==="
     "$ROOT/tests/host/pointer_map_test.c" -o "$OUT/pointer_map_test"
 "$OUT/pointer_map_test"
 
+echo "=== title-registered modal panels (no SDL) ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" \
+    "$ROOT/tests/host/overlay_panel_test.c" "$ROOT/runner/src/snes_overlay_panel.c" \
+    "$ROOT/runner/src/snes_overlay_draw.c" -o "$OUT/overlay_panel_test"
+"$OUT/overlay_panel_test"
+
 echo "=== present-time colour LUT: vision filters, none is identity ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src/snes" \

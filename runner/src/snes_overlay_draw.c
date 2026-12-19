@@ -132,8 +132,18 @@ void snes_ovl_draw_button(uint32_t *dst, int stride, int h_max,
 void snes_ovl_blit_panel(uint8_t *dst, int pitch, int dst_w, int dst_h,
                          const uint32_t *panel, int panel_w, int panel_h)
 {
-    if (panel_w <= 0 || panel_h <= 0 || dst_w <= 0 || dst_h <= 0)
+    int rx, ry, rw, rh;
+    if (!snes_ovl_fit_rect(dst_w, dst_h, panel_w, panel_h, &rx, &ry, &rw, &rh))
         return;
+    snes_ovl_blit_panel_rect(dst, pitch, dst_w, dst_h, panel, panel_w, panel_h,
+                             rx, ry, rw, rh);
+}
+
+int snes_ovl_fit_rect(int dst_w, int dst_h, int panel_w, int panel_h,
+                      int *rx, int *ry, int *rw, int *rh)
+{
+    if (panel_w <= 0 || panel_h <= 0 || dst_w <= 0 || dst_h <= 0)
+        return 0;
     /* Largest whole-pixel fit, then centre what is left over. */
     int out_w = dst_w * panel_h < dst_h * panel_w ? dst_w : dst_h * panel_w / panel_h;
     int out_h = out_w * panel_h / panel_w;
@@ -141,9 +151,11 @@ void snes_ovl_blit_panel(uint8_t *dst, int pitch, int dst_w, int dst_h,
         out_h = dst_h;
         out_w = out_h * panel_w / panel_h;
     }
-    snes_ovl_blit_panel_rect(dst, pitch, dst_w, dst_h, panel, panel_w, panel_h,
-                             (dst_w - out_w) / 2, (dst_h - out_h) / 2,
-                             out_w, out_h);
+    *rx = (dst_w - out_w) / 2;
+    *ry = (dst_h - out_h) / 2;
+    *rw = out_w;
+    *rh = out_h;
+    return 1;
 }
 
 void snes_ovl_upscale_frame(uint8_t *dst, int pitch, int dst_w, int dst_h,
