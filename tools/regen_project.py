@@ -32,6 +32,8 @@ def main(argv=None):
         parser.add_argument(*aliases, type=lambda value: int(value, 0))
     parser.add_argument("--cfg-roots", action="store_true")
     parser.add_argument("--profile", "--profile-manifest", type=Path, action="append", default=[])
+    parser.add_argument("--reference-build", type=Path,
+                        help="seed analysis from a same-ROM SNESRecomp binary")
     parser.add_argument("--no-default-profiles", action="store_true")
     parser.add_argument("--strict-idempotent", action="store_true")
     parser.add_argument("--no-tests", action="store_true")
@@ -67,6 +69,7 @@ def main(argv=None):
                    emitter_options={key: getattr(args, key) for key in
                                     ("max_insns", "max_nodes", "bank_shard_threshold_kib", "bank_shard_pc_span")
                                     if getattr(args, key) is not None},
+                   reference_build=args.reference_build,
                    use_default_profiles=not args.no_default_profiles,
                    profile_manifests=[p if p.is_absolute() else project / p
                                       for p in args.profile],

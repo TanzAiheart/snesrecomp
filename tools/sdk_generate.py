@@ -63,6 +63,7 @@ def _generate(
     cfg_roots: bool = False,
     no_host_root_scan: bool = False,
     source_roots: Optional[Sequence[pathlib.Path]] = None,
+    reference_build: Optional[pathlib.Path] = None,
     profile_manifests: Optional[Sequence[pathlib.Path]] = None,
     historical_profile_manifests: Optional[Sequence[pathlib.Path]] = None,
     legacy_profile_rom_sha256: Optional[str] = None,
@@ -155,6 +156,8 @@ def _generate(
     # is never removed, and only hardware call landings or independently
     # declared function boundaries become roots. See
     # v2/program_emit.py:discover_profile_roots.
+    if reference_build is not None:
+        emit_args.extend(["--reference-build", str(reference_build.resolve())])
     for manifest in profile_manifests or ():
         emit_args.extend(
             ["--profile-manifest", str(pathlib.Path(manifest).resolve())])

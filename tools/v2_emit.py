@@ -20,6 +20,8 @@ sys.path.insert(0, str(REPO / "tools"))
 
 from snes65816 import (  # noqa: E402
     clear_reloc_regions,
+    is_rom_address,
+    rom_offset,
     detect_rom_mapping,
     load_rom,
     register_reloc_region,
@@ -193,12 +195,33 @@ def _install_ram_routines(rom: bytes, parsed):
     return bytes(buf), tuple(roots)
 
 
+def reference_roots(binary, digest, rom_size, declared):
+    """Recover exact entry modes from generated names, never executable code."""
+    if b"\0" + digest.encode("ascii") + b"\0" not in binary:
+        raise ValueError("reference build lacks the matching ROM SHA-256")
+    names = set(re.findall(
+        rb"(?<=\x00)bank_([0-9A-F]{2})_([0-9A-F]{4})_M([01])X([01])\x00",
+        binary))
+    if not names:
+        raise ValueError("reference build has no generated bank labels")
+    roots = set()
+    for bank_hex, address_hex, m, x in names:
+        bank, address = int(bank_hex, 16), int(address_hex, 16)
+        pc = bank << 16 | address
+        if (pc not in declared and is_rom_address(bank, address)
+                and rom_offset(bank, address) < rom_size):
+            roots.add(VariantKey(pc, int(m), int(x)))
+    return roots
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="manifest-driven LLE-first v2 generation")
     parser.add_argument("--rom", required=True)
     parser.add_argument("--cfg-dir", required=True)
     parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--reference-build", type=pathlib.Path,
+                        help="read bank labels from a same-ROM SNESRecomp binary")
     parser.add_argument("--source-root", action="append", default=[])
     parser.add_argument(
         "--profile-manifest", action="append", default=[],
@@ -379,8 +402,18 @@ def _generate(args, parser, cfg_dir, *, symbol_roots=()):
         # boundary in the exact LLE manifest, but only let the profile's
         # explicitly qualified targets reach AOT eligibility.
         parsed[0][2].force_lle.update(profile_force_lle)
+    candidates = set()
+    if args.reference_build:
+        if args.module_id != "main" or args.image_overlay:
+            parser.error("--reference-build requires the unmodified main image")
+        try:
+            candidates = reference_roots(args.reference_build.read_bytes(), rom_sha256_hex,
+                                         rom_image_size, declared_entry_pcs)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(f"reference build: {len(candidates)} candidate entry modes")
     additional_roots = tuple(sorted(
-        set(host_roots) | set(profile_roots) | set(ram_routine_roots) | set(symbol_roots)
+        candidates | set(host_roots) | set(profile_roots) | set(ram_routine_roots) | set(symbol_roots)
         | (set(discover_authority_roots(parsed)) if args.disassembly_entry_modes else set())))
 
     def generator_digest_for():
