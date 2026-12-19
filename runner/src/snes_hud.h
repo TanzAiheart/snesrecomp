@@ -89,6 +89,12 @@ int snes_hud_compose(uint32_t *canvas, int cw, int ch, SnesHudRect *dirty);
 void snes_hud_blit(uint8_t *dst, int pitch, int dst_w, int dst_h,
                    const uint32_t *canvas, int cw, int ch, const SnesHudRect *dirty);
 
+/* Keep `layer` (cw x ch, premultiplied, starts zeroed) equal to the canvas
+ * premultiplied, for a presenter's post-shader layer: rewrites the union of
+ * what the layer last held (`previous`) and what the canvas holds now
+ * (`now`), and nothing else. */
+void snes_hud_premultiply(const uint32_t *canvas, uint32_t *layer, int cw, int ch,
+                          const SnesHudRect *previous, const SnesHudRect *now);
 
 #ifdef __cplusplus
 }

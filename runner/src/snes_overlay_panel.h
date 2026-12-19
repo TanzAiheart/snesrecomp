@@ -82,6 +82,9 @@ typedef struct SnesOverlayPanel {
    * when it opens and on every pump; nonzero keeps the audio device running
    * for host streams only (mod_audio.h). NULL: the device pauses. */
   int (*keep_audio)(void);
+  /* Nonzero: on the OpenGL presenter the panel is drawn after the shader
+   * chain (docs/TITLE_UI_HOOKS.md, "Panels after the shader"). */
+  int after_shader;
 } SnesOverlayPanel;
 
 #define SNES_OVERLAY_PANEL_MAX 16

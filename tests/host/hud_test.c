@@ -123,11 +123,43 @@ static void test_blit_matches_panel_blit(void) {
   }
 }
 
+/* The post-shader layer copy: premultiplied, and cleared where the canvas
+ * no longer draws. */
+static void test_premultiply(void) {
+  static uint32_t canvas[CW * CH], layer[CW * CH];
+  memset(canvas, 0, sizeof(canvas));
+  memset(layer, 0, sizeof(layer));
+  snes_hud_clear();
+  for (int i = 0; i < 10 * 6; ++i) s_img[i] = 0x80FF8040u;
+  s_img[1] = 0xFF123456u;
+  s_anchor = kSnesHud_TopLeft;
+  s_show = 1;
+  snes_hud_register(image);
+  SnesHudRect dirty = { 0, 0, 0, 0 }, held = { 0, 0, 0, 0 };
+  assert(snes_hud_compose(canvas, CW, CH, &dirty));
+  snes_hud_premultiply(canvas, layer, CW, CH, &held, &dirty);
+  held = dirty;
+  const int at = SNES_HUD_MARGIN * CW + SNES_HUD_MARGIN;
+  assert(layer[at] == 0x80804020u);            /* 0xFF*0x80/255 = 0x80 ... */
+  assert(layer[at + 1] == 0xFF123456u);        /* opaque: unchanged */
+  assert(layer[0] == 0 && layer[at - 1] == 0);
+  /* Moved away: the old place is cleared in the layer too. */
+  s_anchor = kSnesHud_BottomRight;
+  assert(snes_hud_compose(canvas, CW, CH, &dirty));
+  snes_hud_premultiply(canvas, layer, CW, CH, &held, &dirty);
+  assert(layer[at] == 0 && layer[at + 1] == 0);
+  int n = 0;
+  for (int i = 0; i < CW * CH; ++i) n += layer[i] != 0;
+  assert(n == 60);
+  snes_hud_clear();
+}
+
 int main(void) {
   test_anchors();
   test_compose();
   test_alpha_over();
   test_blit_matches_panel_blit();
+  test_premultiply();
   puts("hud_test: ok");
   return 0;
 }

@@ -139,6 +139,42 @@ void snes_ovl_blit_panel(uint8_t *dst, int pitch, int dst_w, int dst_h,
                              rx, ry, rw, rh);
 }
 
+void snes_ovl_blit_panel_rect_layer(uint32_t *layer, int layer_w, int layer_h,
+                                    const uint32_t *panel, int panel_w, int panel_h,
+                                    int rx, int ry, int rw, int rh)
+{
+    if (!layer || !panel || layer_w <= 0 || layer_h <= 0 ||
+        panel_w <= 0 || panel_h <= 0 || rw <= 0 || rh <= 0)
+        return;
+    for (int y = 0; y < rh; y++) {
+        const int dy = ry + y;
+        if (dy < 0 || dy >= layer_h)
+            continue;
+        const uint32_t *src_row = panel + (size_t)(y * panel_h / rh) * panel_w;
+        uint32_t *dst_row = layer + (size_t)dy * (size_t)layer_w;
+        for (int x = 0; x < rw; x++) {
+            const int dx = rx + x;
+            if (dx < 0 || dx >= layer_w)
+                continue;
+            const uint32_t s = src_row[x * panel_w / rw];
+            const uint32_t a = s >> 24;
+            if (a == 0)
+                continue;
+            if (a == 0xFFu) {
+                dst_row[dx] = s;
+                continue;
+            }
+            /* Premultiply the panel pixel, then source-over the layer. */
+            const uint32_t d = dst_row[dx];
+            const uint32_t na = 255u - a;
+            uint32_t out = (a + ((d >> 24) * na) / 255u) << 24;
+            for (unsigned b = 0; b < 24; b += 8)
+                out |= ((((s >> b) & 0xFFu) * a) / 255u + (((d >> b) & 0xFFu) * na) / 255u) << b;
+            dst_row[dx] = out;
+        }
+    }
+}
+
 int snes_ovl_fit_rect(int dst_w, int dst_h, int panel_w, int panel_h,
                       int *rx, int *ry, int *rw, int *rh)
 {

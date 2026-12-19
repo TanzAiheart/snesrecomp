@@ -466,6 +466,15 @@ typedef struct SnesDesktopHostGame {
    * (draw_frame or the PPU field) and enlarge it by pixel repetition. */
   int (*draw_frame_scaled)(uint8_t *dst, size_t pitch, const uint8_t *field,
                            int frame_w, int frame_h, int scale, double alpha);
+
+  /* Nonzero: on the OpenGL presenter, host panels (settings, save states,
+   * rewind), title panels (snes_overlay_panel.h) and the title HUD
+   * (snes_hud.h) are drawn after the shader chain, nearest and unfiltered,
+   * over the frozen or live picture that still goes through it. Zero keeps
+   * them composited into the picture before the shader, as before; a title
+   * panel can still opt in alone (SnesOverlayPanel.after_shader). The SDL
+   * presenter always composites. docs/TITLE_UI_HOOKS.md. */
+  int ui_after_shader;
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

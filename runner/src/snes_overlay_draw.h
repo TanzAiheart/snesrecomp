@@ -72,6 +72,27 @@ void snes_ovl_blit_panel_rect(uint8_t *dst, int pitch, int dst_w, int dst_h,
                               const uint32_t *panel, int panel_w, int panel_h,
                               int rx, int ry, int rw, int rh);
 
+/* The same placement and sampling as snes_ovl_blit_panel_rect, over a
+ * transparent LAYER instead of a frame: the layer holds PREMULTIPLIED ARGB
+ * (zero = clear), and the result stays premultiplied with its coverage in
+ * alpha, for a presenter that draws the layer after its shader chain
+ * (RendererFuncs.SetOverlay). The panel is straight alpha, as always. */
+void snes_ovl_blit_panel_rect_layer(uint32_t *layer, int layer_w, int layer_h,
+                                    const uint32_t *panel, int panel_w, int panel_h,
+                                    int rx, int ry, int rw, int rh);
+
+/* `layer` (premultiplied) over an opaque ARGB pixel. */
+static inline uint32_t snes_ovl_layer_over(uint32_t layer, uint32_t opaque)
+{
+    const uint32_t na = 255u - (layer >> 24);
+    uint32_t out = 0xFF000000u;
+    for (unsigned b = 0; b < 24; b += 8) {
+        uint32_t c = ((layer >> b) & 0xFFu) + (((opaque >> b) & 0xFFu) * na) / 255u;
+        out |= (c > 255u ? 255u : c) << b;
+    }
+    return out;
+}
+
 /* Nearest-neighbour upscale of an ARGB frame into a larger buffer.
  *
  * A host that freezes the guest to show an overlay still has to present

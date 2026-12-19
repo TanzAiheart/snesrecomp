@@ -132,6 +132,17 @@ void snesrecomp_opengl_set_hd(const SnesHdFrame *frame,
                             const uint32_t *overlay, size_t pitch) {
   g_hd_frame = frame; g_hd_overlay = overlay; g_hd_overlay_pitch = pitch;
 }
+/* RendererFuncs.SetOverlay: a premultiplied layer drawn after the shader
+ * chain by the next EndDraw (panels, the title HUD), so menus are not
+ * filtered while the picture behind them is. */
+static const uint32_t *g_overlay;
+static int g_overlay_w, g_overlay_h;
+static GLuint g_overlay_texture;
+static void OpenGLRenderer_SetOverlay(const uint32_t *argb, int w, int h) {
+  g_overlay = argb && w > 0 && h > 0 ? argb : NULL;
+  g_overlay_w = w;
+  g_overlay_h = h;
+}
 static bool g_want_screenshot;
 static double g_screenshot_flash_start_time = -1.0;
 static const double kScreenshotFlashSeconds = 0.15;
@@ -497,6 +508,9 @@ static void OpenGLRenderer_Destroy(void) {
   SnesHdGpuDestroy(g_hd_gpu); g_hd_gpu = NULL; g_hd_tried = false;
   if (g_hd_surface_osd) glDeleteTextures(1, &g_hd_surface_osd);
   g_hd_surface_osd = 0;
+  if (g_overlay_texture) glDeleteTextures(1, &g_overlay_texture);
+  g_overlay_texture = 0;
+  g_overlay = NULL;
   if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader);
   g_glsl_shader = NULL; g_shader_resolved = false;
   SnesSlang_Unload();
@@ -748,6 +762,33 @@ static void OpenGLRenderer_EndDraw(void) {
     glBindVertexArray(g_VAO); glDrawArrays(GL_TRIANGLE_STRIP,0,4); glDisable(GL_BLEND);
   }
 
+  /* SetOverlay's layer, after every shader and filter: nearest on exact
+   * pixel centres over the picture rectangle, premultiplied alpha. */
+  if (g_overlay) {
+    if (!g_overlay_texture) glGenTextures(1, &g_overlay_texture);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, g_overlay_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, g_overlay_w, g_overlay_h, 0, GL_BGRA,
+                 GL_UNSIGNED_INT_8_8_8_8_REV, g_overlay);
+    glViewport(viewport.x, viewport.y, viewport.width, viewport.height);
+    glUseProgram(g_program);
+    glUniform1i(glGetUniformLocation(g_program, "exactNearest"), 1);
+    glUniform4i(glGetUniformLocation(g_program, "nearestViewport"), viewport.x, viewport.y,
+                viewport.width, viewport.height);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(g_VAO);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisable(GL_BLEND);
+    g_overlay = NULL;   /* one EndDraw only */
+  }
+
   if (g_capture_frame) {
     const uint32_t frame = g_capture_frame;
     g_capture_frame = 0;
@@ -804,6 +845,7 @@ static const struct RendererFuncs kOpenGLRendererFuncs = {
   &OpenGLRenderer_BeginDraw,
   &OpenGLRenderer_EndDraw,
   &OpenGLRenderer_Reconfigure,
+  &OpenGLRenderer_SetOverlay,
 };
 
 void OpenGLRenderer_Create(struct RendererFuncs *funcs) {

@@ -293,3 +293,40 @@ pixels (text scale 2) there; a 1-pixel line at an odd coordinate can vanish.
 
 `tests/host/hud_test.c` covers the anchors, clearing, alpha and that the
 dirty-limited blit matches the panel blit pixel for pixel.
+
+## Panels after the shader
+
+```c
+/* SnesDesktopHostGame */  int ui_after_shader;
+/* SnesOverlayPanel */     int after_shader;
+/* RendererFuncs (util.h) */
+void (*SetOverlay)(const uint32_t *argb, int w, int h);
+```
+
+By default every panel is composited into the frozen picture before the
+presenter's shader chain, so a CRT or LCD shader also filters the menu text.
+On the OpenGL presenter a title can instead have its UI drawn after the
+shader, nearest and unfiltered, while the game behind it still goes through
+the shader:
+
+- `ui_after_shader = 1` in the host descriptor: every panel (settings, save
+  states, rewind, title panels), the OSD over a frozen panel frame, and the
+  title HUD (live frames too) go to the post-shader layer.
+- `after_shader = 1` in one `SnesOverlayPanel`: only that panel (and the OSD
+  while it is up).
+
+It is opt-in because it visibly changes any existing port that runs a
+shader: its menus stop being filtered. With neither flag set, and on the
+SDL presenter (`SetOverlay` is NULL there), everything is composited as
+before. The OSD over live gameplay frames stays in the picture either way.
+
+The layer is ARGB8888 with premultiplied alpha, the size of the frozen panel
+frame (or the HUD canvas), stretched over the same rectangle as the picture
+with nearest sampling and drawn by the next `EndDraw` only.
+`SNESRECOMP_SETTINGS_DUMP` and `SNESRECOMP_PANEL_DUMP` write the layer
+composited over the frozen picture as presented before the shader, so the
+dumps do not depend on the flag. `tests/host/overlay_panel_test.c` checks
+that a panel in the layer, composited over the frame, matches the panel
+blitted into the frame (exact where the panel is opaque or clear, within 1
+per channel elsewhere); `tests/host/hud_test.c` checks the HUD's
+premultiplied copy.

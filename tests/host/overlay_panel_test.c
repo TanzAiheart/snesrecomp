@@ -134,7 +134,54 @@ static void test_mapping(void) {
   assert(!snes_overlay_panel_map_point(0, 0, 0, 0, 512, 448, 0, 0, &x, &y));
 }
 
+/* Panels after the shader: a panel blitted into a transparent premultiplied
+ * layer, then that layer over the frame, gives the same picture as the
+ * panel blitted straight into the frame (within 1 of rounding per channel,
+ * exact where the panel is opaque or clear), and the layer's coverage is
+ * the panel's alpha. */
+static void test_layer_matches_frame_blit(void) {
+  enum { PW = 64, PH = 48, DW = 128, DH = 96 };
+  static uint32_t panel[PW * PH], layer[DW * DH], direct[DW * DH], frame[DW * DH];
+  unsigned seed = 12345;
+  for (int i = 0; i < PW * PH; ++i) {
+    seed = seed * 1103515245u + 12345u;
+    uint32_t a = (seed >> 24) & 0xFFu;
+    if (i % 5 == 0) a = 0;
+    if (i % 7 == 0) a = 0xFF;
+    panel[i] = (a << 24) | ((seed >> 4) & 0xFFFFFFu);
+  }
+  for (int i = 0; i < DW * DH; ++i)
+    frame[i] = direct[i] = 0xFF000000u | (uint32_t)(i * 2654435761u >> 8);
+  memset(layer, 0, sizeof(layer));
+  int rx, ry, rw, rh;
+  assert(snes_ovl_fit_rect(DW, DH, PW, PH, &rx, &ry, &rw, &rh));
+  snes_ovl_blit_panel((uint8_t *)direct, DW * 4, DW, DH, panel, PW, PH);
+  snes_ovl_blit_panel_rect_layer(layer, DW, DH, panel, PW, PH, rx, ry, rw, rh);
+  int exact = 0;
+  for (int i = 0; i < DW * DH; ++i) {
+    const uint32_t got = snes_ovl_layer_over(layer[i], frame[i]);
+    for (int b = 0; b < 24; b += 8) {
+      const int d = (int)((got >> b) & 0xFF) - (int)((direct[i] >> b) & 0xFF);
+      assert(d >= -1 && d <= 1);
+    }
+    exact += got == direct[i];
+    const int x = i % DW, y = i / DW;
+    const uint32_t s = panel[((y - ry) * PH / rh) * PW + (x - rx) * PW / rw];
+    if ((s >> 24) == 0 || (s >> 24) == 0xFF) assert(got == direct[i]);
+    assert((layer[i] >> 24) == (s >> 24));
+  }
+  assert(exact > DW * DH / 3);
+  /* A second panel over the first keeps source-over: an opaque pixel
+   * replaces, a clear one leaves the layer. */
+  const uint32_t opaque = 0xFF102030u, clear = 0x00FFFFFFu;
+  uint32_t two[2] = { opaque, clear };
+  const uint32_t kept = layer[1];
+  snes_ovl_blit_panel_rect_layer(layer, DW, DH, two, 2, 1, 0, 0, 2, 1);
+  assert(layer[0] == opaque && layer[1] == kept);
+}
+
 int main(void) {
+  test_layer_matches_frame_blit();
   test_registry();
   test_requests();
   test_open_close();

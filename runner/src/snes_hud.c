@@ -118,6 +118,26 @@ int snes_hud_compose(uint32_t *canvas, int cw, int ch, SnesHudRect *dirty) {
   return drew;
 }
 
+void snes_hud_premultiply(const uint32_t *canvas, uint32_t *layer, int cw, int ch,
+                          const SnesHudRect *previous, const SnesHudRect *now) {
+  if (!canvas || !layer || cw <= 0 || ch <= 0) return;
+  SnesHudRect r = { 0, 0, 0, 0 };
+  if (previous) Union(&r, previous->x, previous->y, previous->w, previous->h);
+  if (now) Union(&r, now->x, now->y, now->w, now->h);
+  Clip(&r, cw, ch);
+  for (int y = r.y; y < r.y + r.h; ++y) {
+    const uint32_t *src = canvas + (size_t)y * cw + r.x;
+    uint32_t *dst = layer + (size_t)y * cw + r.x;
+    for (int x = 0; x < r.w; ++x) {
+      const uint32_t s = src[x], a = s >> 24;
+      if (a == 255u || a == 0) { dst[x] = a ? s : 0; continue; }
+      uint32_t out = a << 24;
+      for (unsigned b = 0; b < 24; b += 8) out |= ((((s >> b) & 255u) * a) / 255u) << b;
+      dst[x] = out;
+    }
+  }
+}
+
 void snes_hud_blit(uint8_t *dst, int pitch, int dst_w, int dst_h,
                    const uint32_t *canvas, int cw, int ch, const SnesHudRect *dirty) {
   if (!dst || !canvas || !dirty || pitch <= 0 || dst_w <= 0 || dst_h <= 0 ||

@@ -2374,32 +2374,69 @@ static void ComposeHud(uint8 *dst, int pitch, int dst_w, int dst_h) {
     g_hud_dirty = (SnesHudRect){ 0, 0, 0, 0 };
   }
   if (!snes_hud_compose(g_hud_canvas, cw, ch, &g_hud_dirty)) return;
+  /* ui_after_shader on a presenter with a post-shader layer: the HUD goes
+   * there, premultiplied, instead of into the filtered picture. */
+  if (g_game->ui_after_shader && g_renderer_funcs.SetOverlay) {
+    static uint32_t *layer;
+    static int layer_w, layer_h;
+    static SnesHudRect layer_dirty;
+    if (layer_w != cw || layer_h != ch) {
+      uint32_t *grown = calloc((size_t)cw * (size_t)ch, 4);
+      if (!grown) return;
+      free(layer);
+      layer = grown;
+      layer_w = cw;
+      layer_h = ch;
+      layer_dirty = (SnesHudRect){ 0, 0, 0, 0 };
+    }
+    snes_hud_premultiply(g_hud_canvas, layer, cw, ch, &layer_dirty, &g_hud_dirty);
+    layer_dirty = g_hud_dirty;
+    g_renderer_funcs.SetOverlay(layer, cw, ch);
+    return;
+  }
   snes_hud_blit(dst, pitch, dst_w, dst_h, g_hud_canvas, cw, ch, &g_hud_dirty);
   HdOsdRect(g_hud_canvas, cw, ch, 0, 0, dst_w, dst_h, dst_w, dst_h);
 }
-static void ComposeOsdScaled(uint8 *dst, int pitch, int dst_w, int dst_h,
-                            int scale_mul, int scale_div) {
+/* One OSD element into the frame (and the HD OSD layer), or, with `layer`,
+ * into a premultiplied post-shader layer of the same size. */
+static void OsdBlit(uint8 *dst, int pitch, uint32_t *layer, int dst_w, int dst_h,
+                    const uint32_t *px, int w, int h, int rx, int ry, int rw, int rh) {
+  if (layer) {
+    snes_ovl_blit_panel_rect_layer(layer, dst_w, dst_h, px, w, h, rx, ry, rw, rh);
+    return;
+  }
+  snes_ovl_blit_panel_rect(dst, pitch, dst_w, dst_h, px, w, h, rx, ry, rw, rh);
+  HdOsdRect(px, w, h, rx, ry, rw, rh, dst_w, dst_h);
+}
+/* scale_mul: the presentation surface's k (smooth motion E4), 1 otherwise. */
+static void ComposeOsdScaledInto(uint8 *dst, int pitch, uint32_t *layer, int dst_w, int dst_h,
+                                 int scale_mul, int scale_div) {
   const int sx = g_present_horizontal_scale * scale_mul;
+  const int sy = scale_mul;
   const uint32_t *px = NULL;
   int w = 0, h = 0;
-  if (snes_osd_image(&px, &w, &h) && px && w > 0 && h > 0) {
-    const int sy = scale_mul;
-    snes_ovl_blit_panel_rect(dst, pitch, dst_w, dst_h, px, w, h,
-                             4 * sx / scale_div, 4 * sy / scale_div, w * sx / scale_div, h * sy / scale_div);
-    HdOsdRect(px, w, h, 4 * sx / scale_div, 4 * sy / scale_div, w * sx / scale_div, h * sy / scale_div, dst_w, dst_h);
-  }
+  if (snes_osd_image(&px, &w, &h) && px && w > 0 && h > 0)
+    OsdBlit(dst, pitch, layer, dst_w, dst_h, px, w, h,
+            4 * sx / scale_div, 4 * sy / scale_div, w * sx / scale_div, h * sy / scale_div);
   /* The volume bar sits at the right edge, vertically centred, while the
    * volume was just changed. */
   if (snes_osd_volume_image(&px, &w, &h) && px && w > 0 && h > 0) {
-    const int bw = w * sx / scale_div, bh = h * scale_mul / scale_div;
-    snes_ovl_blit_panel_rect(dst, pitch, dst_w, dst_h, px, w, h,
-                             dst_w - bw - 4 * sx / scale_div, (dst_h - bh) / 2, bw, bh);
-    HdOsdRect(px, w, h, dst_w - bw - 4 * sx / scale_div, (dst_h - bh) / 2, bw, bh, dst_w, dst_h);
+    const int bw = w * sx / scale_div, bh = h * sy / scale_div;
+    OsdBlit(dst, pitch, layer, dst_w, dst_h, px, w, h,
+            dst_w - bw - 4 * sx / scale_div, (dst_h - bh) / 2, bw, bh);
   }
   snes_osd_present_done();
 }
+static void ComposeOsdScaled(uint8 *dst, int pitch, int dst_w, int dst_h,
+                             int scale_mul, int scale_div) {
+  ComposeOsdScaledInto(dst, pitch, NULL, dst_w, dst_h, scale_mul, scale_div);
+}
+static void ComposeOsdInto(uint8 *dst, int pitch, uint32_t *layer, int dst_w, int dst_h,
+                           int scale_div) {
+  ComposeOsdScaledInto(dst, pitch, layer, dst_w, dst_h, 1, scale_div);
+}
 static void ComposeOsd(uint8 *dst, int pitch, int dst_w, int dst_h, int scale_div) {
-  ComposeOsdScaled(dst, pitch, dst_w, dst_h, 1, scale_div);
+  ComposeOsdInto(dst, pitch, NULL, dst_w, dst_h, scale_div);
 }
 
 #ifdef ENABLE_ORACLE_BACKEND
@@ -3682,12 +3719,42 @@ static void PresentFrozenWithOverlay(void) {
    * settings menu shows behind the panel at once. */
   snes_color_lut_map_rect(pixel_buffer, (size_t)pitch, draw_w, draw_h);
 
+  /* Panels after the shader (docs/TITLE_UI_HOOKS.md): with ui_after_shader,
+   * or a title panel's after_shader, on a presenter that has a post-shader
+   * layer, the panel and the OSD go into that layer (premultiplied) and only
+   * the frozen game goes through the shader chain. Otherwise both are
+   * composited into the frame, as always. */
+  uint32_t *layer = NULL;
+  if (g_renderer_funcs.SetOverlay &&
+      (g_game->ui_after_shader || (title_panel && title_panel->after_shader))) {
+    static uint32_t *frozen_layer;
+    static size_t frozen_layer_count;
+    const size_t count = (size_t)draw_w * (size_t)draw_h;
+    if (count > frozen_layer_count) {
+      uint32_t *grown = realloc(frozen_layer, count * 4);
+      if (grown) {
+        frozen_layer = grown;
+        frozen_layer_count = count;
+      }
+    }
+    if (count <= frozen_layer_count) {
+      layer = frozen_layer;
+      memset(layer, 0, count * 4);
+    }
+  }
+
   g_panel_geom.valid = 0;
   if (panel) {
     if (is_menu) {
       /* EndDraw applies SNES pixel-aspect correction to this buffer. Keep
        * the menu's stock proportions before that presentation step. */
-      snes_ovl_blit_panel(pixel_buffer, pitch, draw_w, draw_h, panel, pw, ph);
+      int rx = 0, ry = 0, rw = 0, rh = 0;
+      if (layer) {
+        if (snes_ovl_fit_rect(draw_w, draw_h, pw, ph, &rx, &ry, &rw, &rh))
+          snes_ovl_blit_panel_rect_layer(layer, draw_w, draw_h, panel, pw, ph, rx, ry, rw, rh);
+      } else {
+        snes_ovl_blit_panel(pixel_buffer, pitch, draw_w, draw_h, panel, pw, ph);
+      }
       if (title_panel &&
           snes_ovl_fit_rect(draw_w, draw_h, pw, ph, &g_panel_geom.rx, &g_panel_geom.ry,
                             &g_panel_geom.rw, &g_panel_geom.rh)) {
@@ -3702,13 +3769,17 @@ static void PresentFrozenWithOverlay(void) {
        * it fits (1:1 on the stock field, so its text stays crisp), else
        * scaled to the bottom third the way the other ports place it. */
       const int strip_h = ph > 0 && ph <= draw_h / 2 ? ph : draw_h / 3;
-      snes_ovl_blit_panel_rect(pixel_buffer, pitch, draw_w, draw_h,
-                               panel, pw, ph,
-                               0, draw_h - strip_h, draw_w, strip_h);
+      if (layer)
+        snes_ovl_blit_panel_rect_layer(layer, draw_w, draw_h, panel, pw, ph,
+                                       0, draw_h - strip_h, draw_w, strip_h);
+      else
+        snes_ovl_blit_panel_rect(pixel_buffer, pitch, draw_w, draw_h,
+                                 panel, pw, ph,
+                                 0, draw_h - strip_h, draw_w, strip_h);
     }
   }
   if (!HeadlessCapture_Enabled())
-    ComposeOsd(pixel_buffer, pitch, draw_w, draw_h, draw_w >= 512 ? 1 : 2);
+    ComposeOsdInto(pixel_buffer, pitch, layer, draw_w, draw_h, draw_w >= 512 ? 1 : 2);
   /* SNESRECOMP_OVERLAY_DUMP=<path> (browser) / SNESRECOMP_REWIND_DUMP=<path>
    * (filmstrip): write the composited overlay frame as a PPM. The overlays can only be driven by a human, so this is the only way
    * to check that a panel actually reaches the screen rather than inferring
@@ -3735,8 +3806,11 @@ static void PresentFrozenWithOverlay(void) {
         fprintf(f, "P6\n%d %d\n255\n", draw_w, draw_h);
         for (int y = 0; y < draw_h; y++) {
           const uint32_t *row = (const uint32_t *)(pixel_buffer + (size_t)y * (size_t)pitch);
+          const uint32_t *over = layer ? layer + (size_t)y * (size_t)draw_w : NULL;
           for (int x = 0; x < draw_w; x++) {
-            uint32_t p = row[x];
+            /* The post-shader layer over the picture, as presented
+             * (before the shader). */
+            uint32_t p = over ? snes_ovl_layer_over(over[x], row[x]) : row[x];
             fputc((p >> 16) & 0xFF, f); fputc((p >> 8) & 0xFF, f); fputc(p & 0xFF, f);
           }
         }
@@ -3749,6 +3823,7 @@ static void PresentFrozenWithOverlay(void) {
       }
     }
   }
+  if (layer) g_renderer_funcs.SetOverlay(layer, draw_w, draw_h);
 
   g_renderer_funcs.EndDraw();
   SetPresenterDotScale(field_dot_scale);
