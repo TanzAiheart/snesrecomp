@@ -32,6 +32,7 @@ def main(argv=None):
         parser.add_argument(*aliases, type=lambda value: int(value, 0))
     parser.add_argument("--cfg-roots", action="store_true")
     parser.add_argument("--profile", "--profile-manifest", type=Path, action="append", default=[])
+    parser.add_argument("--stock-roots", type=Path, help="ROM-bound static entry list")
     parser.add_argument("--reference-build", type=Path,
                         help="seed analysis from a same-ROM SNESRecomp binary")
     parser.add_argument("--no-default-profiles", action="store_true")
@@ -69,6 +70,7 @@ def main(argv=None):
                    emitter_options={key: getattr(args, key) for key in
                                     ("max_insns", "max_nodes", "bank_shard_threshold_kib", "bank_shard_pc_span")
                                     if getattr(args, key) is not None},
+                   stock_roots=args.stock_roots,
                    reference_build=args.reference_build,
                    use_default_profiles=not args.no_default_profiles,
                    profile_manifests=[p if p.is_absolute() else project / p
@@ -80,8 +82,18 @@ def main(argv=None):
         from tools.v2_compare_output import compare_output
         with tempfile.TemporaryDirectory(prefix="snesrecomp-regen-compare-") as temp:
             comparison = Path(temp) / "generated"
-            generate(**dict(options, out_dir=comparison, funcs_h=None))
+            # Header generation also controls aliases in the emitted C. Mirror
+            # its layout without overwriting an external project header.
+            try:
+                relative_header = funcs_h.resolve().relative_to(out_dir.resolve())
+            except ValueError:
+                relative_header = None
+            check_header = (comparison / relative_header if relative_header is not None
+                            else Path(temp) / "funcs.h")
+            generate(**dict(options, out_dir=comparison, funcs_h=check_header))
             differences = compare_output(options["out_dir"], comparison)
+            if relative_header is None and funcs_h.read_bytes() != check_header.read_bytes():
+                differences.append("DRIFT: external function header")
             if differences:
                 raise RuntimeError("regeneration differs:\n" + "\n".join(differences))
             print("Complete generated trees are byte-identical")

@@ -40,6 +40,52 @@ The local test checks that the M1X0 trampoline and frame-wait continuation
 at $80:81B7 remain eligible for AOT. This checks generation only.
 Gameplay, timing and audio require separate runtime comparisons.
 
+## Stock PC regeneration without a reference executable
+
+Use the project revision above with its existing 14 route profiles and a
+local copy of the Japanese cartridge. From this engine checkout, set
+MMR_PROJECT and MMR_ROM to absolute paths. No PC game installation is needed.
+
+```sh
+export MMR_PROJECT MMR_ROM
+out=$(mktemp -d)
+python3 tools/regen_project.py --project-root "$MMR_PROJECT" --rom "$MMR_ROM" \
+  --stock-roots profiles/metal_max_returns_jpn.roots --out-dir "$out/gen" \
+  --strict-idempotent --no-tests
+MMR_STOCK_MANIFEST="$out/gen/program_manifest.json" \
+  python3 -m unittest discover -s tests -p test_stock_roots.py
+```
+
+To regenerate the port's normal source tree, omit `--out-dir "$out/gen"`.
+Omit `--stock-roots` and its path to restore baseline generation. The stock
+option and the research-only executable import are mutually exclusive.
+
+The profile begins with the headerless ROM SHA-256. Each subsequent row
+records an entry PC and M/X flags, decimal instruction count, and lowest
+and highest decoded instruction PCs in hex. It contains no instructions.
+The initial candidate list came from the PC labels absent from the baseline
+manifest. We kept 360 of 363 candidates. At M1X0 the independent Python
+decoder counted 74, 62 and 32 instructions at $07BA0B, $07BA2B and $07DD16,
+while the native analyzer counted 68, 56 and 31. Those entries are excluded.
+
+Generation checks the ROM identity, mapping and Python decode, then requires
+the native analysis to agree on instruction count and bounds and allow AOT.
+Explicit bank configuration takes precedence. Agreement tests structural
+consistency only. It cannot prove the CPU reaches each address in the
+proposed mode during play.
+
+| Measurement | Baseline | Stock profile |
+| --- | ---: | ---: |
+| Analysis roots | 954 | 1,314 |
+| AOT eligible | 2,563 | 2,934 |
+| Interpreter only | 594 | 599 |
+| Banks emitted | 26 | 36 |
+
+The 360 entries and their dependencies added 371 AOT and five interpreter
+variants. All baseline dispositions remained unchanged. The 14.5% increase
+measures eligible variants, not runtime speed or the fraction of the game
+running natively. Validate input replays before shipping.
+
 ## Reusing entry points from a PC build
 
 The supplied portable v0.4.1 executable (SHA-256

@@ -195,6 +195,36 @@ def _install_ram_routines(rom: bytes, parsed):
     return bytes(buf), tuple(roots)
 
 
+def read_stock_roots(path, rom, declared):
+    """Recheck entry widths and graph bounds on the unmodified cartridge."""
+    from v2.decoder import decode_function
+
+    lines = path.read_text(encoding="ascii").splitlines()
+    if len(lines) < 2 or lines[0] != hashlib.sha256(rom).hexdigest():
+        raise ValueError("missing roots or mismatched ROM SHA-256")
+    roots = {}
+    for number, line in enumerate(lines[1:], 2):
+        match = re.fullmatch(
+            r"([0-9A-F]{6}):M([01])X([01]) ([1-9][0-9]*) ([0-9A-F]{6}) ([0-9A-F]{6})", line)
+        if not match:
+            raise ValueError(f"{path}:{number}: invalid stock root")
+        address, m, x, count, low, high = match.groups()
+        pc = int(address, 16)
+        bank, start = divmod(pc, 65536)
+        if not is_rom_address(bank, start) or rom_offset(bank, start) >= len(rom):
+            raise ValueError(f"{path}:{number}: entry outside cartridge")
+        if pc in declared:
+            continue
+        graph = decode_function(rom, bank, start, int(m), int(x))
+        pcs = [key.pc for key in graph.insns]
+        if (graph.entry not in graph.insns or graph.authority_conflict
+                or graph.unresolved_indirects or graph.suppressed_indirect_calls
+                or (len(pcs), min(pcs), max(pcs)) != (int(count), int(low, 16), int(high, 16))):
+            raise ValueError(f"{path}:{number}: stock decode mismatch at {address}")
+        roots[VariantKey(pc, int(m), int(x))] = (len(pcs), min(pcs), max(pcs))
+    return roots
+
+
 def reference_roots(binary, digest, rom_size, declared):
     """Recover exact entry modes from generated names, never executable code."""
     if b"\0" + digest.encode("ascii") + b"\0" not in binary:
@@ -220,7 +250,9 @@ def main() -> int:
     parser.add_argument("--rom", required=True)
     parser.add_argument("--cfg-dir", required=True)
     parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--reference-build", type=pathlib.Path,
+    seeds = parser.add_mutually_exclusive_group()
+    seeds.add_argument("--stock-roots", type=pathlib.Path, help="ROM-bound static entry list")
+    seeds.add_argument("--reference-build", type=pathlib.Path,
                         help="read bank labels from a same-ROM SNESRecomp binary")
     parser.add_argument("--source-root", action="append", default=[])
     parser.add_argument(
@@ -403,6 +435,16 @@ def _generate(args, parser, cfg_dir, *, symbol_roots=()):
         # explicitly qualified targets reach AOT eligibility.
         parsed[0][2].force_lle.update(profile_force_lle)
     candidates = set()
+    if args.stock_roots:
+        if args.module_id != "main" or args.image_overlay:
+            parser.error("--stock-roots requires the unmodified main image")
+        try:
+            expected_graphs = read_stock_roots(
+                args.stock_roots, rom[:rom_image_size], declared_entry_pcs)
+            candidates = set(expected_graphs)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(f"stock roots: {len(candidates)} checked entry modes")
     if args.reference_build:
         if args.module_id != "main" or args.image_overlay:
             parser.error("--reference-build requires the unmodified main image")
@@ -456,7 +498,9 @@ def _generate(args, parser, cfg_dir, *, symbol_roots=()):
         region_paced=args.region_paced,
         aot_resume=args.aot_resume,
     )
-    cached = _verified_cached_stats(out_dir, analysis_input_digest)
+    # A cached tree may have been produced from another source of identical
+    # roots without comparing the native graph against the stock entry list.
+    cached = None if args.stock_roots else _verified_cached_stats(out_dir, analysis_input_digest)
     if cached is not None and not args.no_link_closure_check:
         # Reuse re-publishes an earlier run's verdict. If that tree predates
         # this check (or was produced with it off), reusing it would silently
@@ -489,6 +533,12 @@ def _generate(args, parser, cfg_dir, *, symbol_roots=()):
             collect_source_reads=True)
     except (OSError, RuntimeError, ValueError) as exc:
         parser.error(f"native analysis failed: {exc}")
+    if args.stock_roots:
+        for key, bounds in expected_graphs.items():
+            node = manifest.nodes.get(key)
+            if (node is None or node.disposition.value != "aot_eligible"
+                    or (node.instruction_count, node.min_pc24, node.max_pc24) != bounds):
+                parser.error(f"native analysis rejected stock root {key.manifest_key}")
     if native_output:
         print(native_output)
     result = emit_program(
