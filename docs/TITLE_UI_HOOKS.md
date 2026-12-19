@@ -330,3 +330,37 @@ that a panel in the layer, composited over the frame, matches the panel
 blitted into the frame (exact where the panel is opaque or clear, within 1
 per channel elsewhere); `tests/host/hud_test.c` checks the HUD's
 premultiplied copy.
+
+## Player views: second windows
+
+```c
+#include "frame_views.h"
+SnesSecondaryViewCallback *secondary_view;   /* SnesDesktopHostGame */
+typedef struct SnesSecondaryView {
+  const char *title;
+  int initial_width, initial_height;
+  SnesSurfaceView view;
+  unsigned flags;                                         /* kSnesSecondaryView_* */
+  void (*handle_event)(unsigned index, const union SDL_Event *event);
+} SnesSecondaryView;
+```
+
+A title's `secondary_view` callback describes up to seven extra OS windows
+(index 0..6): asked with drawable size 0 whether view *i* is wanted, then
+with the window's real drawable size for the surface and the source and
+destination rectangles. The host fills `*out` with zeros before each call,
+so the fields below stay off unless the callback sets them.
+
+| Field | Zero (the original behaviour) | Set |
+|---|---|---|
+| `kSnesSecondaryView_NoArrange` in `flags` | the first view opened moves and resizes the main window to sit side by side with it | the view opens where the OS puts it, at `initial_width` x `initial_height`; the main window is left alone |
+| `kSnesSecondaryView_PresentFrozen` in `flags` | the view is presented only with a completed game frame, so it stops updating while a host panel is open | the view is also presented from the host panels' loops (settings, save states, rewind and any panel drawn through the frozen-frame presenter), while a Lua script pauses the game and while the presentation history holds an older picture. The `field` argument is then the last completed frame. A view is never created while the guest is held |
+| `handle_event` | keys pressed in the view window reach the game's hotkeys and pads like keys in the main window | keyboard, text, mouse (motion, buttons, wheel) and window events of that window go to `handle_event(index, event)` instead. Presses, motion, wheel and text stop there. A key or mouse button release and a window event are passed on to the normal handling afterwards, so a key held when focus moved to the view cannot stick |
+
+The flags and the handler are read from every description, so a title can
+change them while the window is open; `NoArrange` only matters when a window
+is created. Closing a view's window (its close button) closes that view for
+the session, now also while a host panel is open. The game's own pause
+already presented the views, since it presents the frozen game frame.
+`SnesSecondaryViewWindowID(index)` (`secondary_views.h`) answers the SDL
+window ID of an open view (0 when it has none).

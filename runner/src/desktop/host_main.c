@@ -3159,6 +3159,8 @@ static void PumpOverlayEventsEx(bool *running, void (*key_down)(int key, int rep
                                 void (*mouse)(const SDL_Event *event)) {
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
+    /* A player view's close, and input for a view with its own handler. */
+    if (SnesSecondaryViewsEvent(&event)) continue;
     if (HandleDeviceEvent(&event))
       continue;
     switch (event.type) {
@@ -3752,6 +3754,15 @@ static struct {
   int valid, draw_w, draw_h, rx, ry, rw, rh, pw, ph;
 } g_panel_geom;
 
+/* Player views flagged kSnesSecondaryView_PresentFrozen keep presenting
+ * while the guest is held; nothing for any other view or title. */
+static void PresentHeldSecondaryViews(void) {
+  if (!g_game || !g_game->secondary_view) return;
+  if (!SnesSecondaryViewsPresentFrozen(g_window, g_my_pixels,
+      g_game->native_widescreen ? g_snes_width : 256, g_snes_height, g_game->secondary_view))
+    Die("Unable to present a player view");
+}
+
 static void PresentFrozenWithOverlay(void) {
   const uint32_t *panel = NULL;
   int pw = 0, ph = 0;
@@ -3919,6 +3930,7 @@ static void PresentFrozenWithOverlay(void) {
 
   g_renderer_funcs.EndDraw();
   SetPresenterDotScale(field_dot_scale);
+  PresentHeldSecondaryViews();
 }
 
 #if SNESRECOMP_TRACE
@@ -8032,6 +8044,7 @@ error_reading:;
         &last_vsync_interval, &next_vsync_check);
 
     if (lua_bridge_paused()) {
+      PresentHeldSecondaryViews();
       snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
       SDL_Delay(16);
       continue;
@@ -8048,6 +8061,7 @@ error_reading:;
           memcpy(pixels+(size_t)y*pitch, picture+(size_t)y*width*4, (size_t)width*4);
         g_renderer_funcs.EndDraw();
       }
+      PresentHeldSecondaryViews();
       snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
       SDL_Delay(16);
       continue;
