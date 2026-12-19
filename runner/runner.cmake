@@ -320,6 +320,17 @@ function(snesrecomp_target_sdl target)
     endif()
 endfunction()
 
+option(SNESRECOMP_PROFILE_PC "Report hot interpreter addresses at process exit" OFF)
+if(SNESRECOMP_PROFILE_PC)
+    # Only these sources are needed for the histogram and its PPU timers.
+    # The full cosim instrumentation also expects counters owned by cosim.
+    set_property(SOURCE
+        ${SNESRECOMP_RUNNER_ROOT}/src/common_cpu_infra.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/snes/interp_bridge.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/snes/ppu.c
+        APPEND PROPERTY COMPILE_DEFINITIONS SNESRECOMP_INTERP_PROFILE=1)
+endif()
+
 set(SNESRECOMP_RUNNER_SOURCES
     ${SNESRECOMP_RUNNER_ROOT}/src/common_cpu_infra.c
     ${SNESRECOMP_RUNNER_ROOT}/src/common_rtl.c

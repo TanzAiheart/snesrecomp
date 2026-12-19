@@ -2407,24 +2407,25 @@ static uint8_t tier2_entry_mx(const CpuState *cpu);
  * their own stack (MMX: LDX #$02FF; TXS at $8099), which would otherwise trip
  * the is_ret watermark on the first task RTS. */
 #ifdef SNESRECOMP_INTERP_PROFILE
-/* Dev-only per-PC histogram of interpreted steps. Compiled ONLY when the
- * cosim toolchain passes -DSNESRECOMP_INTERP_PROFILE; production builds
- * (2.Beta / 1.Release) never define it, so they are byte-identical in
- * behavior. Dumps the top PCs to stderr at exit. */
+/* Developer-only pre-dispatch visits, including paths that bounce to
+ * compiled code. This is not retired instruction or bus-cycle accounting. */
 #define PROFILE_HIST_CAP 65536
 uint64_t g_interp_total_steps = 0;
-typedef struct { uint32_t pc24; uint64_t n; double ms; } InterpHistEnt;
+typedef struct { uint32_t pc24; uint64_t n, mx[4]; double ms; } InterpHistEnt;
 static InterpHistEnt s_interp_hist[PROFILE_HIST_CAP];
 static long s_interp_prof_start = -1;
 static long s_interp_prof_end = -1;
 static long s_interp_ppu_start_frame = -1;   /* bracket for per-frame PPU split */
-static void interp_hist_add(uint32_t pc24) {
+static void interp_hist_add(uint32_t pc24, unsigned mx) {
     uint32_t h = (pc24 * 2654435761u) & (PROFILE_HIST_CAP - 1);
     for (unsigned i = 0; i < PROFILE_HIST_CAP; i++) {
         uint32_t idx = (h + i) & (PROFILE_HIST_CAP - 1);
-        if (s_interp_hist[idx].pc24 == pc24) { s_interp_hist[idx].n++; return; }
-        if (s_interp_hist[idx].pc24 == 0 && s_interp_hist[idx].n == 0) {
-            s_interp_hist[idx].pc24 = pc24; s_interp_hist[idx].n = 1; return;
+        InterpHistEnt *entry = &s_interp_hist[idx];
+        if (entry->pc24 == pc24 || (!entry->n && !entry->ms)) {
+            entry->pc24 = pc24;
+            entry->n++;
+            entry->mx[mx]++;
+            return;
         }
     }
 }
@@ -2440,25 +2441,44 @@ static void interp_hist_time(uint32_t pc24, double dms) {
     }
 }
 static int _hist_cmp(const void *a, const void *b) {
-    const double na = ((const InterpHistEnt *)a)->ms;
-    const double nb = ((const InterpHistEnt *)b)->ms;
-    return na < nb ? 1 : (na > nb ? -1 : 0);
+    const InterpHistEnt *left = a, *right = b;
+    if (left->ms != right->ms) return left->ms > right->ms ? -1 : 1;
+    if (left->n != right->n) return left->n > right->n ? -1 : 1;
+    return (left->pc24 > right->pc24) - (left->pc24 < right->pc24);
 }
 static void interp_hist_dump(void) {
     unsigned count = 0;
-    for (unsigned i = 0; i < PROFILE_HIST_CAP; i++)
-        if (s_interp_hist[i].n) count++;
-    fprintf(stderr, "\n[interp_profile] %u distinct PCs, top 60 by host-ms (n = steps):\n", count);
-    qsort(s_interp_hist, PROFILE_HIST_CAP, sizeof s_interp_hist[0], _hist_cmp);
     double total_ms = 0.0;
     uint64_t total = 0;
-    for (unsigned i = 0; i < PROFILE_HIST_CAP; i++) { total += s_interp_hist[i].n; total_ms += s_interp_hist[i].ms; }
-    for (unsigned i = 0; i < 60 && i < PROFILE_HIST_CAP && s_interp_hist[i].n; i++)
-        fprintf(stderr, "  $%06X  %10.1f ms  %12llu  (%5.2f%% ms)\n",
-                (unsigned)s_interp_hist[i].pc24,
-                s_interp_hist[i].ms,
-                (unsigned long long)s_interp_hist[i].n,
-                total_ms > 0.0 ? 100.0 * s_interp_hist[i].ms / total_ms : 0.0);
+    for (unsigned i = 0; i < PROFILE_HIST_CAP; i++) {
+        if (!s_interp_hist[i].n) { s_interp_hist[i].ms = 0; continue; }
+        count++;
+        total += s_interp_hist[i].n;
+        total_ms += s_interp_hist[i].ms;
+    }
+    /* Time sampling is optional. With no samples, rank by steps so empty
+     * hash buckets cannot hide the entire profile. */
+    const char *metric = total_ms > 0.0 ? "host-ms" : "steps";
+    fprintf(stderr, "\n[interp_profile] %u distinct PCs, top 60 by %s (n = steps):\n",
+            count, metric);
+    qsort(s_interp_hist, PROFILE_HIST_CAP, sizeof s_interp_hist[0], _hist_cmp);
+    for (unsigned i = 0; i < 60 && i < count; i++) {
+        const InterpHistEnt *entry = &s_interp_hist[i];
+        if (total_ms > 0.0)
+            fprintf(stderr, "  $%06X  %10.1f ms  %12llu  (%5.2f%% ms)\n",
+                    (unsigned)entry->pc24, entry->ms, (unsigned long long)entry->n,
+                    100.0 * entry->ms / total_ms);
+        else {
+            fprintf(stderr, "  $%06X  %12llu  (%5.2f%% steps)",
+                    (unsigned)entry->pc24, (unsigned long long)entry->n,
+                    100.0 * entry->n / total);
+            for (unsigned mx = 0; mx < 4; mx++)
+                if (entry->mx[mx])
+                    fprintf(stderr, " M%uX%u=%llu", mx >> 1, mx & 1,
+                            (unsigned long long)entry->mx[mx]);
+            fputc('\n', stderr);
+        }
+    }
     extern int snes_frame_counter;
     extern void ppu_sec_read(double*, double*, double*, double*, double*, double*);
     double ev = 0, ln = 0, bg = 0, sp = 0, cp = 0, hd = 0;
@@ -2733,7 +2753,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                 s_interp_ppu_start_frame = snes_frame_counter;
                 ppu_sec_reset();   /* PPU phase-ms split covers window only */
             }
-            interp_hist_add(pc_before);
+            interp_hist_add(pc_before, (in.mf ? 2u : 0u) | (in.xf ? 1u : 0u));
         }
 #endif
         /* SNESRECOMP_INTERP_PCTRACE=N: print the PC every N steps. For the case

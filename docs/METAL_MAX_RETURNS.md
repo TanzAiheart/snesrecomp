@@ -129,3 +129,50 @@ variant kept its disposition. All 100 emitted C files passed GCC syntax
 checking. These figures measure static coverage. Compare identical input
 replays, frame hashes and execution shares before enabling this in a
 release. More entry points can increase code size and build time.
+
+## Profiling a desktop replay
+
+Configure the desktop port with `-DSNESRECOMP_PROFILE_PC=ON` and rebuild.
+This developer option instruments the interpreter bridge and its related
+timers. Leave it off for performance measurements. Set MMR_PC to the
+instrumented binary and MMR_MANIFEST to its generated program_manifest.json.
+Use a fresh save directory and SDL software output for a headless replay.
+
+```sh
+SNESRECOMP_INTERP_PROFILE_START=3600 SNESRECOMP_INTERP_PROFILE_END=12600 \
+  "$MMR_PC" --no-launcher --rom "$MMR_ROM" --exit-at-frame 12600 \
+  --input-script "$MMR_PROJECT/recomp/routes/route3-input.txt" \
+  --capture-size 256x224 --capture-wav "$out/audio.wav" \
+  --save-state-at-exit "$out/final.state" 2>"$out/visits.log"
+python3 tools/profile_entries.py "$out/visits.log" "$MMR_MANIFEST"
+```
+
+Use one log per invocation. Leave SNESRECOMP_INTERP_MS_PROF unset for
+visit counts. Setting it to 1 selects the older host timing report.
+The tool ranks exact M/X modes within the 60 busiest PCs. An address
+without a manifest entry can be inside a compiled function. A visit is
+recorded before dispatch and may transfer to native code. Visits are
+neither retired instructions nor a measure of elapsed time.
+
+For research, add `--reference-build "$MMR_EXE" --lorom` to the Python
+command. Use the same cartridge revision. This diagnostic only looks
+for generated names and does not authenticate the executable or run it.
+Mirror matches retain the same widths but differ in execution bank.
+Missing labels cannot rule out inlining, renamed routines or stripped code.
+
+### Stock replay observations
+
+From frame 3600 through 12600 the stock build recorded 93,816,711 visits.
+The RNG range $808A8A–$808A9F accounted for 42,926,092 and the frame-wait
+sites $8081B3, $8081B7 and $8081B9 for 10,842,322. The portable executable
+had no exact generated labels among these top 60 PCs. Its two matching
+mirrors, $008A8A and $0081D4 in M1X0, already have AOT-eligible counterparts.
+The profiled and normal runs had byte-identical WAV, SRAM and final state.
+
+Two experiments failed the same 12,600-frame replay and are excluded.
+Enabling instruction blocks, region pacing and AOT resume together raised
+modeled native share from 32.7935% to 83.6627% but caused 67,765 dispatch
+misses. Adding just $8081B3 and $808D93 as M1X0 roots gave 32.8190% with
+zero misses. Both changed the audio and final state. Compare against a
+trusted hardware or emulator trace before drawing conclusions about which
+timing is correct.
