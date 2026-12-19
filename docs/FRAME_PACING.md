@@ -135,7 +135,9 @@ refresh period from DWM's composition clock (`vblank_seconds`,
 `refresh_seconds`, Windows only, 0 elsewhere) and the lock in force
 (`lock_refreshes`). The refresh a present lands on is estimated as the first
 vblank after it completes. The difference between consecutive frames' vblank
-indexes is the number of refreshes that frame was held for.
+indexes is the number of refreshes that frame was held for. At 240 Hz this
+estimate proved unreliable (results below); there, divide the present
+interval by `refresh_seconds` instead.
 
 For measurement only, `SNESRECOMP_FRAME_PACING=auto|lock|vrr` overrides the
 setting for one run. `SNESRECOMP_FRAME_PACING_LOCK_REFRESHES=N` forces a lock
@@ -203,6 +205,45 @@ and the interval spread shows no real doubled frame.
 
 These need a player with the hardware, as in the checklist below.
 
+### Results at 240 Hz, 2026-12-19 (outside tester)
+
+Setup: RTX 3090, Samsung Odyssey G95SC (5120×1440) at 240 Hz over HDMI,
+Windows 11, SDL 3.4. The program was the
+[frame pacing test kit](https://github.com/rages4calm/snes-frame-pacing-test)
+(a homebrew ROM that scrolls a checkerboard 2 pixels per frame), run
+unattended with the window focused and the GPU otherwise idle. Each pass ran
+1,800 frames; frames 150 to the end minus 30 are summarised (1,619
+intervals). Refreshes per frame are the present interval divided by the
+4.1666 ms refresh period, rounded.
+
+| Mode | Present interval mean / sd | p1–p99 | Max | Refreshes per frame |
+| --- | --- | --- | --- | --- |
+| `auto`, OpenGL, windowed | 16.639 / 0.259 ms | 16.09–17.27 ms | 19.01 ms | 4 ×1,617, 3 ×1, 5 ×1 |
+| `vrr`, OpenGL, windowed | 16.639 / 0.125 ms | 16.27–16.97 ms | 17.67 ms | 4 ×1,619 |
+| `vrr`, Direct3D 11, borderless | 16.640 / 0.325 ms | 15.59–17.77 ms | 18.71 ms | 4 ×1,617, 3 ×2 |
+| `lock`, OpenGL, windowed | 16.667 / 1.125 ms | 12.55–20.71 ms | 22.44 ms | 4 ×1,477, 3 ×71, 5 ×71 |
+
+- **`vrr` OpenGL was the steadiest**, and `auto` was close behind: 60.1 fps
+  fits 240 Hz nearly evenly, so `auto` already holds almost every frame for
+  four refreshes.
+- **`lock` at 240 Hz was the worst.** It logged `frame pacing: locked, 4
+  refreshes per frame, game at 59.9997 Hz (-0.165%)`, and the mean is exactly
+  four refreshes, but 69 of the 71 three-refresh frames sit next to a
+  five-refresh frame. Unlike the 60 Hz 0/2 pairs above, these are in the
+  present intervals themselves (49 intervals over 20 ms), so they are real
+  uneven frames. A likely cause, not confirmed: swap interval 4 in a
+  DWM-composed OpenGL window is not held exactly by the driver. Until that is
+  understood, do not recommend `lock` above 120 Hz; `auto` or `vrr` is better
+  there.
+- **The DWM vblank estimate failed at 240 Hz.** The `vblank_seconds` value
+  read at present time was often several refreshes stale, so the "refreshes
+  held" counts from it scattered from 0 to 21 on frames whose present
+  intervals were smooth. At high refresh rates, count refreshes from the
+  present intervals instead (kit 2 does this).
+- **VRR state is unknown.** The run was unattended, so the monitor's refresh
+  readout was not recorded, and DWM reported a fixed 4.1666 ms period
+  throughout.
+
 ### Checklist for a player
 
 1. **120 or 60 Hz display, `FramePacing = lock`.** Walking or scrolling
@@ -210,6 +251,8 @@ These need a player with the hardware, as in the checklist below.
    `frame pacing: locked, 2 refreshes per frame` (or `1`). A
    `FRAME_TIMING` capture should show `refreshes held` equal to N on every
    frame. Done at 60 Hz on 2026-12-19 (results above); 120 Hz is untested.
+   At 240 Hz the lock held four refreshes on average but paired 3/5
+   refreshes on about 4% of frames (results above).
 2. **144 or 165 Hz without VRR.** `lock` should log "not in force". Compare
    `FrameBlend = 1` against off.
 3. **G-Sync or FreeSync display.** Try `Renderer = direct3d11` first, then
