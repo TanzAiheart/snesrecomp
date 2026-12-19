@@ -463,7 +463,7 @@ AOT block-charge probe (2026-08-31): env SNESRECOMP_AOTBLK="lo-hi" (frame window
 
 - Description from: comment elsewhere in the file, [runner/src/cpu_trace.c:1246](../runner/src/cpu_trace.c#L1246)
 - Read as: `const char *_e = getenv("SNESRECOMP_AOTBLK");`
-- Read at: [runner/src/cpu_trace.c:1255](../runner/src/cpu_trace.c#L1255), [runner/src/snes/interp_bridge.c:3706](../runner/src/snes/interp_bridge.c#L3706)
+- Read at: [runner/src/cpu_trace.c:1255](../runner/src/cpu_trace.c#L1255), [runner/src/snes/interp_bridge.c:3709](../runner/src/snes/interp_bridge.c#L3709)
 - Mentioned in: [docs/REGION_PACED_TIMING.md](../docs/REGION_PACED_TIMING.md)
 
 ### `SNESRECOMP_AOT_PROF`
@@ -497,18 +497,18 @@ SNESRECOMP_AOT_PROF_TO=\<n>: last frame (inclusive) the AOT profiler counts; def
 
 Compiled resume (generate --aot-resume; SNESRECOMP_AOT_RESUME=0 at run time turns it off). A deadline unwinds every compiled frame of the bounce it hits, and the scheduler used to interpret the rest of each: the suspended routine and, after its RTS, its callers, until the next call bounced. Instead the unwind records each abandoned frame (innermost last): the S at which it continues and its own entry S and return ...
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2526](../runner/src/snes/interp_bridge.c#L2526)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2529](../runner/src/snes/interp_bridge.c#L2529)
 - Read as: `const char *e = getenv("SNESRECOMP_AOT_RESUME");`
-- Read at: [runner/src/snes/interp_bridge.c:2637](../runner/src/snes/interp_bridge.c#L2637)
+- Read at: [runner/src/snes/interp_bridge.c:2640](../runner/src/snes/interp_bridge.c#L2640)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
 ### `SNESRECOMP_AOT_RESUME_TRACE`
 
 DIAGNOSTIC (SNESRECOMP_AOT_RESUME_TRACE=\<lo>-\<hi>, hex pc24 range): why a suspended compiled frame did or did not continue compiled. One "[aotr]" line per event at a PC in the range: an unwind's capture (frames recorded, or why none), a hand-back's capture, a record taken, or a record dropped (S past it, a different PC at its S, no variant, no resume label).
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2604](../runner/src/snes/interp_bridge.c#L2604)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2607](../runner/src/snes/interp_bridge.c#L2607)
 - Read as: `const char *e = getenv("SNESRECOMP_AOT_RESUME_TRACE");`
-- Read at: [runner/src/snes/interp_bridge.c:2613](../runner/src/snes/interp_bridge.c#L2613)
+- Read at: [runner/src/snes/interp_bridge.c:2616](../runner/src/snes/interp_bridge.c#L2616)
 
 ### `SNESRECOMP_APURAM_TRACE_FILE`
 
@@ -580,10 +580,10 @@ Which emulator's APU conventions to follow where the two differ (SNESRECOMP_APU_
 
 SNESRECOMP_APU_TOUCH_CYCLES=20 to charge ~20 master cycles per touch.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2599](../runner/src/common_rtl.c#L2599)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2623](../runner/src/common_rtl.c#L2623)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_APU_TOUCH_CYCLES");`
-- Read at: [runner/src/common_rtl.c:2603](../runner/src/common_rtl.c#L2603)
+- Read at: [runner/src/common_rtl.c:2627](../runner/src/common_rtl.c#L2627)
 
 ### `SNESRECOMP_AUDIO_SHADOW`
 
@@ -639,9 +639,9 @@ SNESRECOMP_BOUNDARY_RING_ENTRIES=\<n>: boundary-audit ring size, 2^14..2^24, rou
 
 Env-gated diagnostic (SNESRECOMP_C2WATCH=1): log every interpreted opcode in the menu-blit range $C2:FC40-$C2:FF00 with the live mode bits and the instruction bytes AS THE RECOMP FETCHES THEM through the runtime mapping (cpu_read8). Decisive for the C2 AOT: runtime bytes vs static ROM at addr&0xFFFFF (SDD1 MMC) vs classic LoROM ((bank-0xC0)<<15 | (pc16-0x8000)), and the real entry/mx.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4697](../runner/src/snes/interp_bridge.c#L4697)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4700](../runner/src/snes/interp_bridge.c#L4700)
 - Read as: `if (s_c2w < 0) s_c2w = getenv("SNESRECOMP_C2WATCH") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:4706](../runner/src/snes/interp_bridge.c#L4706)
+- Read at: [runner/src/snes/interp_bridge.c:4709](../runner/src/snes/interp_bridge.c#L4709)
 
 ### `SNESRECOMP_CGRAM_15BIT`
 
@@ -709,9 +709,9 @@ SNESRECOMP_CX4_ROM=\<path>: Cx4 data ROM dump to cross-check the synthesized tab
 
 SNESRECOMP_CYC_WATCH's line with the start clock (the interpreter's `start=`). The hook runs with g_interp_bridge_pc_hook_aot set, so a coverage host can tell these calls from the interpreter's. The watch is read on the first call (-1 = not yet, 0 = off, 1 = on); until it is known to be off, calls take the cold path, which keeps the original order (the hook, then the watch).
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2793](../runner/src/snes/interp_bridge.c#L2793)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2796](../runner/src/snes/interp_bridge.c#L2796)
 - Read as: `const char *e = getenv("SNESRECOMP_CYC_WATCH");`
-- Read at: [runner/src/snes/interp_bridge.c:2809](../runner/src/snes/interp_bridge.c#L2809), [runner/src/snes/interp_bridge.c:4989](../runner/src/snes/interp_bridge.c#L4989)
+- Read at: [runner/src/snes/interp_bridge.c:2812](../runner/src/snes/interp_bridge.c#L2812), [runner/src/snes/interp_bridge.c:4992](../runner/src/snes/interp_bridge.c#L4992)
 - Mentioned in: [docs/PERFORMANCE.md](../docs/PERFORMANCE.md)
 
 ### `SNESRECOMP_DATA_DIR`
@@ -721,8 +721,8 @@ Android's executable is app_process, not the game library. The activity supplies
 - Description from: comment above the read, [runner/src/host_paths.c:71](../runner/src/host_paths.c#L71)
 - Values (inferred from the read): enabled by a value starting with `/`
 - Read as: `const char *storage = getenv("SNESRECOMP_DATA_DIR");`
-- Read at: [runner/src/host_paths.c:73](../runner/src/host_paths.c#L73), [runner/src/desktop/host_main.c:6200](../runner/src/desktop/host_main.c#L6200)
-- Set at: [runner/src/desktop/host_main.c:6203](../runner/src/desktop/host_main.c#L6203), [tests/host_paths_android.c:12](../tests/host_paths_android.c#L12)
+- Read at: [runner/src/host_paths.c:73](../runner/src/host_paths.c#L73), [runner/src/desktop/host_main.c:6212](../runner/src/desktop/host_main.c#L6212)
+- Set at: [runner/src/desktop/host_main.c:6215](../runner/src/desktop/host_main.c#L6215), [tests/host_paths_android.c:12](../tests/host_paths_android.c#L12)
 
 ### `SNESRECOMP_DBTRACE`
 
@@ -754,9 +754,9 @@ SNESRECOMP_DB_TRIP_TARGET=\<hex>: DB value whose first transition arms the DB tr
 
 SNESRECOMP_DEADLINE_DIAG=1: report why the bound is not firing. Every generated block polls the deadline, so a host that arms one and still hangs cannot tell whether the deadline was never reached or one of the two depth guards is zero -- the guards are file-static and invisible from outside. Rate-limited to a handful of lines.
 
-- Description from: comment above the reading function, [runner/src/snes/interp_bridge.c:2828](../runner/src/snes/interp_bridge.c#L2828)
+- Description from: comment above the reading function, [runner/src/snes/interp_bridge.c:2831](../runner/src/snes/interp_bridge.c#L2831)
 - Read as: `if (diag_n < 0) diag_n = getenv("SNESRECOMP_DEADLINE_DIAG") ? 0 : 1000;`
-- Read at: [runner/src/snes/interp_bridge.c:2836](../runner/src/snes/interp_bridge.c#L2836), [runner/src/snes/interp_bridge.c:2854](../runner/src/snes/interp_bridge.c#L2854)
+- Read at: [runner/src/snes/interp_bridge.c:2839](../runner/src/snes/interp_bridge.c#L2839), [runner/src/snes/interp_bridge.c:2857](../runner/src/snes/interp_bridge.c#L2857)
 
 ### `SNESRECOMP_DEBUG_PORT`
 
@@ -765,7 +765,7 @@ Own this override here so title-specific hosts using a fixed default participate
 - Description from: comment above the read, [runner/src/debug_server.c:9284](../runner/src/debug_server.c#L9284)
 - Values (inferred from the read): number
 - Read as: `const char *port_env = getenv("SNESRECOMP_DEBUG_PORT");`
-- Read at: [runner/src/debug_server.c:9286](../runner/src/debug_server.c#L9286), [runner/src/desktop/host_main.c:6733](../runner/src/desktop/host_main.c#L6733)
+- Read at: [runner/src/debug_server.c:9286](../runner/src/debug_server.c#L9286), [runner/src/desktop/host_main.c:6745](../runner/src/desktop/host_main.c#L6745)
 - Set at: [tools/review_selector.py:217](../tools/review_selector.py#L217)
 
 ### `SNESRECOMP_DMA_ALIGN`
@@ -1274,19 +1274,19 @@ SNESRECOMP_HV_LOG (set): log each H/V counter latch ([hv] h clock, v, h dot, mas
 
 Focused bridge trace: SNESRECOMP_IBRWATCH="lo-hi" (hex pc24). When the bridge entry_pc24 is in range, log every call/ret with sp + the AOT-bounce return value, to localize a tail-dispatch over-pop step by step.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3533](../runner/src/snes/interp_bridge.c#L3533)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3536](../runner/src/snes/interp_bridge.c#L3536)
 - Read as: `const char *_e = getenv("SNESRECOMP_IBRWATCH");`
-- Read at: [runner/src/snes/interp_bridge.c:3545](../runner/src/snes/interp_bridge.c#L3545)
+- Read at: [runner/src/snes/interp_bridge.c:3548](../runner/src/snes/interp_bridge.c#L3548)
 - Mentioned in: [docs/validation/bringup-history.md](../docs/validation/bringup-history.md)
 
 ### `SNESRECOMP_IBRWATCH_FRAME`
 
 SNESRECOMP_IBRWATCH_FRAME optionally restricts it to one host frame.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3536](../runner/src/snes/interp_bridge.c#L3536)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3539](../runner/src/snes/interp_bridge.c#L3539)
 - Values (inferred from the read): number
 - Read as: `const char *_f = getenv("SNESRECOMP_IBRWATCH_FRAME");`
-- Read at: [runner/src/snes/interp_bridge.c:3546](../runner/src/snes/interp_bridge.c#L3546)
+- Read at: [runner/src/snes/interp_bridge.c:3549](../runner/src/snes/interp_bridge.c#L3549)
 
 ### `SNESRECOMP_IDLE_FF`
 
@@ -1302,18 +1302,18 @@ Opt-in (interp_bridge.h): SNESRECOMP_IDLE_FF overrides either way.
 
 SNESRECOMP_INTERP_DTRACE (set): log every interpreted instruction that changes the direct page register ([interp_d] frame, pc, op, D, S).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3564](../runner/src/snes/interp_bridge.c#L3564)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3567](../runner/src/snes/interp_bridge.c#L3567)
 - Read as: `dtrace = getenv("SNESRECOMP_INTERP_DTRACE") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:3565](../runner/src/snes/interp_bridge.c#L3565)
+- Read at: [runner/src/snes/interp_bridge.c:3568](../runner/src/snes/interp_bridge.c#L3568)
 
 ### `SNESRECOMP_INTERP_MS_PROF`
 
 SNESRECOMP_INTERP_MS_PROF=1: add host milliseconds per sampled PC to the interpreter histogram (SNESRECOMP_INTERP_PROFILE builds).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3667](../runner/src/snes/interp_bridge.c#L3667)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3670](../runner/src/snes/interp_bridge.c#L3670)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (_it_on < 0) { const char *_e = getenv("SNESRECOMP_INTERP_MS_PROF");`
-- Read at: [runner/src/snes/interp_bridge.c:3668](../runner/src/snes/interp_bridge.c#L3668)
+- Read at: [runner/src/snes/interp_bridge.c:3671](../runner/src/snes/interp_bridge.c#L3671)
 
 ### `SNESRECOMP_INTERP_NOAPU`
 
@@ -1336,53 +1336,53 @@ Dump the opcode-cost histogram (SNESRECOMP_INTERP_OPCODE_HIST) sorted by total h
 
 SNESRECOMP_INTERP_PCTRACE=N: print the PC every N steps. For the case the bail-time trace cannot reach -- a run that never bails and never returns, where the question is simply "where is it".
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3690](../runner/src/snes/interp_bridge.c#L3690)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3693](../runner/src/snes/interp_bridge.c#L3693)
 - Values (inferred from the read): number
 - Read as: `if (pct < 0) { const char *e = getenv("SNESRECOMP_INTERP_PCTRACE");`
-- Read at: [runner/src/snes/interp_bridge.c:3694](../runner/src/snes/interp_bridge.c#L3694)
+- Read at: [runner/src/snes/interp_bridge.c:3697](../runner/src/snes/interp_bridge.c#L3697)
 
 ### `SNESRECOMP_INTERP_PROFILE_END`
 
 SNESRECOMP_INTERP_PROFILE_END=\<frame>: last frame counted by the per-PC interpreter histogram (SNESRECOMP_INTERP_PROFILE builds); default all.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3462](../runner/src/snes/interp_bridge.c#L3462)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3465](../runner/src/snes/interp_bridge.c#L3465)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_INTERP_PROFILE_END");`
-- Read at: [runner/src/snes/interp_bridge.c:3463](../runner/src/snes/interp_bridge.c#L3463)
+- Read at: [runner/src/snes/interp_bridge.c:3466](../runner/src/snes/interp_bridge.c#L3466)
 
 ### `SNESRECOMP_INTERP_PROFILE_START`
 
 SNESRECOMP_INTERP_PROFILE_START=\<frame>: first frame counted by the per-PC interpreter histogram (SNESRECOMP_INTERP_PROFILE builds); default all.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3460](../runner/src/snes/interp_bridge.c#L3460)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3463](../runner/src/snes/interp_bridge.c#L3463)
 - Read as: `const char *s = getenv("SNESRECOMP_INTERP_PROFILE_START");`
-- Read at: [runner/src/snes/interp_bridge.c:3461](../runner/src/snes/interp_bridge.c#L3461)
+- Read at: [runner/src/snes/interp_bridge.c:3464](../runner/src/snes/interp_bridge.c#L3464)
 
 ### `SNESRECOMP_INTERP_RATE_LOG`
 
 SNESRECOMP_INTERP_RATE_LOG (set): log host time per 8192 interpreted steps ([rate] ns/step) (SNESRECOMP_INTERP_PROFILE builds).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4627](../runner/src/snes/interp_bridge.c#L4627)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4630](../runner/src/snes/interp_bridge.c#L4630)
 - Read as: `if (_rl_on < 0) _rl_on = getenv("SNESRECOMP_INTERP_RATE_LOG") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:4628](../runner/src/snes/interp_bridge.c#L4628)
+- Read at: [runner/src/snes/interp_bridge.c:4631](../runner/src/snes/interp_bridge.c#L4631)
 
 ### `SNESRECOMP_INTERP_STEP_CAP`
 
 SNESRECOMP_INTERP_STEP_CAP=N: max interpreter steps per uninterrupted run before it bails (default 2000000, minimum 1000).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3110](../runner/src/snes/interp_bridge.c#L3110)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3113](../runner/src/snes/interp_bridge.c#L3113)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_INTERP_STEP_CAP");`
-- Read at: [runner/src/snes/interp_bridge.c:3111](../runner/src/snes/interp_bridge.c#L3111)
-- Set at: [tests/interp816/bridge_test.c:1815](../tests/interp816/bridge_test.c#L1815), [tests/interp816/bridge_test.c:1817](../tests/interp816/bridge_test.c#L1817)
+- Read at: [runner/src/snes/interp_bridge.c:3114](../runner/src/snes/interp_bridge.c#L3114)
+- Set at: [tests/interp816/bridge_test.c:1821](../tests/interp816/bridge_test.c#L1821), [tests/interp816/bridge_test.c:1823](../tests/interp816/bridge_test.c#L1823)
 
 ### `SNESRECOMP_INTERP_TRACE`
 
 Opt-in diagnostic (SNESRECOMP_INTERP_TRACE=1): on a step-cap BAIL, dump the entry path + the loop the interpreter was stuck in, so we can classify a bail as hardware-wait spin vs wrong-target vs mis-decode. Off by default.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3118](../runner/src/snes/interp_bridge.c#L3118)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3121](../runner/src/snes/interp_bridge.c#L3121)
 - Read as: `if (v < 0) v = getenv("SNESRECOMP_INTERP_TRACE") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:3124](../runner/src/snes/interp_bridge.c#L3124)
+- Read at: [runner/src/snes/interp_bridge.c:3127](../runner/src/snes/interp_bridge.c#L3127)
 
 ### `SNESRECOMP_LAGSTAT`
 
@@ -1428,20 +1428,20 @@ Env override SNESRECOMP_LLE_APU_FLUSH_THRESH is a diagnostic lever: 0 restores t
 
 Env SNESRECOMP_LLE_BOUNCE overrides; the build default comes from SNESRECOMP_LLE_BOUNCE_DEFAULT so an immature variant can ship interpret-everything while its cfg is enriched (Rockman X JP: its auto-discovered compiled bodies have never passed a fixes pass, and the bounced-vs-interpreted differential splits wholesale at cp2 — bounce stays off there until the tier-2 loop matures the cfg).
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3041](../runner/src/snes/interp_bridge.c#L3041)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3044](../runner/src/snes/interp_bridge.c#L3044)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_LLE_BOUNCE");`
-- Read at: [runner/src/snes/interp_bridge.c:3061](../runner/src/snes/interp_bridge.c#L3061)
+- Read at: [runner/src/snes/interp_bridge.c:3064](../runner/src/snes/interp_bridge.c#L3064)
 - Mentioned in: [docs/BENCHMARKING.md](../docs/BENCHMARKING.md), [docs/HLE_FUNC.md](../docs/HLE_FUNC.md), [docs/LLE_SCHEDULER.md](../docs/LLE_SCHEDULER.md), [docs/REGION_PACED_TIMING.md](../docs/REGION_PACED_TIMING.md), [docs/SD3_INTERP_CAP_TRIAGE.md](../docs/SD3_INTERP_CAP_TRIAGE.md)
 
 ### `SNESRECOMP_LLE_INTERP_TARGET`
 
 Target-scoped LLE differential: keep the rich scheduler/AOT bounce enabled globally while forcing one suspect call through the byte interpreter. Value is a hex PC24 (LoROM mirrors compare equal).
 
-- Description from: comment above the reading function, [runner/src/snes/interp_bridge.c:3067](../runner/src/snes/interp_bridge.c#L3067)
+- Description from: comment above the reading function, [runner/src/snes/interp_bridge.c:3070](../runner/src/snes/interp_bridge.c#L3070)
 - Values (inferred from the read): number
 - Read as: `const char *v = getenv("SNESRECOMP_LLE_INTERP_TARGET");`
-- Read at: [runner/src/snes/interp_bridge.c:3074](../runner/src/snes/interp_bridge.c#L3074)
+- Read at: [runner/src/snes/interp_bridge.c:3077](../runner/src/snes/interp_bridge.c#L3077)
 - Mentioned in: [docs/HLE_FUNC.md](../docs/HLE_FUNC.md)
 
 ### `SNESRECOMP_LLE_INTERP_TARGET_FILE`
@@ -1450,7 +1450,7 @@ Lazy-load the SNESRECOMP_LLE_INTERP_TARGET_FILE set (idempotent). Shared by the 
 
 - Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2141](../runner/src/snes/interp_bridge.c#L2141)
 - Read as: `const char *fp = getenv("SNESRECOMP_LLE_INTERP_TARGET_FILE");`
-- Read at: [runner/src/snes/interp_bridge.c:2148](../runner/src/snes/interp_bridge.c#L2148), [runner/src/snes/interp_bridge.c:2638](../runner/src/snes/interp_bridge.c#L2638)
+- Read at: [runner/src/snes/interp_bridge.c:2148](../runner/src/snes/interp_bridge.c#L2148), [runner/src/snes/interp_bridge.c:2641](../runner/src/snes/interp_bridge.c#L2641)
 
 ### `SNESRECOMP_LUA_PAUSED`
 
@@ -1518,43 +1518,43 @@ SNESRECOMP_NATIVE_PACE_STAT: one stderr line per 60 fields, and a total.
 
 SNESRECOMP_NO_D9FF=1: disable the interpreter fast path for the LDA $D9 / BEQ work-wait loop at $C0:84B2 (same timing, less dispatch). Default on.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3636](../runner/src/snes/interp_bridge.c#L3636)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3639](../runner/src/snes/interp_bridge.c#L3639)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_e = getenv("SNESRECOMP_NO_D9FF");`
-- Read at: [runner/src/snes/interp_bridge.c:3637](../runner/src/snes/interp_bridge.c#L3637)
+- Read at: [runner/src/snes/interp_bridge.c:3640](../runner/src/snes/interp_bridge.c#L3640)
 
 ### `SNESRECOMP_NO_POLLGATE`
 
 SNESRECOMP_NO_POLLGATE=1 disables the shape recognizers for diagnostics. The reads happen outside the bus-timing window (s_interp_bus_timing_active), so they never contributed to master_cycles.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3629](../runner/src/snes/interp_bridge.c#L3629)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3632](../runner/src/snes/interp_bridge.c#L3632)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_e = getenv("SNESRECOMP_NO_POLLGATE");`
-- Read at: [runner/src/snes/interp_bridge.c:3641](../runner/src/snes/interp_bridge.c#L3641)
+- Read at: [runner/src/snes/interp_bridge.c:3644](../runner/src/snes/interp_bridge.c#L3644)
 
 ### `SNESRECOMP_NO_VBLANK_FF`
 
 SNESRECOMP_NO_VBLANK_FF=1: disable fast-forwarding the beam through recognized $4212 vblank-wait spin loops.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3935](../runner/src/snes/interp_bridge.c#L3935)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3938](../runner/src/snes/interp_bridge.c#L3938)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_e = getenv("SNESRECOMP_NO_VBLANK_FF");`
-- Read at: [runner/src/snes/interp_bridge.c:3936](../runner/src/snes/interp_bridge.c#L3936)
+- Read at: [runner/src/snes/interp_bridge.c:3939](../runner/src/snes/interp_bridge.c#L3939)
 
 ### `SNESRECOMP_OFFRAILS_STDERR`
 
 SNESRECOMP_OFFRAILS_STDERR=1: print one stderr line (address, PB/DB/S, function) on the first off-rails ROM-pointer access; unset or 0 = silent.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:2243](../runner/src/common_rtl.c#L2243)
+- Description from: comment above the read, [runner/src/common_rtl.c:2267](../runner/src/common_rtl.c#L2267)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *verbose = getenv("SNESRECOMP_OFFRAILS_STDERR");`
-- Read at: [runner/src/common_rtl.c:2244](../runner/src/common_rtl.c#L2244)
+- Read at: [runner/src/common_rtl.c:2268](../runner/src/common_rtl.c#L2268)
 
 ### `SNESRECOMP_ORACLE`
 
 SNESRECOMP_ORACLE (snes/aot_oracle.c): keep the whole machine around a speculative interpreted re-run of one compiled call, from INSIDE a guest call -- where RtlGuestScopeRun refuses. The same parts as the scope: the device serializer, the Snes/DMA/PPU structs, the rollback residue (g_cpu, clocks, bridge pacing) and the tail-call context.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1827](../runner/src/common_rtl.c#L1827)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1849](../runner/src/common_rtl.c#L1849)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *o = getenv("SNESRECOMP_ORACLE"), *f = getenv("SNESRECOMP_ORACLE_FRAMES");`
 - Read at: [runner/src/common_rtl.c:200](../runner/src/common_rtl.c#L200), [runner/src/snes/aot_oracle.c:436](../runner/src/snes/aot_oracle.c#L436)
@@ -1613,15 +1613,15 @@ Dev hotspot sampler (SNESRECOMP_PHASE_MS): top EXACT PCs executed by the interpr
 
 - Description from: comment elsewhere in the file, [runner/src/snes/interp816.c:285](../runner/src/snes/interp816.c#L285)
 - Read as: `if (getenv("SNESRECOMP_PHASE_MS")) {`
-- Read at: [runner/src/common_rtl.c:2993](../runner/src/common_rtl.c#L2993), [runner/src/snes/interp816.c:358](../runner/src/snes/interp816.c#L358)
+- Read at: [runner/src/common_rtl.c:3017](../runner/src/common_rtl.c#L3017), [runner/src/snes/interp816.c:358](../runner/src/snes/interp816.c#L358)
 
 ### `SNESRECOMP_PORT_LOG`
 
 SNESRECOMP_PORT_LOG=1: every CPU access to $2140, "[pl] C\<R|W> \<val> \<master clock>".
 
-- Description from: comment above the reading function, [runner/src/common_rtl.c:2665](../runner/src/common_rtl.c#L2665)
+- Description from: comment above the reading function, [runner/src/common_rtl.c:2689](../runner/src/common_rtl.c#L2689)
 - Read as: `if (g_apu_port_log < 0) g_apu_port_log = getenv("SNESRECOMP_PORT_LOG") != NULL;`
-- Read at: [runner/src/common_rtl.c:2668](../runner/src/common_rtl.c#L2668), [runner/src/snes/apu.c:79](../runner/src/snes/apu.c#L79)
+- Read at: [runner/src/common_rtl.c:2692](../runner/src/common_rtl.c#L2692), [runner/src/snes/apu.c:79](../runner/src/snes/apu.c#L79)
 
 ### `SNESRECOMP_PPU_HEARTBEAT`
 
@@ -1636,9 +1636,9 @@ SNESRECOMP_PPU_HEARTBEAT=\<n>: every n frames print a PPU/DMA status line to std
 
 SNESRECOMP_PPU_READ_LOG=1: "[ppur] \<reg> \<val> \<cpu clock>" per PPU register read (a probe).
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2417](../runner/src/common_rtl.c#L2417)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2441](../runner/src/common_rtl.c#L2441)
 - Read as: `if (ppur_log < 0) ppur_log = getenv("SNESRECOMP_PPU_READ_LOG") != NULL;`
-- Read at: [runner/src/common_rtl.c:2419](../runner/src/common_rtl.c#L2419)
+- Read at: [runner/src/common_rtl.c:2443](../runner/src/common_rtl.c#L2443)
 
 ### `SNESRECOMP_PPU_RENDER_READS`
 
@@ -1823,7 +1823,7 @@ SNESRECOMP_REWIND_DEPTH=\<n>: number of rewind snapshots kept (clamped 4..240; d
 - Values (inferred from the read): read through `env_int(name, def, lo, hi)`
 - Read as: `s_depth = env_int("SNESRECOMP_REWIND_DEPTH", def_depth, RW_DEPTH_MIN, RW_DEPTH_MAX);`
 - Read at: [runner/src/snes_rewind.c:105](../runner/src/snes_rewind.c#L105)
-- Set at: [tests/rewind/rewind_test.c:65](../tests/rewind/rewind_test.c#L65)
+- Set at: [tests/rewind/rewind_test.c:69](../tests/rewind/rewind_test.c#L69)
 
 ### `SNESRECOMP_REWIND_INTERVAL`
 
@@ -1833,7 +1833,7 @@ SNESRECOMP_REWIND_INTERVAL=\<frames>: frames between rewind snapshots (clamped 1
 - Values (inferred from the read): read through `env_int(name, def, lo, hi)`
 - Read as: `s_interval = env_int("SNESRECOMP_REWIND_INTERVAL", def_interval, RW_INTERVAL_MIN, RW_INTERVAL_MAX);`
 - Read at: [runner/src/snes_rewind.c:109](../runner/src/snes_rewind.c#L109)
-- Set at: [runner/tests/run_mmx_state_tests.py:12](../runner/tests/run_mmx_state_tests.py#L12), [tests/rewind/rewind_test.c:66](../tests/rewind/rewind_test.c#L66)
+- Set at: [runner/tests/run_mmx_state_tests.py:12](../runner/tests/run_mmx_state_tests.py#L12), [tests/rewind/rewind_test.c:70](../tests/rewind/rewind_test.c#L70)
 
 ### `SNESRECOMP_ROM_PTR_TRACE`
 
@@ -2002,10 +2002,10 @@ set only if this prologue adopts a tailcall return context (below)
 
 SNESRECOMP_SYNC_WATCH=N: log APU master-clock syncs within 200 master clocks of CPU master cycle N to stderr.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:2771](../runner/src/common_rtl.c#L2771)
+- Description from: comment above the read, [runner/src/common_rtl.c:2795](../runner/src/common_rtl.c#L2795)
 - Values (inferred from the read): number
 - Read as: `if (watch == -2) { const char *e = getenv("SNESRECOMP_SYNC_WATCH"); watch = e ? atoll(e) : -1; }`
-- Read at: [runner/src/common_rtl.c:2772](../runner/src/common_rtl.c#L2772)
+- Read at: [runner/src/common_rtl.c:2796](../runner/src/common_rtl.c#L2796)
 
 ### `SNESRECOMP_TIER2`
 
@@ -2033,7 +2033,7 @@ SNESRECOMP_TIER2: fallback for SNESRECOMP_TIER2_CAPTURE when unset; 1/true/on/ye
 - Values (inferred from the read): values `0`
 - Read as: `v = getenv("SNESRECOMP_TIER2_JOURNAL");`
 - Read at: [runner/src/snes/tier2_capture.c:86](../runner/src/snes/tier2_capture.c#L86), [runner/src/snes/tier2_capture.c:251](../runner/src/snes/tier2_capture.c#L251), [runner/src/desktop/coverage_bundle.c:83](../runner/src/desktop/coverage_bundle.c#L83)
-- Set at: [tests/interp816/bridge_test.c:1806](../tests/interp816/bridge_test.c#L1806), [tests/interp816/bridge_test.c:1808](../tests/interp816/bridge_test.c#L1808), [tests/v2/test_mod_hook.py:664](../tests/v2/test_mod_hook.py#L664)
+- Set at: [tests/interp816/bridge_test.c:1812](../tests/interp816/bridge_test.c#L1812), [tests/interp816/bridge_test.c:1814](../tests/interp816/bridge_test.c#L1814), [tests/v2/test_mod_hook.py:685](../tests/v2/test_mod_hook.py#L685), [tests/v2/test_mod_hook.py:784](../tests/v2/test_mod_hook.py#L784)
 - Mentioned in: [docs/COVERAGE_FEEDBACK.md](../docs/COVERAGE_FEEDBACK.md)
 
 ### `SNESRECOMP_TIER2_MANIFEST`
@@ -2049,10 +2049,10 @@ Explicit output names otherwise overwrite the last session's exclusive costs on 
 
 SNESRECOMP_TIER2_VERBOSE=1: print the path of the per-run tier-2 coverage manifest when it is written.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6366](../runner/src/snes/interp_bridge.c#L6366)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6369](../runner/src/snes/interp_bridge.c#L6369)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *value = getenv("SNESRECOMP_TIER2_VERBOSE");`
-- Read at: [runner/src/snes/interp_bridge.c:6367](../runner/src/snes/interp_bridge.c#L6367)
+- Read at: [runner/src/snes/interp_bridge.c:6370](../runner/src/snes/interp_bridge.c#L6370)
 
 ### `SNESRECOMP_TIMING_HORIZON`
 
@@ -2084,9 +2084,9 @@ SNESRECOMP_TRAP_ANCESTOR_FRAMES=\<lo>-\<hi>: limit SNESRECOMP_TRAP_ANCESTOR fram
 
 DIAGNOSTIC (SNESRECOMP_TRAP_BADPB=1): the interpreter must never step into a program bank this cartridge does not have. For a LoROM image the valid exec banks are $00-$3F, their $80-$BF mirrors, and WRAM $7E/$7F; a PB in $40-$7D or $C0-$FF means a control transfer handed us a corrupted target (e.g. an RTL that popped a garbage return-frame bank byte).
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4737](../runner/src/snes/interp_bridge.c#L4737)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4740](../runner/src/snes/interp_bridge.c#L4740)
 - Read as: `if (_tbp < 0) _tbp = getenv("SNESRECOMP_TRAP_BADPB") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:4747](../runner/src/snes/interp_bridge.c#L4747)
+- Read at: [runner/src/snes/interp_bridge.c:4750](../runner/src/snes/interp_bridge.c#L4750)
 
 ### `SNESRECOMP_TRAP_NLR`
 
@@ -2109,18 +2109,18 @@ DIAGNOSTIC (SNESRECOMP_TRAP_RTS=\<hex pc24>): real-time stderr dump of ONE RTS/R
 
 DIAGNOSTIC (SNESRECOMP_TRAP_YIELD=\<lo>-\<hi> hex pc24 range): print every LLE yield unwind whose resume PC falls in the range, with the live guest S and the function that yielded. A yield mid-body returns the unwind sentinel, which every caller propagates as `return _r - 1` — so a yield deep in a call chain makes each ancestor exit without its epilogue.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2922](../runner/src/snes/interp_bridge.c#L2922)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:2925](../runner/src/snes/interp_bridge.c#L2925)
 - Read as: `const char *e = getenv("SNESRECOMP_TRAP_YIELD");`
-- Read at: [runner/src/snes/interp_bridge.c:2933](../runner/src/snes/interp_bridge.c#L2933)
+- Read at: [runner/src/snes/interp_bridge.c:2936](../runner/src/snes/interp_bridge.c#L2936)
 
 ### `SNESRECOMP_VFF_LOG`
 
 SNESRECOMP_VFF_LOG=1: log each arrival at a recognized $4212 vblank-wait spin ([VFF] frame, pc, master clock, beam position).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3938](../runner/src/snes/interp_bridge.c#L3938)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:3941](../runner/src/snes/interp_bridge.c#L3941)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_l = getenv("SNESRECOMP_VFF_LOG");`
-- Read at: [runner/src/snes/interp_bridge.c:3939](../runner/src/snes/interp_bridge.c#L3939)
+- Read at: [runner/src/snes/interp_bridge.c:3942](../runner/src/snes/interp_bridge.c#L3942)
 
 ### `SNESRECOMP_VRAM_RING_ENTRIES`
 
@@ -2177,10 +2177,10 @@ SNESRECOMP_WLOG_FUNC_PREFIX overrides the historical "vram_payload_handler_M" de
 
 SNESRECOMP_WLOG_INTERP_TARGET=\<hex pc24>: interpreted function whose writes go to the SNESRECOMP_WLOG write log (default BB8CB5).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6028](../runner/src/snes/interp_bridge.c#L6028)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6031](../runner/src/snes/interp_bridge.c#L6031)
 - Values (inferred from the read): number
 - Read as: `const char *wlog_target_env = getenv("SNESRECOMP_WLOG_INTERP_TARGET");`
-- Read at: [runner/src/snes/interp_bridge.c:6029](../runner/src/snes/interp_bridge.c#L6029)
+- Read at: [runner/src/snes/interp_bridge.c:6032](../runner/src/snes/interp_bridge.c#L6032)
 
 ### `SNESRECOMP_WLOG_MAXCALLS`
 
@@ -2197,7 +2197,7 @@ SNESRECOMP_WLOG_STATE: when set, each SNESRECOMP_WLOG_ADDR line also records CPU
 
 - Description from: comment above the read, [runner/src/cpu_state.c:168](../runner/src/cpu_state.c#L168)
 - Read as: `g_wlog_addr_state = getenv("SNESRECOMP_WLOG_STATE") != NULL;`
-- Read at: [runner/src/cpu_state.c:169](../runner/src/cpu_state.c#L169), [runner/src/snes/interp_bridge.c:3522](../runner/src/snes/interp_bridge.c#L3522)
+- Read at: [runner/src/cpu_state.c:169](../runner/src/cpu_state.c#L169), [runner/src/snes/interp_bridge.c:3525](../runner/src/snes/interp_bridge.c#L3525)
 
 ### `SNESRECOMP_WRAM_TRACE_FILE`
 
@@ -2335,9 +2335,9 @@ SNESRECOMP_WS_YLOG=1: log widescreen margin vertical-shift estimates and the app
 
 Focused mode-switch trace (SNESRECOMP_XCE_TRACE=1): every interpreted XCE with pc/frame/e-before — localizes which guest routine leaves the frame in emulation mode when an A/B run splits on the E flag.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4665](../runner/src/snes/interp_bridge.c#L4665)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4668](../runner/src/snes/interp_bridge.c#L4668)
 - Read as: `if (_xt < 0) _xt = getenv("SNESRECOMP_XCE_TRACE") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:4670](../runner/src/snes/interp_bridge.c#L4670)
+- Read at: [runner/src/snes/interp_bridge.c:4673](../runner/src/snes/interp_bridge.c#L4673)
 
 ### `SNESRECOMP_YIELD_DIAG`
 
@@ -2351,18 +2351,18 @@ SNESRECOMP_YIELD_DIAG (set): log the interpreter spinning in a yield-flag wait l
 
 SNESRECOMP_YIELD_STACK_DIAG (set): from frame 5390 on, log each consumed yield unwind ([yield_stack] bounce target, SP before/after, resume PC).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5209](../runner/src/snes/interp_bridge.c#L5209)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5212](../runner/src/snes/interp_bridge.c#L5212)
 - Read as: `s_yield_stack_diag = getenv("SNESRECOMP_YIELD_STACK_DIAG") != NULL;`
-- Read at: [runner/src/snes/interp_bridge.c:5210](../runner/src/snes/interp_bridge.c#L5210)
+- Read at: [runner/src/snes/interp_bridge.c:5213](../runner/src/snes/interp_bridge.c#L5213)
 
 ### `SNES_COSIM_ACCURATE_APU`
 
 SNES_COSIM_ACCURATE_APU=1, pace the SPC from the region-weighted master clock at the true SPC:master ratio (exactly like the interp816 ref), instead of the +256/APU-touch synthetic estimate. Two recomp instances that boot IDENTICALLY and differ ONLY in this pacing choice stay bit-identical until synthetic pacing first yields a different APU value — the off-cue's first observable effect, cleanly localized.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2559](../runner/src/common_rtl.c#L2559)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2583](../runner/src/common_rtl.c#L2583)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (s_accurate < 0) { const char *e = getenv("SNES_COSIM_ACCURATE_APU");`
-- Read at: [runner/src/common_rtl.c:2566](../runner/src/common_rtl.c#L2566)
+- Read at: [runner/src/common_rtl.c:2590](../runner/src/common_rtl.c#L2590)
 
 ### `SNES_COSIM_APU_SHARED`
 
@@ -2788,10 +2788,10 @@ PYTHON: path to the Python interpreter used for codegen, if it is an existing fi
 
 RECOMPLAUNCHER_MODE=bigpicture (set by RecompLauncher): start this run in desktop full screen when fullscreen is configured off.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:6769](../runner/src/desktop/host_main.c#L6769)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:6781](../runner/src/desktop/host_main.c#L6781)
 - Values (inferred from the read): values `bigpicture`
 - Read as: `const char *rl_mode = getenv("RECOMPLAUNCHER_MODE");`
-- Read at: [runner/src/desktop/host_main.c:6771](../runner/src/desktop/host_main.c#L6771)
+- Read at: [runner/src/desktop/host_main.c:6783](../runner/src/desktop/host_main.c#L6783)
 
 ### `RETCOMM_DATA_HOME`
 
@@ -2822,9 +2822,9 @@ RETCOMM_TOOLCHAIN_DIR explicit override 2. \<exe dir>/toolchain, \<root>/toolcha
 
 A dummy video driver means CI or a screenshot harness: there is no one to answer a GUI, and blocking on one would hang the job. That holds for recomp-ui's window and for the console resolver's native file picker alike -- and a build without recomp-ui reaches the picker on every launch that names no ROM and finds none.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:6527](../runner/src/desktop/host_main.c#L6527)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:6539](../runner/src/desktop/host_main.c#L6539)
 - Read as: `else if (!getenv("SDL_VIDEODRIVER") && !getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {`
-- Read at: [runner/src/desktop/headless_capture.c:331](../runner/src/desktop/headless_capture.c#L331), [runner/src/desktop/host_main.c:6532](../runner/src/desktop/host_main.c#L6532)
+- Read at: [runner/src/desktop/headless_capture.c:331](../runner/src/desktop/headless_capture.c#L331), [runner/src/desktop/host_main.c:6544](../runner/src/desktop/host_main.c#L6544)
 - Set at: [runner/src/desktop/headless_capture.c:326](../runner/src/desktop/headless_capture.c#L326), [runner/src/desktop/headless_capture.c:333](../runner/src/desktop/headless_capture.c#L333), [runner/tests/diagnostics/run_session_test.py:15](../runner/tests/diagnostics/run_session_test.py#L15), [runner/tests/diagnostics/run_writer_test.py:9](../runner/tests/diagnostics/run_writer_test.py#L9), [tools/funcdiff/funcdiff.py:79](../tools/funcdiff/funcdiff.py#L79), [tools/replay_diagnostic.py:250](../tools/replay_diagnostic.py#L250)
 - Mentioned in: [docs/FUNC_DIFF.md](../docs/FUNC_DIFF.md), [docs/ORACLE.md](../docs/ORACLE.md), [docs/SMOOTH_MOTION.md](../docs/SMOOTH_MOTION.md), [docs/SPC_RECOMP.md](../docs/SPC_RECOMP.md)
 
@@ -2873,11 +2873,11 @@ SNESRECOMP_CMAKE_ARGS ';'-separated -D values for the configure
 
 Before SDL_Init: the hint must be in place when joysticks start.
 
-- Description from: comment above the reading function, [runner/src/desktop/host_main.c:3185](../runner/src/desktop/host_main.c#L3185)
+- Description from: comment above the reading function, [runner/src/desktop/host_main.c:3197](../runner/src/desktop/host_main.c#L3197)
 - Also read as: `<env_prefix>_CONTROLLER_THREAD`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const bool wanted = SnesHostSwitch(HostGetenv("CONTROLLER_THREAD"), g_config.controller_thread);`
-- Read at: [runner/src/desktop/host_main.c:3187](../runner/src/desktop/host_main.c#L3187)
+- Read at: [runner/src/desktop/host_main.c:3199](../runner/src/desktop/host_main.c#L3199)
 - Mentioned in: [docs/WINDOWS_STARTUP_TIMING.md](../docs/WINDOWS_STARTUP_TIMING.md)
 
 ### `SNESRECOMP_COVERAGE_BUNDLE_DIR`
@@ -2900,29 +2900,29 @@ SNESRECOMP_COVERAGE_PROOF_DIR: set to the open coverage bundle's directory for t
 
 SNESRECOMP_CX4_HOST_COSTS=0 (private-review builds): turn off Cx4 per-entry host cost clocks while frame timing is recorded; on by default.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7313](../runner/src/desktop/host_main.c#L7313)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7325](../runner/src/desktop/host_main.c#L7325)
 - Also read as: `<env_prefix>_CX4_HOST_COSTS`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *cx4_costs = HostGetenv("CX4_HOST_COSTS");`
-- Read at: [runner/src/desktop/host_main.c:7315](../runner/src/desktop/host_main.c#L7315)
+- Read at: [runner/src/desktop/host_main.c:7327](../runner/src/desktop/host_main.c#L7327)
 
 ### `SNESRECOMP_CX4_SHADOW`
 
 SNESRECOMP_CX4_SHADOW=1 (private-review builds): the original Cx4 graphics path drives output while the native result is checked against it.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7306](../runner/src/desktop/host_main.c#L7306)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7318](../runner/src/desktop/host_main.c#L7318)
 - Also read as: `<env_prefix>_CX4_SHADOW`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *shadow = HostGetenv("CX4_SHADOW");`
-- Read at: [runner/src/desktop/host_main.c:7308](../runner/src/desktop/host_main.c#L7308)
+- Read at: [runner/src/desktop/host_main.c:7320](../runner/src/desktop/host_main.c#L7320)
 
 ### `SNESRECOMP_DUMP_DIR`
 
 SNESRECOMP_DUMP_DIR=\<dir>: directory for the files written by the input script's dump \<tag> command; unset writes them to the current directory.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:1769](../runner/src/desktop/host_main.c#L1769)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:1781](../runner/src/desktop/host_main.c#L1781)
 - Read as: `const char *dir = getenv("SNESRECOMP_DUMP_DIR");`
-- Read at: [runner/src/desktop/host_main.c:1771](../runner/src/desktop/host_main.c#L1771)
+- Read at: [runner/src/desktop/host_main.c:1783](../runner/src/desktop/host_main.c#L1783)
 
 ### `SNESRECOMP_FORCE_SETUP`
 
@@ -2964,7 +2964,7 @@ Diagnostics only (FRAME_TIMING): one call per present while a timing capture run
 - Also read as: `<env_prefix>_FRAME_TIMING`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (kDebugFlag || HostGetenv("HOST_PROFILE") || HostGetenv("FRAME_TIMING")) {`
-- Read at: [runner/src/desktop/host_main.c:4648](../runner/src/desktop/host_main.c#L4648), [runner/src/desktop/host_main.c:7224](../runner/src/desktop/host_main.c#L7224)
+- Read at: [runner/src/desktop/host_main.c:4660](../runner/src/desktop/host_main.c#L4660), [runner/src/desktop/host_main.c:7236](../runner/src/desktop/host_main.c#L7236)
 - Mentioned in: [docs/FRAME_PACING.md](../docs/FRAME_PACING.md), [docs/SMOOTH_MOTION.md](../docs/SMOOTH_MOTION.md), [docs/WINDOWS_STARTUP_TIMING.md](../docs/WINDOWS_STARTUP_TIMING.md)
 
 ### `SNESRECOMP_GEN_DIR`
@@ -2988,10 +2988,10 @@ Prepared double-precision camera jobs are optional. Register jobs retain the GL3
 
 SNESRECOMP_HEADLESS_PRESENT=1 keeps it too, for debugging the presenter itself on an offscreen driver.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:6841](../runner/src/desktop/host_main.c#L6841)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:6853](../runner/src/desktop/host_main.c#L6853)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *present = getenv("SNESRECOMP_HEADLESS_PRESENT");`
-- Read at: [runner/src/desktop/host_main.c:6843](../runner/src/desktop/host_main.c#L6843)
+- Read at: [runner/src/desktop/host_main.c:6855](../runner/src/desktop/host_main.c#L6855)
 - Mentioned in: [docs/HEADLESS_GATES.md](../docs/HEADLESS_GATES.md)
 
 ### `SNESRECOMP_HOST_PROFILE`
@@ -3002,7 +3002,7 @@ Opt-in wall-time diagnostics (SNESRECOMP_HOST_PROFILE=1). No guest state is samp
 - Also read as: `<env_prefix>_HOST_PROFILE`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (kDebugFlag || HostGetenv("HOST_PROFILE") || HostGetenv("FRAME_TIMING")) {`
-- Read at: [runner/src/desktop/host_main.c:4648](../runner/src/desktop/host_main.c#L4648), [runner/src/desktop/host_main.c:7228](../runner/src/desktop/host_main.c#L7228)
+- Read at: [runner/src/desktop/host_main.c:4660](../runner/src/desktop/host_main.c#L4660), [runner/src/desktop/host_main.c:7240](../runner/src/desktop/host_main.c#L7240)
 - Mentioned in: [docs/SMOOTH_MOTION.md](../docs/SMOOTH_MOTION.md)
 
 ### `SNESRECOMP_HOST_PROFILE_START_FRAME`
@@ -3013,40 +3013,40 @@ Optionally set `SNESRECOMP_HOST_PROFILE_START_FRAME` (default 1). Exit normally 
 - Also read as: `<env_prefix>_HOST_PROFILE_START_FRAME`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `unsigned profile_first = HostGetenv("HOST_PROFILE_START_FRAME")`
-- Read at: [runner/src/desktop/host_main.c:7229](../runner/src/desktop/host_main.c#L7229), [runner/src/desktop/host_main.c:7230](../runner/src/desktop/host_main.c#L7230)
+- Read at: [runner/src/desktop/host_main.c:7241](../runner/src/desktop/host_main.c#L7241), [runner/src/desktop/host_main.c:7242](../runner/src/desktop/host_main.c#L7242)
 - Mentioned in: [docs/WINDOWS_STARTUP_TIMING.md](../docs/WINDOWS_STARTUP_TIMING.md)
 
 ### `SNESRECOMP_INGAME_LAUNCHER_SELFTEST`
 
 The self-test's proof that the presenter came back: a capture of the real framebuffer (OpenGL only), not the CPU-side field.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:6003](../runner/src/desktop/host_main.c#L6003)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:6015](../runner/src/desktop/host_main.c#L6015)
 - Also read as: `<env_prefix>_INGAME_LAUNCHER_SELFTEST`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("INGAME_LAUNCHER_SELFTEST")) RequestScreenshot();`
-- Read at: [runner/src/desktop/host_main.c:6005](../runner/src/desktop/host_main.c#L6005), [runner/src/desktop/host_main.c:7836](../runner/src/desktop/host_main.c#L7836)
+- Read at: [runner/src/desktop/host_main.c:6017](../runner/src/desktop/host_main.c#L6017), [runner/src/desktop/host_main.c:7849](../runner/src/desktop/host_main.c#L7849)
 - Mentioned in: [docs/LAUNCHER_DESIGN.md](../docs/LAUNCHER_DESIGN.md)
 
 ### `SNESRECOMP_INGAME_LAUNCHER_SELFTEST_RESTART`
 
 SNESRECOMP_INGAME_LAUNCHER_SELFTEST_RESTART (non-empty): make Play in the in-game launcher restart the process even when nothing changed; cleared for the child.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:5950](../runner/src/desktop/host_main.c#L5950)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:5962](../runner/src/desktop/host_main.c#L5962)
 - Also read as: `<env_prefix>_INGAME_LAUNCHER_SELFTEST_RESTART`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (!why && HostGetenv("INGAME_LAUNCHER_SELFTEST_RESTART")) {`
-- Read at: [runner/src/desktop/host_main.c:5951](../runner/src/desktop/host_main.c#L5951)
+- Read at: [runner/src/desktop/host_main.c:5963](../runner/src/desktop/host_main.c#L5963)
 - Mentioned in: [docs/LAUNCHER_DESIGN.md](../docs/LAUNCHER_DESIGN.md)
 
 ### `SNESRECOMP_KEYMAP_DUMP`
 
 SNESRECOMP_KEYMAP_DUMP=1: what the system hotkeys resolved to, for a headless check that a binding really is bound (a config.ini beside the executable can say something other than the repository's).
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:6380](../runner/src/desktop/host_main.c#L6380)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:6392](../runner/src/desktop/host_main.c#L6392)
 - Also read as: `<env_prefix>_KEYMAP_DUMP`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("KEYMAP_DUMP")) {`
-- Read at: [runner/src/desktop/host_main.c:6383](../runner/src/desktop/host_main.c#L6383)
+- Read at: [runner/src/desktop/host_main.c:6395](../runner/src/desktop/host_main.c#L6395)
 
 ### `SNESRECOMP_LIBRASHADER`
 
@@ -3073,29 +3073,29 @@ Build the game with `-DSNESRECOMP_ENABLE_LUA=ON`, then launch with `SNESRECOMP_L
 - Also read as: `<env_prefix>_LUA_PORT`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *lua_port_text = HostGetenv("LUA_PORT");`
-- Read at: [runner/src/desktop/host_main.c:7172](../runner/src/desktop/host_main.c#L7172)
+- Read at: [runner/src/desktop/host_main.c:7184](../runner/src/desktop/host_main.c#L7184)
 - Mentioned in: [docs/LUA_TCP.md](../docs/LUA_TCP.md)
 
 ### `SNESRECOMP_MOTION_BENCH`
 
 SNESRECOMP_MOTION_BENCH=\<k>[d] draws every recorded field again with a synthetic sub-pixel move (d: on both axes) at scale k, for its cost. Both record for any title, opted in or not. Presentation only.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:1993](../runner/src/desktop/host_main.c#L1993)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2005](../runner/src/desktop/host_main.c#L2005)
 - Also read as: `<env_prefix>_MOTION_BENCH`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `v = HostGetenv("MOTION_BENCH");`
-- Read at: [runner/src/desktop/host_main.c:2007](../runner/src/desktop/host_main.c#L2007)
+- Read at: [runner/src/desktop/host_main.c:2019](../runner/src/desktop/host_main.c#L2019)
 - Mentioned in: [docs/SMOOTH_MOTION.md](../docs/SMOOTH_MOTION.md)
 
 ### `SNESRECOMP_MOTION_GATE`
 
 SNESRECOMP_MOTION_GATE=1 draws every recorded field again with no transform at k = 1 and compares it with the field just drawn
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:1991](../runner/src/desktop/host_main.c#L1991)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2003](../runner/src/desktop/host_main.c#L2003)
 - Also read as: `<env_prefix>_MOTION_GATE`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("MOTION_GATE");`
-- Read at: [runner/src/desktop/host_main.c:2005](../runner/src/desktop/host_main.c#L2005)
+- Read at: [runner/src/desktop/host_main.c:2017](../runner/src/desktop/host_main.c#L2017)
 - Mentioned in: [docs/SMOOTH_MOTION.md](../docs/SMOOTH_MOTION.md)
 
 ### `SNESRECOMP_NO_HANDOFF`
@@ -3105,87 +3105,87 @@ SNESRECOMP_NO_HANDOFF=1 turns the whole thing off for anyone who wants the setup
 - Description from: comment elsewhere in the file, [host/snesrecomp_codegen_host.c:1883](../host/snesrecomp_codegen_host.c#L1883)
 - Values (inferred from the read): read through `env_flag_set(name)`
 - Read as: `if (env_flag_set("SNESRECOMP_NO_HANDOFF") || env_flag_set("SNESRECOMP_SETUP_HANDOFF"))`
-- Read at: [host/snesrecomp_codegen_host.c:1928](../host/snesrecomp_codegen_host.c#L1928), [runner/src/desktop/host_main.c:6098](../runner/src/desktop/host_main.c#L6098)
+- Read at: [host/snesrecomp_codegen_host.c:1928](../host/snesrecomp_codegen_host.c#L1928), [runner/src/desktop/host_main.c:6110](../runner/src/desktop/host_main.c#L6110)
 - Set at: [host/snesrecomp_codegen_host.c:1728](../host/snesrecomp_codegen_host.c#L1728), [host/snesrecomp_codegen_host.c:1730](../host/snesrecomp_codegen_host.c#L1730)
 
 ### `SNESRECOMP_NO_LAUNCHER`
 
 SNESRECOMP_NO_LAUNCHER (non-empty): never open the launcher GUI at startup, like the no-launcher command-line option.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:6542](../runner/src/desktop/host_main.c#L6542)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:6554](../runner/src/desktop/host_main.c#L6554)
 - Read as: `const char *env_no_launcher = getenv("SNESRECOMP_NO_LAUNCHER");`
-- Read at: [runner/src/desktop/host_main.c:6543](../runner/src/desktop/host_main.c#L6543)
+- Read at: [runner/src/desktop/host_main.c:6555](../runner/src/desktop/host_main.c#L6555)
 - Mentioned in: [docs/BENCHMARKING.md](../docs/BENCHMARKING.md), [docs/validation/accuracy-history.md](../docs/validation/accuracy-history.md)
 
 ### `SNESRECOMP_OSD_FPS`
 
 SNESRECOMP_OSD_FPS=1 (or [General] DisplayPerfInTitle): start with the FPS readout up.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:7252](../runner/src/desktop/host_main.c#L7252)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:7264](../runner/src/desktop/host_main.c#L7264)
 - Also read as: `<env_prefix>_OSD_FPS`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("OSD_FPS");`
-- Read at: [runner/src/desktop/host_main.c:7255](../runner/src/desktop/host_main.c#L7255)
+- Read at: [runner/src/desktop/host_main.c:7267](../runner/src/desktop/host_main.c#L7267)
 
 ### `SNESRECOMP_OVERLAY_DUMP`
 
 SNESRECOMP_OVERLAY_DUMP=\<path> (browser) / SNESRECOMP_REWIND_DUMP=\<path> (filmstrip): write the composited overlay frame as a PPM. The overlays can only be driven by a human, so this is the only way to check that a panel actually reaches the screen rather than inferring it from the module reporting itself open.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3635](../runner/src/desktop/host_main.c#L3635)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3647](../runner/src/desktop/host_main.c#L3647)
 - Also read as: `<env_prefix>_OVERLAY_DUMP`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `dump = is_menu ? HostGetenv("OVERLAY_DUMP") : HostGetenv("REWIND_DUMP");`
-- Read at: [runner/src/desktop/host_main.c:3646](../runner/src/desktop/host_main.c#L3646)
+- Read at: [runner/src/desktop/host_main.c:3658](../runner/src/desktop/host_main.c#L3658)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST`
 
 Overlay self-test (SNESRECOMP_OVERLAY_SELFTEST=\<frame>, off by default). The overlays can only be driven by a human, so nothing automated ever exercised the modal path -- and what shipped there froze the game. This opens the browser at a chosen frame, pumps the present path the modal loop uses, closes it, and lets the run continue.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:7774](../runner/src/desktop/host_main.c#L7774)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:7787](../runner/src/desktop/host_main.c#L7787)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("OVERLAY_SELFTEST");`
-- Read at: [runner/src/desktop/host_main.c:7784](../runner/src/desktop/host_main.c#L7784)
+- Read at: [runner/src/desktop/host_main.c:7797](../runner/src/desktop/host_main.c#L7797)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_LOADAT`
 
 SNESRECOMP_OVERLAY_SELFTEST_LOADAT=\<frame>: at that frame, load the selected save state through the save-state browser (overlay self-test).
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7750](../runner/src/desktop/host_main.c#L7750)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7763](../runner/src/desktop/host_main.c#L7763)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_LOADAT`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("OVERLAY_SELFTEST_LOADAT");`
-- Read at: [runner/src/desktop/host_main.c:7752](../runner/src/desktop/host_main.c#L7752)
+- Read at: [runner/src/desktop/host_main.c:7765](../runner/src/desktop/host_main.c#L7765)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_PAD`
 
 Pad self-test (SNESRECOMP_OVERLAY_SELFTEST_PAD=\<frame>, off by default). Attaches a VIRTUAL gamepad and drives the overlays with it, so the whole path from SDL event to panel is exercised: device open, [GamepadMap] mapping, the modal pumps, the gestures. The word-injecting self-test above enters below the event layer and so proved nothing about a controller the bug this exists for (pad events dropped while a panel ...
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3360](../runner/src/desktop/host_main.c#L3360)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3372](../runner/src/desktop/host_main.c#L3372)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_PAD`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("OVERLAY_SELFTEST_PAD");`
-- Read at: [runner/src/desktop/host_main.c:3415](../runner/src/desktop/host_main.c#L3415)
+- Read at: [runner/src/desktop/host_main.c:3427](../runner/src/desktop/host_main.c#L3427)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_SAVELOAD`
 
 SNESRECOMP_OVERLAY_SELFTEST_SAVELOAD (any value): in the overlay self-test, press X (save) then A (load) while the browser is open.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7804](../runner/src/desktop/host_main.c#L7804)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7817](../runner/src/desktop/host_main.c#L7817)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_SAVELOAD`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("OVERLAY_SELFTEST_SAVELOAD")) {`
-- Read at: [runner/src/desktop/host_main.c:7806](../runner/src/desktop/host_main.c#L7806)
+- Read at: [runner/src/desktop/host_main.c:7819](../runner/src/desktop/host_main.c#L7819)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_SAVEONLY`
 
 Save/load are pad-only (X saves, A loads), so this synthesizes those edges.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7796](../runner/src/desktop/host_main.c#L7796)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7809](../runner/src/desktop/host_main.c#L7809)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_SAVEONLY`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("OVERLAY_SELFTEST_SAVEONLY")) {`
-- Read at: [runner/src/desktop/host_main.c:7798](../runner/src/desktop/host_main.c#L7798)
+- Read at: [runner/src/desktop/host_main.c:7811](../runner/src/desktop/host_main.c#L7811)
 
 ### `SNESRECOMP_POSTMORTEM_TRACE_N`
 
@@ -3200,11 +3200,11 @@ SNESRECOMP_POSTMORTEM_TRACE_N=\<n>: number of recent trace events written to the
 
 SNESRECOMP_PRESENT_LOG=\<path.csv> writes the same table WITHOUT the pictures, so a whole session can be scanned for the one present that is wrong before dumping anything.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2706](../runner/src/desktop/host_main.c#L2706)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2718](../runner/src/desktop/host_main.c#L2718)
 - Also read as: `<env_prefix>_PRESENT_LOG`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `log_path = HostGetenv("PRESENT_LOG");`
-- Read at: [runner/src/desktop/host_main.c:2717](../runner/src/desktop/host_main.c#L2717)
+- Read at: [runner/src/desktop/host_main.c:2729](../runner/src/desktop/host_main.c#L2729)
 
 ### `SNESRECOMP_PROJECT_ROOT`
 
@@ -3219,11 +3219,11 @@ Override with `SNESRECOMP_PROJECT_ROOT`, `SNESRECOMP_BUILD_DIR`, `SNESRECOMP_FOR
 
 SNESRECOMP_RASTER_INSPECTOR_SELFTEST=\<frame> (trace builds): open the raster inspector at that frame, step to newest and oldest, dump PPMs, then close it.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7421](../runner/src/desktop/host_main.c#L7421)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7434](../runner/src/desktop/host_main.c#L7434)
 - Also read as: `<env_prefix>_RASTER_INSPECTOR_SELFTEST`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *setting = HostGetenv("RASTER_INSPECTOR_SELFTEST");`
-- Read at: [runner/src/desktop/host_main.c:7423](../runner/src/desktop/host_main.c#L7423)
+- Read at: [runner/src/desktop/host_main.c:7436](../runner/src/desktop/host_main.c#L7436)
 
 ### `SNESRECOMP_REVIEW_CONTROL`
 
@@ -3266,11 +3266,11 @@ Set SNESRECOMP_REVIEW_CONTROL, SNESRECOMP_REVIEW_STATUS and optionally SNESRECOM
 
 SNESRECOMP_OVERLAY_DUMP=\<path> (browser) / SNESRECOMP_REWIND_DUMP=\<path> (filmstrip): write the composited overlay frame as a PPM. The overlays can only be driven by a human, so this is the only way to check that a panel actually reaches the screen rather than inferring it from the module reporting itself open.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3635](../runner/src/desktop/host_main.c#L3635)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3647](../runner/src/desktop/host_main.c#L3647)
 - Also read as: `<env_prefix>_REWIND_DUMP`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `dump = is_menu ? HostGetenv("OVERLAY_DUMP") : HostGetenv("REWIND_DUMP");`
-- Read at: [runner/src/desktop/host_main.c:3646](../runner/src/desktop/host_main.c#L3646)
+- Read at: [runner/src/desktop/host_main.c:3658](../runner/src/desktop/host_main.c#L3658)
 
 ### `SNESRECOMP_ROM_IDENTITY_FILE`
 
@@ -3284,92 +3284,92 @@ SNESRECOMP_ROM_IDENTITY_FILE digests generate must verify the ROM against
 
 SNESRECOMP_RUN_FRAMES=\<n>: exit after n frames (headless gates); unset or 0 runs until quit.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7209](../runner/src/desktop/host_main.c#L7209)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7221](../runner/src/desktop/host_main.c#L7221)
 - Also read as: `<env_prefix>_RUN_FRAMES`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *run_frames_env = HostGetenv("RUN_FRAMES");`
-- Read at: [runner/src/desktop/host_main.c:7211](../runner/src/desktop/host_main.c#L7211)
+- Read at: [runner/src/desktop/host_main.c:7223](../runner/src/desktop/host_main.c#L7223)
 
 ### `SNESRECOMP_SCREENSHOT`
 
 SNESRECOMP_SCREENSHOT=\<path.ppm> [SNESRECOMP_SCREENSHOT_FRAME=\<n>]: write the frame presented at simulated frame n (default: the first) as a PPM, OSD included: it is what the player sees, not the bare field. The doctrine says screenshot before asserting anything about visible state, and a headless run (SDL_VIDEODRIVER=dummy) has no other way to produce one.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2673](../runner/src/desktop/host_main.c#L2673)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2685](../runner/src/desktop/host_main.c#L2685)
 - Also read as: `<env_prefix>_SCREENSHOT`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *path = shot_done ? NULL : HostGetenv("SCREENSHOT");`
-- Read at: [runner/src/desktop/host_main.c:2686](../runner/src/desktop/host_main.c#L2686)
+- Read at: [runner/src/desktop/host_main.c:2698](../runner/src/desktop/host_main.c#L2698)
 
 ### `SNESRECOMP_SCREENSHOT_DIR`
 
 SNESRECOMP_SCREENSHOT_DIR=\<dir> [SNESRECOMP_SCREENSHOT_FROM=\<a>]
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2693](../runner/src/desktop/host_main.c#L2693)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2705](../runner/src/desktop/host_main.c#L2705)
 - Also read as: `<env_prefix>_SCREENSHOT_DIR`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `dir = HostGetenv("SCREENSHOT_DIR");`
-- Read at: [runner/src/desktop/host_main.c:2715](../runner/src/desktop/host_main.c#L2715)
+- Read at: [runner/src/desktop/host_main.c:2727](../runner/src/desktop/host_main.c#L2727)
 - Mentioned in: [docs/SMOOTH_MOTION.md](../docs/SMOOTH_MOTION.md)
 
 ### `SNESRECOMP_SCREENSHOT_FRAME`
 
 SNESRECOMP_SCREENSHOT=\<path.ppm> [SNESRECOMP_SCREENSHOT_FRAME=\<n>]: write the frame presented at simulated frame n (default: the first) as a PPM, OSD included: it is what the player sees, not the bare field. The doctrine says screenshot before asserting anything about visible state, and a headless run (SDL_VIDEODRIVER=dummy) has no other way to produce one.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2673](../runner/src/desktop/host_main.c#L2673)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2685](../runner/src/desktop/host_main.c#L2685)
 - Also read as: `<env_prefix>_SCREENSHOT_FRAME`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("SCREENSHOT_FRAME");`
-- Read at: [runner/src/desktop/host_main.c:2683](../runner/src/desktop/host_main.c#L2683)
+- Read at: [runner/src/desktop/host_main.c:2695](../runner/src/desktop/host_main.c#L2695)
 
 ### `SNESRECOMP_SCREENSHOT_FROM`
 
 SNESRECOMP_SCREENSHOT_DIR=\<dir> [SNESRECOMP_SCREENSHOT_FROM=\<a>]
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2693](../runner/src/desktop/host_main.c#L2693)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2705](../runner/src/desktop/host_main.c#L2705)
 - Also read as: `<env_prefix>_SCREENSHOT_FROM`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("SCREENSHOT_FROM");`
-- Read at: [runner/src/desktop/host_main.c:2719](../runner/src/desktop/host_main.c#L2719)
+- Read at: [runner/src/desktop/host_main.c:2731](../runner/src/desktop/host_main.c#L2731)
 
 ### `SNESRECOMP_SCREENSHOT_TO`
 
 [SNESRECOMP_SCREENSHOT_TO=\<b>]: every PRESENT while the simulated frame is in a..b, as \<dir>/present_NNNNNN.ppm, plus \<dir>/presents.csv listing present, frame and the interpolation weight each one was drawn with. Per present, not per simulated frame, and that is the whole point. A flicker is a claim about the RELATION between consecutive presents; a host with a decoupled presentation clock can present the same ...
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2694](../runner/src/desktop/host_main.c#L2694)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:2706](../runner/src/desktop/host_main.c#L2706)
 - Also read as: `<env_prefix>_SCREENSHOT_TO`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `v = HostGetenv("SCREENSHOT_TO");`
-- Read at: [runner/src/desktop/host_main.c:2721](../runner/src/desktop/host_main.c#L2721)
+- Read at: [runner/src/desktop/host_main.c:2733](../runner/src/desktop/host_main.c#L2733)
 
 ### `SNESRECOMP_SETTINGS_DUMP`
 
 SNESRECOMP_SETTINGS_DUMP-\<n>.ppm (n from 0); W waits a step. A scripted run whose script ends with the menu still open closes it, so a headless run cannot hang in the modal loop.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3792](../runner/src/desktop/host_main.c#L3792)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3804](../runner/src/desktop/host_main.c#L3804)
 - Also read as: `<env_prefix>_SETTINGS_DUMP`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *prefix = HostGetenv("SETTINGS_DUMP");`
-- Read at: [runner/src/desktop/host_main.c:3805](../runner/src/desktop/host_main.c#L3805)
+- Read at: [runner/src/desktop/host_main.c:3817](../runner/src/desktop/host_main.c#L3817)
 
 ### `SNESRECOMP_SETTINGS_OPEN_AT`
 
 The main loop's settings request: [KeyMap] SettingsMenu, the pad gesture, or SNESRECOMP_SETTINGS_OPEN_AT=\<frame>[,\<frame>...] (headless checks; the script runs on across the openings). True when the menu opened and ran to its close; the caller then skips the frame.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3883](../runner/src/desktop/host_main.c#L3883)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:3895](../runner/src/desktop/host_main.c#L3895)
 - Also read as: `<env_prefix>_SETTINGS_OPEN_AT`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (open_at == (const char *)1) open_at = HostGetenv("SETTINGS_OPEN_AT");`
-- Read at: [runner/src/desktop/host_main.c:3893](../runner/src/desktop/host_main.c#L3893)
+- Read at: [runner/src/desktop/host_main.c:3905](../runner/src/desktop/host_main.c#L3905)
 
 ### `SNESRECOMP_SETTINGS_SCRIPT`
 
 SNESRECOMP_SETTINGS_SCRIPT="D,D,R,A,P,B": pad presses for a headless check, one every six pumps: U D L R A B; P writes the next frame to
 
-- Description from: comment above the reading function, [runner/src/desktop/host_main.c:3790](../runner/src/desktop/host_main.c#L3790)
+- Description from: comment above the reading function, [runner/src/desktop/host_main.c:3802](../runner/src/desktop/host_main.c#L3802)
 - Also read as: `<env_prefix>_SETTINGS_SCRIPT`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (script == (const char *)1) script = HostGetenv("SETTINGS_SCRIPT");`
-- Read at: [runner/src/desktop/host_main.c:3799](../runner/src/desktop/host_main.c#L3799)
+- Read at: [runner/src/desktop/host_main.c:3811](../runner/src/desktop/host_main.c#L3811)
 
 ### `SNESRECOMP_SETUP_HANDOFF`
 
@@ -3421,94 +3421,94 @@ Changed values are kept per preset in `slang_params.txt` in the working folder (
 
 SNESRECOMP_STATE_MENU_PAD_EXPECT_REWIND (any value): the state-menu pad self-test expects the bound pad gesture to open the rewind modal instead of the save-state browser.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:3461](../runner/src/desktop/host_main.c#L3461)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:3473](../runner/src/desktop/host_main.c#L3473)
 - Also read as: `<env_prefix>_STATE_MENU_PAD_EXPECT_REWIND`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `g_selftest_pad_phase = HostGetenv("STATE_MENU_PAD_EXPECT_REWIND") ? 2 : 1;`
-- Read at: [runner/src/desktop/host_main.c:3464](../runner/src/desktop/host_main.c#L3464), [runner/src/desktop/host_main.c:3468](../runner/src/desktop/host_main.c#L3468)
+- Read at: [runner/src/desktop/host_main.c:3476](../runner/src/desktop/host_main.c#L3476), [runner/src/desktop/host_main.c:3480](../runner/src/desktop/host_main.c#L3480)
 
 ### `SNESRECOMP_STATE_TRACE`
 
 SNESRECOMP_STATE_TRACE=\<path>: write one CSV line per frame (frame, WRAM CRC32, CPU registers) to this file.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7214](../runner/src/desktop/host_main.c#L7214)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7226](../runner/src/desktop/host_main.c#L7226)
 - Also read as: `<env_prefix>_STATE_TRACE`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *trace_path = HostGetenv("STATE_TRACE");`
-- Read at: [runner/src/desktop/host_main.c:7216](../runner/src/desktop/host_main.c#L7216)
+- Read at: [runner/src/desktop/host_main.c:7228](../runner/src/desktop/host_main.c#L7228)
 - Mentioned in: [docs/SMOOTH_MOTION.md](../docs/SMOOTH_MOTION.md)
 
 ### `SNESRECOMP_STATE_TRACE_START_FRAME`
 
 Keep a final-state correctness check without timing a full-WRAM CRC every frame. The default retains existing per-frame diagnostic traces.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7218](../runner/src/desktop/host_main.c#L7218)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7230](../runner/src/desktop/host_main.c#L7230)
 - Also read as: `<env_prefix>_STATE_TRACE_START_FRAME`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *trace_first_env = HostGetenv("STATE_TRACE_START_FRAME");`
-- Read at: [runner/src/desktop/host_main.c:7220](../runner/src/desktop/host_main.c#L7220)
+- Read at: [runner/src/desktop/host_main.c:7232](../runner/src/desktop/host_main.c#L7232)
 
 ### `SNESRECOMP_SUPERFX_HOST_COSTS`
 
 SNESRECOMP_SUPERFX_HOST_COSTS=0 (private-review builds): turn off Super FX per-entry host cost clocks while frame timing is recorded; on by default.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:7316](../runner/src/desktop/host_main.c#L7316)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:7328](../runner/src/desktop/host_main.c#L7328)
 - Also read as: `<env_prefix>_SUPERFX_HOST_COSTS`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *sfx_costs = HostGetenv("SUPERFX_HOST_COSTS");`
-- Read at: [runner/src/desktop/host_main.c:7318](../runner/src/desktop/host_main.c#L7318)
+- Read at: [runner/src/desktop/host_main.c:7330](../runner/src/desktop/host_main.c#L7330)
 
 ### `SNESRECOMP_VOLUME_DEMO`
 
 SNESRECOMP_VOLUME_DEMO=\<frame>: press VolumeDown once at that frame, so a headless screenshot can show the bar.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:7436](../runner/src/desktop/host_main.c#L7436)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:7449](../runner/src/desktop/host_main.c#L7449)
 - Also read as: `<env_prefix>_VOLUME_DEMO`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (demo == -2) { const char *v = HostGetenv("VOLUME_DEMO"); demo = v ? strtol(v, NULL, 0) : -1; }`
-- Read at: [runner/src/desktop/host_main.c:7441](../runner/src/desktop/host_main.c#L7441)
+- Read at: [runner/src/desktop/host_main.c:7454](../runner/src/desktop/host_main.c#L7454)
 
 ### `SNESRECOMP_WINDOW_HIDDEN`
 
 Unattended native checks retain the normal video/audio/controller path.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:6782](../runner/src/desktop/host_main.c#L6782)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:6794](../runner/src/desktop/host_main.c#L6794)
 - Also read as: `<env_prefix>_WINDOW_HIDDEN`
 - Read as: `unsigned flags = getenv("SNESRECOMP_WINDOW_HIDDEN") ? SDL_WINDOW_HIDDEN : 0;`
-- Read at: [runner/src/desktop/content_prepare.c:52](../runner/src/desktop/content_prepare.c#L52), [runner/src/desktop/host_main.c:6783](../runner/src/desktop/host_main.c#L6783)
+- Read at: [runner/src/desktop/content_prepare.c:52](../runner/src/desktop/content_prepare.c#L52), [runner/src/desktop/host_main.c:6795](../runner/src/desktop/host_main.c#L6795)
 
 ### `SNES_NET_MENU_SELFTEST`
 
 like every SNES_NET_* knob
 
-- Description from: comment on the read, [runner/src/desktop/host_main.c:5162](../runner/src/desktop/host_main.c#L5162)
+- Description from: comment on the read, [runner/src/desktop/host_main.c:5174](../runner/src/desktop/host_main.c#L5174)
 - Read as: `enabled = getenv("SNES_NET_MENU_SELFTEST") != NULL; /* like every SNES_NET_* knob */`
-- Read at: [runner/src/desktop/host_main.c:5162](../runner/src/desktop/host_main.c#L5162)
+- Read at: [runner/src/desktop/host_main.c:5174](../runner/src/desktop/host_main.c#L5174)
 
 ### `SNES_NET_MENU_SELFTEST_HOLD_MS`
 
 time in each menu
 
-- Description from: comment on the read, [runner/src/desktop/host_main.c:5161](../runner/src/desktop/host_main.c#L5161)
+- Description from: comment on the read, [runner/src/desktop/host_main.c:5173](../runner/src/desktop/host_main.c#L5173)
 - Read as: `const char *hold = getenv("SNES_NET_MENU_SELFTEST_HOLD_MS"); /* time in each menu */`
-- Read at: [runner/src/desktop/host_main.c:5161](../runner/src/desktop/host_main.c#L5161)
+- Read at: [runner/src/desktop/host_main.c:5173](../runner/src/desktop/host_main.c#L5173)
 
 ### `SNES_NET_MENU_SELFTEST_SHOTS`
 
 SNES_NET_MENU_SELFTEST_SHOTS=dir: during the netplay menu self-test, save each shown menu panel as a BMP in this directory.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:5139](../runner/src/desktop/host_main.c#L5139)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:5151](../runner/src/desktop/host_main.c#L5151)
 - Read as: `const char *dir = getenv("SNES_NET_MENU_SELFTEST_SHOTS");`
-- Read at: [runner/src/desktop/host_main.c:5140](../runner/src/desktop/host_main.c#L5140)
+- Read at: [runner/src/desktop/host_main.c:5152](../runner/src/desktop/host_main.c#L5152)
 
 ### `SNES_NET_MENU_SELFTEST_START`
 
 first menu's frame
 
-- Description from: comment on the read, [runner/src/desktop/host_main.c:5164](../runner/src/desktop/host_main.c#L5164)
+- Description from: comment on the read, [runner/src/desktop/host_main.c:5176](../runner/src/desktop/host_main.c#L5176)
 - Values (inferred from the read): number
 - Read as: `const char *start = getenv("SNES_NET_MENU_SELFTEST_START"); /* first menu's frame */`
-- Read at: [runner/src/desktop/host_main.c:5164](../runner/src/desktop/host_main.c#L5164)
+- Read at: [runner/src/desktop/host_main.c:5176](../runner/src/desktop/host_main.c#L5176)
 
 ### `WAYLAND_DISPLAY`
 
