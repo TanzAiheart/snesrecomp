@@ -353,6 +353,15 @@ static const uint64_t *g_observation_presentations;
 int snesrecomp_desktop_frame_width(void) { return g_snes_width > 0 ? g_snes_width : 256; }
 int snesrecomp_desktop_frame_height(void) { return g_snes_height > 0 ? g_snes_height : 224; }
 void snesrecomp_desktop_request_clock_reset(void) { g_reset_clock = true; }
+/* Held turbo's paced rate this iteration, 0 when turbo is off or uncapped
+ * (then turbo runs unpaced, as it always has). Set by the main loop. */
+static double g_turbo_hz;
+int snesrecomp_desktop_set_turbo_speed(int multiplier) {
+  if (multiplier < 0 || !snes_host_turbo_speed_valid((unsigned)multiplier)) return 0;
+  g_config.turbo_speed = (uint8)multiplier;
+  return 1;
+}
+int snesrecomp_desktop_turbo_speed(void) { return g_config.turbo_speed; }
 
 static double MonotonicSeconds(void) {
 #if defined(__linux__)
@@ -786,6 +795,7 @@ static bool FramePacingLockAllowed(void) {
 /* The rate the simulation clock runs at: the game's own, or while locked a
  * floor just above refresh/N that blocking presents always beat. */
 static double PacingHz(void) {
+  if (g_turbo_hz > 0) return g_turbo_hz;
   return g_lock_refreshes ? g_lock_hz * SNES_HOST_REFRESH_LOCK_FLOOR : g_simulation_hz;
 }
 
@@ -7149,6 +7159,19 @@ error_reading:;
     bool paced_realtime = !g_turbo && !g_config.disable_frame_delay && !g_unpaced &&
                           !capture_mode;
     bool paced_custom = PresentationDecoupled() && paced_realtime;
+    /* Capped turbo ([General] TurboSpeed): the same clock at k times the
+     * guest's rate. Uncapped (0) leaves turbo unpaced, as before. Audio and
+     * presentation stay on the turbo path (no producer wait, <= 50 fps). */
+    {
+      const double turbo_hz = g_turbo && !g_config.disable_frame_delay && !g_unpaced &&
+                              !capture_mode && !g_netplay_session
+          ? snes_host_turbo_hz(g_simulation_hz, g_config.turbo_speed) : 0;
+      if (turbo_hz != g_turbo_hz) {
+        g_turbo_hz = turbo_hz;
+        g_reset_clock = true;
+      }
+    }
+    const bool paced_turbo = g_turbo_hz > 0;
     double video_now = MonotonicSeconds();
     if (video_now >= next_display_check) {
       double hz = WantedPresentationHz(DisplayRefresh());
@@ -7163,7 +7186,8 @@ error_reading:;
       snes_host_clock_reset(&video_clock, video_now, PacingHz(), presentation_hz);
       g_reset_clock = false;
     }
-    if (paced_realtime && !snes_host_clock_simulation_due(&video_clock, MonotonicSeconds())) {
+    if ((paced_realtime || paced_turbo) &&
+        !snes_host_clock_simulation_due(&video_clock, MonotonicSeconds())) {
       if (snes_host_clock_presentation_due(&video_clock, MonotonicSeconds())) {
         if (paced_custom) {
           double presented_at = MonotonicSeconds();
@@ -7444,7 +7468,12 @@ error_reading:;
     bool stalled = paced_realtime && !capture_mode && game->guest_stall &&
                    game->guest_stall() != 0;
     RtlAudioSetFastForward(stalled);
-    if (paced_realtime && !stalled) {
+    if (paced_turbo) {
+      /* Capped turbo drops a slow frame's debt: never a catch-up burst. */
+      snes_host_clock_simulation_done_from_start(&video_clock, guest_start,
+                                      MonotonicSeconds(), false,
+                                      RtlLastFramePeriods());
+    } else if (paced_realtime && !stalled) {
       bool keep_debt = game->keep_pacing_debt && game->keep_pacing_debt();
       snes_host_clock_simulation_done_from_start(&video_clock, guest_start,
                                       MonotonicSeconds(), keep_debt,

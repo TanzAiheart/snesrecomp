@@ -416,6 +416,14 @@ void snesrecomp_desktop_set_new_renderer(int enabled);
  * that just changed its presentation settings). */
 void snesrecomp_desktop_request_clock_reset(void);
 
+/* Held-Turbo speed for this session: 0 = as fast as possible (the default),
+ * 2..16 = paced at that many times the guest's rate (2x = 120.2 Hz NTSC).
+ * Starts from config.ini [General] TurboSpeed; this does not write the file.
+ * Returns 0 and changes nothing for any other value. Unpaced runs
+ * (--unpaced, DisableFrameDelay = 1), capture and netplay are never capped. */
+int snesrecomp_desktop_set_turbo_speed(int multiplier);
+int snesrecomp_desktop_turbo_speed(void);
+
 #ifdef __cplusplus
 }
 #endif

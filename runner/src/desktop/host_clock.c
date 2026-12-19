@@ -77,6 +77,17 @@ double snes_host_presentation_hz(unsigned fps, double display_refresh) {
   return fmin(display_refresh, 360);
 }
 
+bool snes_host_turbo_speed_valid(unsigned multiplier) {
+  return multiplier == 0 || (multiplier >= 2 && multiplier <= SNES_HOST_TURBO_SPEED_MAX);
+}
+
+double snes_host_turbo_hz(double simulation_hz, unsigned multiplier) {
+  if (multiplier < 2 || multiplier > SNES_HOST_TURBO_SPEED_MAX ||
+      !isfinite(simulation_hz) || simulation_hz <= 0)
+    return 0;
+  return simulation_hz * multiplier;
+}
+
 unsigned snes_host_refresh_lock(double refresh_hz, double simulation_hz,
                                 double tolerance, unsigned max_refreshes) {
   if (!isfinite(refresh_hz) || !isfinite(simulation_hz) || !isfinite(tolerance) ||

@@ -127,6 +127,35 @@ The choices are these:
 - Set the display to 60 or 120 Hz and use `FramePacing = lock`.
 - A VRR-capable display, as above.
 
+## Fast-forward (Turbo) speed and the title hook
+
+Held Turbo runs the guest as fast as the host can, with presentation capped
+at 50 fps and the audio producer never waiting. That stays the default.
+
+`[General] TurboSpeed = k` (k = 2..16) caps it instead: while Turbo is held
+the same pacing clock runs at k times the guest's own rate (2 = 120.2 Hz,
+4 = 240.4 Hz for NTSC). Everything else stays on the Turbo path (no run-ahead,
+no producer wait, at most 50 presents a second, vsync and refresh lock off).
+A slow frame drops its debt as in normal play, so there is no catch-up burst.
+`0`, the default, and any other value mean "as fast as possible". A title can
+change it for the session with `snesrecomp_desktop_set_turbo_speed(k)` (it
+returns 0 and changes nothing for an invalid k) and read it with
+`snesrecomp_desktop_turbo_speed()`; neither writes config.ini. Unpaced runs
+(`--unpaced`, `DisableFrameDelay = 1`), capture and netplay are never capped.
+`snes_host_turbo_hz()` in `host_clock.h` holds the rate rule and is covered
+by `tests/host/host_clock_test.c`.
+
+Measured headless on the frame-pacing test port, 600 Turbo frames
+(2026-12-19): uncapped 0.25 s, `TurboSpeed = 2` 4.985 s (120.4 fps),
+`TurboSpeed = 4` 2.493 s (240.7 fps), and 3 set through the API 3.324 s
+(180.5 fps). The low-WRAM trace was identical in all of them.
+
+A title that needs to react to Turbo (to play its music at 1x from a private
+SPC core while the game runs fast, say) sets
+`SnesDesktopHostGame.turbo_changed(int on)`. It is called once per change, on
+the main thread at a frame boundary before the next frame runs, whether Turbo
+came from the hotkey, a script's `turbo on|off` or the host clearing it.
+
 ## Measuring it
 
 `SNESRECOMP_FRAME_TIMING=<csv>` ([WINDOWS_STARTUP_TIMING.md](WINDOWS_STARTUP_TIMING.md))

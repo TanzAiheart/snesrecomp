@@ -736,6 +736,12 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.retroachievements);
     } else if (StringEqualsNoCase(key, "DisableFrameDelay")) {
       return ParseBool(value, &g_config.disable_frame_delay);
+    } else if (StringEqualsNoCase(key, "TurboSpeed")) {
+      /* 0 = as fast as possible; 2..16 = that many times the guest's rate.
+       * Anything else falls back to 0, the behaviour before the key. */
+      const long v = strtol(value, (char **)NULL, 10);
+      g_config.turbo_speed = (uint8)(v >= 2 && v <= 16 ? v : 0);
+      return true;
     } else if (StringEqualsNoCase(key, "ControllerThread")) {
       return ParseBool(value, &g_config.controller_thread);
     } else if (StringEqualsNoCase(key, "EnableSnes9xOracle")) {

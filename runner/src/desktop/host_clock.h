@@ -59,6 +59,18 @@ double snes_host_clock_next_deadline(const SnesHostClock *c);
 bool   snes_host_valid_fps(unsigned fps);
 double snes_host_presentation_hz(unsigned fps, double display_refresh);
 
+/* ---- Capped fast-forward ([General] TurboSpeed) ---------------------------
+ *
+ * Turbo runs the guest as fast as the host can by default. A cap paces the
+ * held-Turbo clock at `multiplier` times the guest's own rate instead
+ * (2x = 120.2 Hz for NTSC). */
+#define SNES_HOST_TURBO_SPEED_MAX 16
+/* True for the speeds TurboSpeed accepts: 0 (uncapped) or 2..16. */
+bool   snes_host_turbo_speed_valid(unsigned multiplier);
+/* The rate held turbo is paced at: simulation_hz * multiplier, or 0 for
+ * "as fast as possible" (multiplier 0, 1, out of range, or a bad rate). */
+double snes_host_turbo_hz(double simulation_hz, unsigned multiplier);
+
 /* ---- Refresh lock ([Graphics] FramePacing = lock) ------------------------
  *
  * A fixed-rate display shows each presented frame for a whole number of

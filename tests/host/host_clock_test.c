@@ -144,6 +144,32 @@ int main(void) {
     assert(snes_host_refresh_lock(60, 0, tol, max) == 0);
     assert(snes_host_refresh_lock(0, sim, tol, max) == 0);
 
+    /* Capped turbo: k times the guest rate; 0/1/out of range = uncapped. */
+    assert(snes_host_turbo_speed_valid(0) && snes_host_turbo_speed_valid(2) &&
+           snes_host_turbo_speed_valid(4) && snes_host_turbo_speed_valid(16));
+    assert(!snes_host_turbo_speed_valid(1) && !snes_host_turbo_speed_valid(17));
+    assert(snes_host_turbo_hz(sim, 0) == 0 && snes_host_turbo_hz(sim, 1) == 0);
+    assert(snes_host_turbo_hz(sim, 17) == 0 && snes_host_turbo_hz(0, 2) == 0);
+    assert(snes_host_turbo_hz(NAN, 2) == 0);
+    assert(fabs(snes_host_turbo_hz(sim, 2) - 2 * sim) < 1e-9);
+    assert(fabs(snes_host_turbo_hz(50.0, 4) - 200.0) < 1e-9);
+    {
+      /* A clock reset to the capped rate, with frames that take no time,
+       * runs exactly k frames per guest period: 2x for 10 s is 1,202 frames
+       * at NTSC. Slow frames drop their debt as usual (no catch-up burst). */
+      SnesHostClock fast;
+      const double hz = snes_host_turbo_hz(sim, 2);
+      snes_host_clock_reset(&fast, 0, hz, 60);
+      double t = 0;
+      unsigned frames = 0;
+      while (t < 10.0) {
+        if (!snes_host_clock_simulation_due(&fast, t)) { t = fast.next_simulation; continue; }
+        snes_host_clock_simulation_done_from_start(&fast, t, t, false, 1);
+        ++frames;
+      }
+      assert(frames >= 1201 && frames <= 1203);
+    }
+
     /* The floor: a locked clock whose presents block once per refresh never
      * waits on its own timer, and one whose presents do not block runs at
      * most 5% fast instead of bursting. */
