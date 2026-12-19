@@ -405,6 +405,14 @@ typedef struct SnesDesktopHostGame {
    * software renderer keep the timer-paced decoupled path. NULL or zero:
    * the timer-paced path at swap interval 0, exactly as before. */
   int (*presentation_vsync)(void);
+
+  /* Optional synthesized input, ORed into the guest input word once per
+   * emulated frame, after the title actions and before the script, capture,
+   * debug-server and mod inputs, so replays, rewind and run-ahead record it
+   * like a real press. `human` is the word assembled so far (runner_input.h
+   * layout). Not called while paused or frozen under a panel, and never in a
+   * netplay session. NULL changes nothing. docs/TITLE_UI_HOOKS.md. */
+  uint32_t (*title_inputs)(uint32_t human);
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

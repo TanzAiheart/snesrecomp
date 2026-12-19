@@ -46,3 +46,24 @@ over the focused game window:
 A host panel (settings, save states, rewind) and an unfocused window always
 show it, whatever the mode. The mode is reset to Hidden when the host shuts
 down.
+
+## Title inputs before recording
+
+```c
+uint32_t (*title_inputs)(uint32_t human);   /* SnesDesktopHostGame */
+```
+
+Called once per emulated frame, after the title actions (`PollTitleActions`)
+and before the input script, capture input, debug server and mod transforms
+are merged. `human` is the word assembled so far, in the canonical layout of
+`runner_input.h` (pads in bits 0-11 and 12-23, title actions in 24-29;
+use `SnesInputPackSeat`). The return
+value is ORed into it, so a synthesized press is recorded by replays, rewind
+and run-ahead exactly like a real one, and the guest sees it the same frame.
+It is not called while paused or while a panel holds the guest, and it is
+**never called in a netplay session** (the peer could not reproduce it).
+NULL, the default, changes nothing.
+
+Use it for presses the player asked for through another device: a mouse
+click that should become A, a hover that should step the game's own cursor
+with d-pad presses. Write RAM only where the game itself would.

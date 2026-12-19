@@ -7590,6 +7590,10 @@ error_reading:;
      * iteration that opened a panel consumed a script frame the guest never
      * saw, and every later scripted press landed a frame early. */
     inputs |= SnesInputPackSeat(PollTitleActions(), 0);
+    /* A title's synthesized presses join here, before anything records the
+     * word. Refused in netplay: the peer cannot reproduce them. */
+    if (game->title_inputs && !g_netplay_session)
+      inputs |= game->title_inputs(inputs);
     inputs |= TickScript();
     inputs |= HeadlessCapture_InputWord(frameCtr + 1);
     SyncPresentationVSync(capture_mode, &last_turbo, &last_turbo_present,
