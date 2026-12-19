@@ -428,3 +428,35 @@ blends. A rectangle smaller than both borders shrinks them evenly.
 
 `tests/host/overlay_font_test.c` covers both; `OVERLAY_FONT_PPM=<path>`
 makes it write a sheet of the Latin-1 font.
+
+## Scripted mouse
+
+Input scripts (`--script <file>`, grammar in `LoadScript`, `host_main.c`)
+can move and click the mouse, for headless checks of a title's pointer UI:
+
+```text
+mouse move X Y [view N]
+mouse down <button> X Y [view N] [clicks C]
+mouse up <button> X Y [view N] [clicks C]
+mouse wheel DX DY [view N]
+```
+
+`X Y` are window coordinates of the main window (what a real SDL mouse
+event carries and `snesrecomp_desktop_pointer_to_field` takes), or of player
+view `N`'s window with `view N`. Buttons: `left`, `middle`, `right`, `x1`,
+`x2`; `clicks 2` makes a double click. `wheel` scrolls by `DX DY` at the last
+scripted position.
+
+Each line pushes one ordinary SDL event into SDL's queue (it does not move
+the OS pointer), so it takes the normal route: a player view's
+`handle_event` for a view window, then the mouse key bindings, the title's
+`handle_event`, and the host (Ctrl+wheel window scale, Shift+double-click
+borders). A motion event carries the scripted buttons held. Like `turbo`,
+the commands take no frame of their own; the event is read at the next
+event poll, so it reaches `handle_event` one frame boundary after the line
+runs. A `view N` line for a view without a window is logged and skipped.
+
+`snesrecomp_desktop_pointer_to_field` answers from the picture rectangle
+the presenter drew last, which a headless run under the dummy video driver
+also records, so a script can check the mapping end to end at any window
+size, widescreen field or `compute_viewport` the title uses.

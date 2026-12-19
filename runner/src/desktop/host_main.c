@@ -1455,7 +1455,14 @@ typedef struct {
   char *dump_tag;     // dump <tag>
   uint32 host_command; // optional zero-frame presentation command
   bool save_state;   // loadstate entry instead saves, without opening a modal UI
+  /* mouse: a zero-frame host control that pushes one SDL mouse event. */
+  uint8 mouse_kind;   // kScriptMouse*, 0 = not a mouse command
+  uint8 mouse_button; // SDL_BUTTON_*
+  uint8 mouse_clicks;
+  int8_t mouse_view;  // -1 = main window, else player view index
+  int mouse_x, mouse_y;  // window coordinates (wheel: the scroll amounts)
 } ScriptEntry;
+enum { kScriptMouseMove = 1, kScriptMouseDown, kScriptMouseUp, kScriptMouseWheel };
 
 /* Entry kinds carried in the high bits of ScriptEntry.mask. The zero-frame
  * kinds (until, dump, quit) run at the boundary where their wait ends and
@@ -1592,6 +1599,48 @@ static ScriptEntry *NewScriptEntry(int *cap) {
   return e;
 }
 
+/* mouse move X Y | mouse down|up <button> X Y | mouse wheel DX DY, each
+ * optionally followed by `view N` and (down/up) `clicks C`. */
+static bool ParseScriptMouse(const char *line, ScriptEntry *e) {
+  char buf[256], *tok[12];
+  int n = 0;
+  snprintf(buf, sizeof(buf), "%s", line);
+  for (char *t = strtok(buf, " \t\r\n"); t && n < 12; t = strtok(NULL, " \t\r\n"))
+    tok[n++] = t;
+  if (n < 2) return false;
+  int i = 2;
+  e->mouse_view = -1;
+  e->mouse_clicks = 1;
+  if (!strcmp(tok[1], "move")) e->mouse_kind = kScriptMouseMove;
+  else if (!strcmp(tok[1], "down")) e->mouse_kind = kScriptMouseDown;
+  else if (!strcmp(tok[1], "up")) e->mouse_kind = kScriptMouseUp;
+  else if (!strcmp(tok[1], "wheel")) e->mouse_kind = kScriptMouseWheel;
+  else return false;
+  if (e->mouse_kind == kScriptMouseDown || e->mouse_kind == kScriptMouseUp) {
+    if (n < 3) return false;
+    static const char *const names[] = { "left", "middle", "right", "x1", "x2" };
+    for (int b = 0; b < 5; b++)
+      if (!strcmp(tok[2], names[b])) e->mouse_button = (uint8)(SDL_BUTTON_LEFT + b);
+    if (!e->mouse_button) return false;
+    i = 3;
+  }
+  char *end;
+  if (n < i + 2) return false;
+  e->mouse_x = (int)strtol(tok[i], &end, 10);
+  if (*end) return false;
+  e->mouse_y = (int)strtol(tok[i + 1], &end, 10);
+  if (*end) return false;
+  for (i += 2; i + 1 < n; i += 2) {
+    long v = strtol(tok[i + 1], &end, 10);
+    if (*end) return false;
+    if (!strcmp(tok[i], "view") && v >= 0 && v < 7) e->mouse_view = (int8_t)v;
+    else if (!strcmp(tok[i], "clicks") && v >= 1 && v <= 255 &&
+             e->mouse_button) e->mouse_clicks = (uint8)v;
+    else return false;
+  }
+  return i == n;
+}
+
 /* Script grammar, one command per line, `#` comments:
  *   wait N                  frames before the next command
  *   press <buttons> [N]     hold a+b+... for N frames (default 1)
@@ -1611,6 +1660,11 @@ static ScriptEntry *NewScriptEntry(int *cap) {
  *   dump <tag>              write the scene state dump (state_dump.h) for the
  *                           frame just completed into $SNESRECOMP_DUMP_DIR
  *   quit                    exit the process
+ * Host only (docs/TITLE_UI_HOOKS.md, "Scripted mouse and title input"):
+ *   mouse move X Y [view N]                  push an SDL mouse event at
+ *   mouse down|up <button> X Y [view N] [clicks C]   window coordinates X Y
+ *   mouse wheel DX DY [view N]               of the main window or view N;
+ *                           button left|middle|right|x1|x2; zero frames
  *
  * The same file drives the snesref oracle (tools/snesref/README.md), with
  * the same per-frame meaning: every hold-type entry is followed by one idle
@@ -1745,6 +1799,17 @@ static void LoadScript(const char *path) {
       e->dump_tag = strdup(arg1);
       e->wait_frames = pending_wait;
       pending_wait = 0;
+    } else if (strcmp(cmd, "mouse") == 0) {
+      ScriptEntry *e = NewScriptEntry(&cap);
+      if (!ParseScriptMouse(line, e)) {
+        fprintf(stderr, "script: bad mouse line: %s", line);
+        g_script_count--;
+        g_script_failed = g_script_quit = 1;
+        continue;
+      }
+      e->mask = kScriptHostControl;
+      e->wait_frames = pending_wait;
+      pending_wait = 0;
     } else if (strcmp(cmd, "quit") == 0) {
       ScriptEntry *e = NewScriptEntry(&cap);
       e->mask = kScriptQuit;
@@ -1789,6 +1854,88 @@ static void ScriptDump(const char *tag, unsigned frame) {
   fprintf(stderr, "script f=%u dump %s %s\n", frame, tag, rc ? "partial" : "ok");
 }
 
+/* Pushes the mouse command's event into SDL's queue, so it arrives through
+ * the same poll as a real one: player views, keybinds, the title's
+ * handle_event, then the host. It is read at the next event poll. */
+static void ScriptMouseEvent(const ScriptEntry *e, unsigned frame) {
+  static int last_x, last_y;   /* the pointer, for motion and the wheel */
+  static uint32 held;          /* scripted buttons down, SDL_BUTTON_MASK bits */
+  static const char *const kinds[] = { "", "move", "down", "up", "wheel" };
+  const uint32 window = e->mouse_view < 0
+      ? (g_window ? (uint32)SDL_GetWindowID(g_window) : 0)
+      : SnesSecondaryViewWindowID((unsigned)e->mouse_view);
+  if (!window) {
+    fprintf(stderr, "script f=%u mouse %s: no %s window\n", frame,
+            kinds[e->mouse_kind], e->mouse_view < 0 ? "main" : "view");
+    return;
+  }
+  SDL_Event ev;
+  memset(&ev, 0, sizeof(ev));
+  const uint32 bit = e->mouse_button ? 1u << (e->mouse_button - 1) : 0;
+  switch (e->mouse_kind) {
+  case kScriptMouseMove:
+    ev.type = SDL_MOUSEMOTION;
+    ev.motion.windowID = window;
+    ev.motion.state = held;
+    ev.motion.x = e->mouse_x;
+    ev.motion.y = e->mouse_y;
+    ev.motion.xrel = e->mouse_x - last_x;
+    ev.motion.yrel = e->mouse_y - last_y;
+    last_x = e->mouse_x;
+    last_y = e->mouse_y;
+    break;
+  case kScriptMouseDown:
+  case kScriptMouseUp:
+    if (e->mouse_kind == kScriptMouseDown) held |= bit; else held &= ~bit;
+    ev.type = e->mouse_kind == kScriptMouseDown ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    ev.button.windowID = window;
+    ev.button.button = e->mouse_button;
+#if SNESRECOMP_SDL3
+    ev.button.down = e->mouse_kind == kScriptMouseDown;
+#else
+    ev.button.state = e->mouse_kind == kScriptMouseDown ? SDL_PRESSED : SDL_RELEASED;
+#endif
+    ev.button.clicks = e->mouse_clicks;
+    ev.button.x = e->mouse_x;
+    ev.button.y = e->mouse_y;
+    last_x = e->mouse_x;
+    last_y = e->mouse_y;
+    break;
+  default:
+    ev.type = SDL_MOUSEWHEEL;
+    ev.wheel.windowID = window;
+    ev.wheel.x = e->mouse_x;
+    ev.wheel.y = e->mouse_y;
+    ev.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+#if SNESRECOMP_SDL3
+    ev.wheel.mouse_x = (float)last_x;
+    ev.wheel.mouse_y = (float)last_y;
+#else
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+    ev.wheel.preciseX = (float)e->mouse_x;
+    ev.wheel.preciseY = (float)e->mouse_y;
+#endif
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+    ev.wheel.mouseX = last_x;
+    ev.wheel.mouseY = last_y;
+#endif
+#endif
+    break;
+  }
+#if SNESRECOMP_SDL3
+  ev.common.timestamp = SDL_GetTicksNS();
+#else
+  ev.common.timestamp = SDL_GetTicks();
+#endif
+  SDL_PushEvent(&ev);
+  if (e->mouse_view < 0)
+    fprintf(stderr, "script f=%u mouse %s %d %d\n", frame, kinds[e->mouse_kind],
+            e->mouse_x, e->mouse_y);
+  else
+    fprintf(stderr, "script f=%u mouse %s %d %d view %d\n", frame,
+            kinds[e->mouse_kind], e->mouse_x, e->mouse_y, e->mouse_view);
+}
+
 static uint32 TickScript(void) {
   ApplyScriptForcePokes();
 
@@ -1823,7 +1970,9 @@ static uint32 TickScript(void) {
     } else if (e->mask & kScriptDump) {
       ScriptDump(e->dump_tag, frame);
     } else if (e->mask & kScriptHostControl) {
-      if (e->host_command) {
+      if (e->mouse_kind) {
+        ScriptMouseEvent(e, frame);
+      } else if (e->host_command) {
         HandleCommand(e->host_command, true);
         if (e->host_command == kKeys_Screenshot)
           fprintf(stderr, "script f=%u screenshot requested\n", frame);
