@@ -1481,6 +1481,8 @@ enum {
 };
 static int g_script_quit;        // quit reached: the main loop exits
 static int g_script_failed;      // an until timed out: exit code 3
+/* `script-pads human`: scripted presses join the word title_inputs sees. */
+static bool g_script_pads_human;
 
 typedef struct {
   uint32 addr;
@@ -1665,6 +1667,8 @@ static bool ParseScriptMouse(const char *line, ScriptEntry *e) {
  *   mouse down|up <button> X Y [view N] [clicks C]   window coordinates X Y
  *   mouse wheel DX DY [view N]               of the main window or view N;
  *                           button left|middle|right|x1|x2; zero frames
+ *   script-pads human|after scripted presses join the word title_inputs
+ *                           sees (human), or are ORed in after it (default)
  *
  * The same file drives the snesref oracle (tools/snesref/README.md), with
  * the same per-frame meaning: every hold-type entry is followed by one idle
@@ -1810,6 +1814,14 @@ static void LoadScript(const char *path) {
       e->mask = kScriptHostControl;
       e->wait_frames = pending_wait;
       pending_wait = 0;
+    } else if (strcmp(cmd, "script-pads") == 0) {
+      if (sscanf(line, "%*s %63s", arg1) != 1 ||
+          (strcmp(arg1, "human") != 0 && strcmp(arg1, "after") != 0)) {
+        fprintf(stderr, "script: expected 'script-pads human' or 'script-pads after': %s", line);
+        g_script_failed = g_script_quit = 1;
+        continue;
+      }
+      g_script_pads_human = strcmp(arg1, "human") == 0;
     } else if (strcmp(cmd, "quit") == 0) {
       ScriptEntry *e = NewScriptEntry(&cap);
       e->mask = kScriptQuit;
@@ -8572,11 +8584,15 @@ error_reading:;
      * iteration that opened a panel consumed a script frame the guest never
      * saw, and every later scripted press landed a frame early. */
     inputs |= SnesInputPackSeat(PollTitleActions(), 0);
+    /* `script-pads human`: the script's presses are part of the word the
+     * title sees, as a player's would be. Off by default, so recordings
+     * and replays keep their order. */
+    if (g_script_pads_human) inputs |= TickScript();
     /* A title's synthesized presses join here, before anything records the
      * word. Refused in netplay: the peer cannot reproduce them. */
     if (game->title_inputs && !g_netplay_session)
       inputs |= game->title_inputs(inputs);
-    inputs |= TickScript();
+    if (!g_script_pads_human) inputs |= TickScript();
     inputs |= HeadlessCapture_InputWord(frameCtr + 1);
     SyncPresentationVSync(capture_mode, &last_turbo, &last_turbo_present,
         &last_vsync_interval, &next_vsync_check);

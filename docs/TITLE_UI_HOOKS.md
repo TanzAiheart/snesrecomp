@@ -460,3 +460,21 @@ runs. A `view N` line for a view without a window is logged and skipped.
 the presenter drew last, which a headless run under the dummy video driver
 also records, so a script can check the mapping end to end at any window
 size, widescreen field or `compute_viewport` the title uses.
+
+## Scripted presses and title_inputs
+
+By default the script's pad presses are ORed in after `title_inputs` runs,
+so the `human` word a title sees holds only the player's own buttons; that
+order is what recordings and replays were made with. A script that tests a
+title's own input logic (a hover that becomes d-pad steps, a click that
+becomes A, a hook that reacts to held buttons) adds the line
+
+```text
+script-pads human
+```
+
+anywhere in the file. For that run the script's presses join the word
+before `title_inputs` is called, as a player's presses would, and the
+title's return value is ORed in after them. `script-pads after` (the
+default) keeps the original order. The frame the guest runs gets the same
+bits either way unless the title's hook answers differently.
