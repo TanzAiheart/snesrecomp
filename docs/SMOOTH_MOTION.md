@@ -8,10 +8,14 @@ on a fixed 74, 144 or 240 Hz panel the presents tear or land unevenly against
 the refreshes, and `alpha` is taken at the moment the present is dispatched,
 not the moment it is seen.
 
-This page describes the opt-in that fixes the presentation side. It does not
-interpolate anything by itself; what moves between frames is still the
-title's `draw_frame`. It is the engine item E3 of the smooth-motion design.
-Presentation only: the guest runs the same frames with it on or off.
+This page describes the opt-in that fixes the presentation side (engine item
+E3 of the smooth-motion design), and then the engine pieces a title uses to
+draw the in-between pictures: the motion record (E1), the transformed render
+(E2) and a k-times presentation surface (E4), under
+[Drawing in-betweens](#drawing-in-betweens-e1-e2-e4). None of them
+interpolates anything by itself; what moves between frames, and by how much,
+is still the title's decision. All of them are presentation only: the guest
+runs the same frames with them on or off.
 
 ## Opting in
 
@@ -181,3 +185,247 @@ Still to check on real hardware, ideally with the frame pacing kit:
 - Latency: a present waits for the next vblank after it is drawn, as with any
   vsync; plus the one frame any between-frames interpolation costs.
 - Mixed refresh rates on two monitors and dragging the window between them.
+
+## Drawing in-betweens (E1, E2, E4)
+
+A present between game frames N-1 and N at weight `alpha` should show the
+picture of N with whatever moved moved back by `(1 - alpha)` of its step. A
+title can know what moved (its camera, its actors); the engine provides the
+means to draw that picture without touching the game:
+
+- **E1, the motion record** (`runner/src/snes_motion.h`): an immutable copy of
+  each *shown* field, in a ring of three;
+- **E2, the transformed render**: draw a record again on private PPU copies,
+  with the registers and OAM rewritten, at a sub-pixel scale;
+- **E4, a k-times surface**: present that sub-pixel picture without rounding
+  it back to whole pixels.
+
+Not here: fractional brightness (E5) and a GPU compositor (E6).
+
+### Opting in
+
+```c
+#include "snes_motion.h"
+
+typedef struct MyMotion { int16_t camera_x, camera_y; } MyMotion;
+
+static int MyMotionRecord(void) { return smooth; }
+static void MyMotionCapture(SnesMotionRecord *r) {
+  MyMotion *m = r->game;                 /* zeroed, motion_game_bytes long */
+  m->camera_x = ...; m->camera_y = ...;  /* from WRAM: this is the shown field */
+}
+static int MyPresentScale(int w, int h) { return smooth ? 2 : 1; }
+
+/* Every layer moves with the camera here; a real title decides per layer. */
+static void MoveLine(void *ctx, const SnesMotionRecord *r,
+                     const SnesMotionPhase *ph, unsigned y, SnesRenderRegisters *regs) {
+  const double *d = ctx;                 /* the move, in pixels, per axis */
+  for (int l = 0; l < 4; ++l) {
+    regs->hScroll[l] += (int)floor(ph->fx - d[0]);
+    regs->vScroll[l] += (int)floor(ph->fy - d[1]);
+  }
+}
+static int Draw(uint8_t *dst, size_t pitch, int w, int h, int k, double alpha) {
+  const SnesMotionRecord *n = SnesMotionLatest(), *p = SnesMotionPrevious();
+  if (!n || n->refused || n->width != w || n->height != h) return 0;
+  double d[2] = {0, 0};
+  if (p && !p->refused) { /* the camera's step, from n->game and p->game */
+    d[0] = (1 - alpha) * step_x; d[1] = (1 - alpha) * step_y;
+  }
+  const SnesMotionTransform t = {MoveLine, NULL};
+  return SnesMotionRender(n, (unsigned)k, &t, d, dst, pitch, NULL);
+}
+static int MyDrawFrame(uint8_t *dst, size_t pitch, const uint8_t *field,
+                       int w, int h, double alpha) { return Draw(dst, pitch, w, h, 1, alpha); }
+static int MyDrawFrameScaled(uint8_t *dst, size_t pitch, const uint8_t *field,
+                             int w, int h, int k, double alpha) { return Draw(dst, pitch, w, h, k, alpha); }
+
+static const SnesDesktopHostGame kGameHost = {
+    ...
+    .presentation_hz   = MyPresentationHz,     /* E3, above */
+    .motion_record     = MyMotionRecord,
+    .motion_game_bytes = sizeof(MyMotion),
+    .motion_capture    = MyMotionCapture,
+    .present_scale     = MyPresentScale,
+    .draw_frame        = MyDrawFrame,
+    .draw_frame_scaled = MyDrawFrameScaled,
+};
+```
+
+`motion_record` is asked once per shown field; while it returns nonzero the
+host records. Turning it off drops the history.
+
+### E1: the record
+
+The host arms the recorder around the game's `draw_ppu_frame` in
+`CaptureSimulationFrame`, which is the only place a shown field is drawn, so
+run-ahead's picture capture (the speculated frame that is actually shown) is
+what gets recorded, and its hidden frames are not. A PPU line observer
+(`PpuSetPictureLineObserver`, `ppu.h`) sees the live PPU immediately before
+each visible line is drawn with pixels, in the beam frame driver's replay and
+in line-owned paths alike, and the record keeps, per line y = 0..223:
+
+- the 0x40-byte register image (`SnesRenderRegisters`: effective scrolls, the
+  Mode 7 matrix, INIDISP, COLDATA, windows, ...);
+- CGRAM, OAM, high OAM and VRAM images, each shared between lines while it is
+  unchanged (`SnesRasterSnapshotStore`, the raster journal's store). VRAM is
+  only compared when the PPU's VRAM write counter moved, so a field normally
+  costs one VRAM copy or none (1.4 copies a field on Breath of Fire's title,
+  2.3 in a widescreen town);
+- the PPU's host-side picture state as it was on line 1: the widescreen side
+  budget and rendered margins (`budget`, `side_left`, `side_right`,
+  `frame_left`, `frame_right`), the per-layer widescreen policies, and
+  whether a WS shadow layer was active (`ws_shadow`). A title that changes
+  the side budget while drawing line 1 again (Breath of Fire's FieldPolicy
+  does) gets what the line was finally drawn with.
+
+After the field, the host calls the title's `motion_capture(record)` to fill
+`record->game` (zeroed, `motion_game_bytes` long) with whatever the title
+needs to know what moved: camera position, actor positions. That runs before
+`end_sim_frame`, with WRAM as the shown field left it.
+
+`SnesMotionLatest()` and `SnesMotionPrevious()` give the newest record and
+the one shown immediately before it, `SnesMotionFind(serial)` any record still
+held, `SnesMotionSerial()` the newest serial. Two records are consecutive
+shown fields when their serials differ by one in the same epoch. `Previous`
+is NULL across a cut: a console reset, a state load, a rewind, closing an
+overlay or menu (the host's `on_reset` path drops history), and the first
+field after a field drawn without pixels (turbo's skipped pictures, netplay
+re-simulation), which is recorded as `kSnesMotionRefuse_Incomplete`.
+
+A record is **refused** (`refused != 0`, `SnesMotionRender` returns false) when
+it cannot be drawn again faithfully: not every line was drawn, hi-res lines
+(presented by the hi-res path), host extra objects (caller-owned pointers), a
+widescreen line enhancer callback, host-overlay extraction surfaces, extra
+bottom rows, or out of memory.
+
+### E2: the transformed render
+
+`SnesMotionRender(record, k, transform, context, out, pitch, stats)` draws the
+record again into `record->width * k` by `record->height * k` pixels, in the
+PPU's own format, through `PpuDrawDetachedLine` on private `Ppu` copies. It
+never touches the live PPU, guest state, snapshots or determinism digests.
+
+Output pixel (X*k + sx, Y*k + sy) comes from sub-sample phase (sx, sy). For
+each phase the host calls the title's `line(context, record, phase, y, regs)`
+for every line with that line's captured register image, and its
+`oam(context, record, phase, first_y, oam, high_oam)` once per distinct OAM
+image. A layer moved by a fractional `d` pixels is drawn, in phase `fx`, at
+the integer offset `floor(fx - d)`: the PPU still samples by whole scroll
+steps, and the k phases together place the layer at 1/k-pixel precision.
+Phases whose rewritten registers and OAM come out identical are drawn once,
+so a uniform move costs at most 2 draws per axis, not k. Distinct phases are
+drawn in parallel on the shared render workers (`render_workers.h`), one
+private `Ppu` per worker; the call returns when all are done.
+
+The transform can rewrite anything in the register image: BG H/VOFS, the
+Mode 7 matrix, centre and scroll, INIDISP, COLDATA, window edges. With no
+transform and k = 1 the result is byte-identical to the field that was
+captured: that is the identity gate below.
+
+**Widescreen.** Records keep the widescreen side budget they were drawn
+with, so margins render as they did. Side tiles that come from the global
+WS shadow (world-keyed tiles a title's provider supplies) are asked for again
+at the transformed scroll, so a shifted camera shows consistent sides; that
+state is global and not thread-safe, so such a record is drawn on the calling
+thread, one phase after another, and only while it is still the newest
+record. An older `ws_shadow` record is refused. A widescreen line enhancer, a
+title's post-process of the live field (Breath of Fire's battle-side blur)
+and HD Mode 7 are not part of the record; a title that wants them on an
+in-between applies them to the output itself.
+
+### E4: the k-times surface
+
+While a title's `present_scale(frame_w, frame_h)` returns k = 2..4, the host
+presents a surface of `frame_w * k` by `frame_h * k` and fills it through
+`draw_frame_scaled(dst, pitch, field, frame_w, frame_h, k, alpha)`; returning
+0 there makes the host draw the 1x frame and enlarge it by pixel repetition.
+The presenter treats the surface as the frame (`snesrecomp_opengl_set_supersample`
+and the SDL viewport): the same aspect, integer scaling and `compute_viewport`
+as at 1x. The OSD is drawn at the surface's size; screenshots, frame dumps,
+`SNESRECOMP_SCREENSHOT_DIR` and the presentation history see the surface; the
+frozen backdrop behind menus keeps one sample per pixel, at frame size.
+
+The host keeps k = 1 for hi-res fields, an enhanced renderer's field, and
+while a display shader is chosen (a CRT or scanline shader reads its input's
+size as the console's). HD Mode 7 is not drawn while k > 1. Every change of k
+reallocates the presenter's texture, so keep k steady while it is wanted.
+
+### Diagnostics
+
+- `SNESRECOMP_MOTION_GATE=1` records every shown field (any title, opted in
+  or not), draws it again with no transform at k = 1 and compares the result
+  with the field just drawn. It prints the first few differences and, at
+  exit, `{"snesrecomp_motion_gate":{"fields":..,"identical":..,"different":..,
+  "refused":..,"failed":..,"refused_<reason>":..}}`.
+- `SNESRECOMP_MOTION_BENCH=<k>[d]` records every shown field and draws it again
+  at scale k with a synthetic move (BG1-3 by 1/4, 1/2 and 3/4 px, sprites by
+  5/8 px; `d` moves both axes), for its cost.
+- With `SNESRECOMP_HOST_PROFILE=1` the exit report adds
+  `video profile: stage=motion-record` (per field) and `stage=motion-render`
+  (per call: phases asked for, draws made).
+
+### Results, 2026-12-19
+
+Release build (clang, Windows), headless (`SDL_VIDEODRIVER=dummy`), unpaced,
+3,000 frames per run, `SNESRECOMP_RUNAHEAD=0` unless stated.
+
+**Identity gate** (k = 1, no transform, byte for byte):
+
+| Title, run | Fields | Identical | Refused |
+| --- | --- | --- | --- |
+| Breath of Fire, boot and name entry, `BOF_WS=0` | 3,000 | 3,000 | 0 |
+| same, `BOF_WS=1` 16:9 (342 px) | 3,000 | 3,000 | 0 |
+| same, 16:9 with the battle blur on | 3,000 | 3,000 | 0 |
+| same, 16:9 with run-ahead 1 | 3,000 | 3,000 | 0 |
+| Breath of Fire, five save states (towns, field, battles), scripted walking, 4:3 and 16:9 | 30,000 | 30,000 | 0 |
+| Frame pacing test ROM | 3,000 | 3,000 | 0 |
+
+**Guest state.** Against the engine without this change, the WRAM trace of
+every frame and the end-of-run dumps were identical in every run above, and
+in every cost run below. With the feature off (Breath of Fire at 4:3 and
+16:9, the pacing test, and the pacing test probe with its hooks off) the
+presented screenshot at frame 2,400 was identical too.
+
+**Cost** per call, mean / max in ms (max includes the first field's
+allocations). Recording: 0.029 to 0.043 mean, 3 to 8 max, on every run.
+Without recording, the whole raster capture of a Breath of Fire field is
+0.34 ms (4:3 field) and 1.49 ms (16:9 town).
+
+| Render (BENCH) | BoF field, 4:3 | BoF name entry, 4:3 | BoF town, 16:9 + WS shadow (serial) |
+| --- | --- | --- | --- |
+| k = 1 | 0.28 / 0.61 | 0.30 / 0.72 | 0.81 / 1.54 |
+| k = 2, horizontal (2 draws) | 0.36 / 1.06 | 0.36 / 0.95 | 1.71 / 7.36 |
+| k = 4, horizontal (4 draws) | 0.46 / 2.58 | 0.46 / 1.88 | 3.63 / 6.76 |
+| k = 2, diagonal (4 draws) | 0.42 / 2.56 | 0.53 / 3.49 | - |
+| k = 4, diagonal (16 draws) | 1.44 / 2.89 | 1.55 / 5.39 | 13.12 / 21.15 |
+
+The bench moves three layers by different amounts, so its diagonal case
+draws every phase; a camera pan that moves all layers alike needs 4 draws at
+any k. A 240 Hz present has 4.2 ms. On the 4:3 field every case fits with
+the workers; a widescreen record with WS shadow sides is drawn serially and
+fits only at k <= 2 for a one-axis move, and not at k = 4 diagonal.
+
+**Probe.** A scratch copy of the pacing test's port (not committed) opts in,
+decouples presentation at 240 Hz and interpolates BG1's scroll between the
+last two records with `SnesMotionRender`. Paced, dummy video, every present
+of frames 200..260 dumped: the BG1 offset between consecutive presents was
+within one output column (1/k px) of the continuous motion for every pair at
+k = 1 (243 pairs), k = 2 (82 pairs, 71 with a half-pixel part) and k = 4 at
+120 Hz (60 pairs). At k >= 2 the per-present PPM dump itself limits the run
+to about one present per frame; without dumping, the same runs made about four
+renders a frame (0.25, 0.30 and 0.40 ms mean at k = 1, 2, 4).
+
+### Limits and not verified
+
+- Only presentation through the desktop host is wired. Nothing was shown on a
+  real display; the k-times surface was checked through the host's own
+  present dumps and the dummy SDL presenter, not on OpenGL or Direct3D 11.
+- The record keeps line 1's host-side state for the whole field. A legacy
+  `ppu_runLine` host whose widescreen OAM motion changes per line is drawn
+  with line 1's.
+- VRAM changes are found through the PPU's VRAM write counter; a writer that
+  changes `ppu->vram` without counting would be missed within a field.
+- Drawing a WS shadow record asks the title's provider again and so bumps the
+  shadow's own statistics and tile history (presentation state only).
+- E5 (fractional brightness) and E6 (a GPU compositor) are not part of this.
