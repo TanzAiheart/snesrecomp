@@ -298,6 +298,11 @@ size_t interp_bridge_rb_state_size(void);
 bool   interp_bridge_rb_state_valid(const void *in, size_t size);
 void   interp_bridge_rb_state_save(void *out);
 void   interp_bridge_rb_state_load(const void *in);
+/* How many times interp_bridge_rb_state_load has run: every machine-state load
+ * (save slot, rewind, run-ahead and netplay rollbacks). g_cpu.cycles goes back
+ * with a load, so a consumer that tells executions apart by that counter
+ * (mod_hook.c) also compares this. Never saved or restored. */
+extern uint32_t g_interp_bridge_state_loads;
 
 /*
  * Host state for a rollback that returns to the snapshot it just took, in

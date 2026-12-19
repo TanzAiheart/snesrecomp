@@ -2436,8 +2436,11 @@ void interp_bridge_rb_state_save(void *out) {
            sizeof(s->dynamic_values));
 }
 
+uint32_t g_interp_bridge_state_loads;
+
 void interp_bridge_rb_state_load(const void *in) {
     const InterpBridgeRbState *s = (const InterpBridgeRbState *)in;
+    ++g_interp_bridge_state_loads;   /* g_cpu came back with it */
     if (!s || s->magic != INTERP_BRIDGE_RB_MAGIC)
         return;
     s_apu_pending_master          = s->apu_pending_master;

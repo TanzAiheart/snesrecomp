@@ -164,6 +164,10 @@ static RecompReturn s8r_variant(CpuState *cpu);
  * hands its JSR back to the interpreter from a `return` call site. Resumable
  * at $8103 in the root and $8200 in the child. */
 static int g_s8u, g_s8u_root_resumed, g_s8u_child_resumed;
+/* The generated blocks' `mod_hook` test (docs/MOD_HOOK.md): when set, the
+ * compiled root's $8100 block and the child's $8200 block call it before their
+ * instruction, as emitted code does (tests/v2/test_mod_hook.py sets it). */
+static uint32 (*g_s8u_mod_hook)(CpuState *cpu, uint32 pc24);
 static RecompReturn s8u_root(CpuState *cpu);
 static RecompReturn s8u_child(CpuState *cpu);
 static RecompReturn (*g_test_entry_fn[64])(CpuState *);
@@ -503,6 +507,7 @@ static RecompReturn s8u_root(CpuState *cpu) {
     return RECOMP_RETURN_NORMAL;
 }
 static RecompReturn s8u_child(CpuState *cpu) {
+    if (g_s8u_mod_hook) g_s8u_mod_hook(cpu, 0x008200u);
     g_s8u_child_resumed++;
     RAM[0x30] = 0x22;
     cpu->master_cycles += 20;
@@ -632,6 +637,7 @@ RecompReturn cpu_dispatch_pc_paired(CpuState *cpu, uint32 pc24,
         if (g_s8u == 3) {
             /* JSR ($0001,X)-like: handed back from a `return` call site,
              * which pops the slot before the transfer. */
+            if (g_s8u_mod_hook) g_s8u_mod_hook(cpu, FAKE_AOT);
             g_recomp_stack_top = base; g_recomp_yield_popped_top = base;
             return interp_tier_dispatch_tail(cpu, FAKE_AOT, FAKE_AOT, 0x01FCu, 3);
         }
