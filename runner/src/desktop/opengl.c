@@ -66,6 +66,10 @@ static int g_horizontal_scale = 1;
 void snesrecomp_opengl_set_horizontal_scale(int scale) {
   g_horizontal_scale = scale == 2 ? 2 : 1;
 }
+static int g_supersample = 1;
+void snesrecomp_opengl_set_supersample(int scale) {
+  g_supersample = scale >= 1 && scale <= 4 ? scale : 1;
+}
 /* The picture rectangle of the last EndDraw, top-left origin, for mapping a
  * window pointer onto the field (pointer_map.h). glViewport counts y from
  * the bottom; this records it from the top, as the window sees it. */
@@ -643,16 +647,18 @@ static void OpenGLRenderer_EndDraw(void) {
   /* The framework's own aspect maths, rather than a per-game copy: it knows
    * all three pixel aspects the config offers, and centres on both axes. */
   SnesDisplayViewport viewport;
+  const int logical_width = g_draw_width / g_horizontal_scale / g_supersample;
+  const int logical_height = g_draw_height / g_supersample;
   SnesDisplayAspect_ComputeViewport(
-      g_draw_width / g_horizontal_scale, g_draw_height, drawable_width, drawable_height,
+      logical_width, logical_height, drawable_width, drawable_height,
       SnesDisplayAspect_Clamp(g_config.display_aspect),
       g_config.ignore_aspect_ratio, false, &viewport);
   if (g_compute_viewport)
-    g_compute_viewport(g_draw_width / g_horizontal_scale, g_draw_height,
+    g_compute_viewport(logical_width, logical_height,
                        drawable_width, drawable_height, &viewport);
   if (g_config.integer_scaling)
-    SnesDisplayAspect_ApplyIntegerScaling(g_draw_width / g_horizontal_scale,
-        g_draw_height, SnesDisplayAspect_Clamp(g_config.display_aspect), &viewport);
+    SnesDisplayAspect_ApplyIntegerScaling(logical_width,
+        logical_height, SnesDisplayAspect_Clamp(g_config.display_aspect), &viewport);
 
   g_presented_viewport = (SnesPresentedViewport){
       1, drawable_width, drawable_height, viewport.x,

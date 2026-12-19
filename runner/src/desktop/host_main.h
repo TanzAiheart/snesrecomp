@@ -433,6 +433,7 @@ typedef struct SnesDesktopHostGame {
    * NULL: nothing is called. docs/TITLE_UI_HOOKS.md. */
   void (*on_state_loaded)(int source);
 
+
   /* Smooth motion record (docs/SMOOTH_MOTION.md, E1). Asked before each
    * shown field (the one CaptureSimulationFrame draws, run-ahead's speculated
    * picture included). While it returns nonzero the host keeps the last
@@ -448,6 +449,23 @@ typedef struct SnesDesktopHostGame {
    * (record->refused); the title may still note why. Guest memory may be
    * read, never written. */
   void (*motion_capture)(struct SnesMotionRecord *record);
+
+  /* A k-times presentation surface (docs/SMOOTH_MOTION.md, E4), so a
+   * sub-pixel in-between is not rounded away. Asked before each present:
+   * return k, 1..4 (anything else is 1). Above 1 the host presents a surface
+   * of frame_w * k by frame_h * k and calls draw_frame_scaled to fill it; the
+   * presenter scales it like the frame itself (same aspect, integer scaling
+   * and compute_viewport), and the OSD, colour filter, screenshots and frame
+   * dumps work on it at that size. Hi-res fields, an enhanced renderer's
+   * field and a chosen display shader keep k = 1; HD Mode 7 is not drawn
+   * while k > 1. Keep k steady while it is wanted: every change of size
+   * reallocates the presenter's texture. NULL: k = 1. */
+  int (*present_scale)(int frame_w, int frame_h);
+  /* Fill frame_w * scale by frame_h * scale ARGB pixels (frame_w, frame_h
+   * are the logical frame). Return 0 to have the host draw the frame at 1x
+   * (draw_frame or the PPU field) and enlarge it by pixel repetition. */
+  int (*draw_frame_scaled)(uint8_t *dst, size_t pitch, const uint8_t *field,
+                           int frame_w, int frame_h, int scale, double alpha);
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

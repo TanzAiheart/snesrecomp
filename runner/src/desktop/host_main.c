@@ -262,11 +262,22 @@ static int g_present_horizontal_scale = 1;
 static uint8_t *g_hires_preview;
 static size_t g_hires_preview_capacity;
 
+/* E4: the presented surface is the frame at k times its size in both
+ * directions (draw_frame_scaled). Display geometry divides it out. */
+static int g_present_supersample = 1;
+static void SetPresenterSupersample(int scale) {
+  g_present_supersample = scale;
+#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
+  snesrecomp_opengl_set_supersample(scale);
+#endif
+}
+/* Every surface other than the k-times frame is drawn at its own size. */
 static void SetPresenterDotScale(int scale) {
   g_present_horizontal_scale = scale;
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
   snesrecomp_opengl_set_horizontal_scale(scale);
 #endif
+  SetPresenterSupersample(1);
 }
 
 extern uint8_t g_ram[0x20000];
@@ -2340,24 +2351,29 @@ static void HdOsdRect(const uint32_t *src, int sw, int sh, int dx, int dy,
     *d = result;
   }
 }
-static void ComposeOsd(uint8 *dst, int pitch, int dst_w, int dst_h, int scale_div) {
-  const int sx = g_present_horizontal_scale;
+static void ComposeOsdScaled(uint8 *dst, int pitch, int dst_w, int dst_h,
+                            int scale_mul, int scale_div) {
+  const int sx = g_present_horizontal_scale * scale_mul;
   const uint32_t *px = NULL;
   int w = 0, h = 0;
   if (snes_osd_image(&px, &w, &h) && px && w > 0 && h > 0) {
+    const int sy = scale_mul;
     snes_ovl_blit_panel_rect(dst, pitch, dst_w, dst_h, px, w, h,
-                             4 * sx / scale_div, 4 / scale_div, w * sx / scale_div, h / scale_div);
-    HdOsdRect(px, w, h, 4 * sx / scale_div, 4 / scale_div, w * sx / scale_div, h / scale_div, dst_w, dst_h);
+                             4 * sx / scale_div, 4 * sy / scale_div, w * sx / scale_div, h * sy / scale_div);
+    HdOsdRect(px, w, h, 4 * sx / scale_div, 4 * sy / scale_div, w * sx / scale_div, h * sy / scale_div, dst_w, dst_h);
   }
   /* The volume bar sits at the right edge, vertically centred, while the
    * volume was just changed. */
   if (snes_osd_volume_image(&px, &w, &h) && px && w > 0 && h > 0) {
-    const int bw = w * sx / scale_div, bh = h / scale_div;
+    const int bw = w * sx / scale_div, bh = h * scale_mul / scale_div;
     snes_ovl_blit_panel_rect(dst, pitch, dst_w, dst_h, px, w, h,
                              dst_w - bw - 4 * sx / scale_div, (dst_h - bh) / 2, bw, bh);
     HdOsdRect(px, w, h, dst_w - bw - 4 * sx / scale_div, (dst_h - bh) / 2, bw, bh, dst_w, dst_h);
   }
   snes_osd_present_done();
+}
+static void ComposeOsd(uint8 *dst, int pitch, int dst_w, int dst_h, int scale_div) {
+  ComposeOsdScaled(dst, pitch, dst_w, dst_h, 1, scale_div);
 }
 
 #ifdef ENABLE_ORACLE_BACKEND
@@ -2420,6 +2436,46 @@ static void PrepareHdOsd(const SnesHdFrame *hd,int width,int height) {
     if(atlas) memset(g_hd_osd,0,(size_t)view.width*view.height*4);
     else for(unsigned y=0;y<view.height;++y)
       memcpy(g_hd_osd+y*view.width,view.lines[y].overlay,view.width*4);
+  }
+}
+
+/* E4: the title's k for this present (present_scale), 1 when it has none,
+ * for hi-res fields (already 2x wide), for an enhanced renderer's field and
+ * while a display shader is chosen (a CRT or scanline shader reads its
+ * input's size as the console's, which a k-times surface is not). */
+static int PresentScale(void) {
+  if (!g_game->present_scale || g_present_horizontal_scale != 1 || g_enhanced_field_valid ||
+      (g_config.shader && g_config.shader[0]))
+    return 1;
+  const int k = g_game->present_scale(g_snes_width, g_snes_height);
+  return k >= 2 && k <= kSnesMotionMaxScale ? k : 1;
+}
+
+/* Fill a k-times surface: the title's draw_frame_scaled, else the 1x frame
+ * enlarged by pixel repetition. */
+static uint8_t *g_scale_stage;
+static size_t g_scale_stage_bytes;
+static void DrawScaledFrame(uint8 *dst, int pitch, int k) {
+  if (g_game->draw_frame_scaled &&
+      g_game->draw_frame_scaled(dst, (size_t)pitch, g_my_pixels, g_snes_width,
+                                g_snes_height, k, g_present_alpha)) {
+    g_custom_frame = true;
+    s_game_compositions++;
+    debug_server_note_composed_frame(dst, (unsigned)pitch, g_snes_width * k, g_snes_height * k);
+    return;
+  }
+  const size_t row = (size_t)g_snes_width * 4, bytes = row * g_snes_height;
+  if (bytes > g_scale_stage_bytes) {
+    uint8_t *p = realloc(g_scale_stage, bytes);
+    if (!p) Die("Out of memory for a scaled frame");
+    g_scale_stage = p;
+    g_scale_stage_bytes = bytes;
+  }
+  RtlDrawPpuFrame(g_scale_stage, row, g_ppu_render_flags);
+  for (int y = 0; y < g_snes_height * k; ++y) {
+    const uint32_t *src = (const uint32_t *)(g_scale_stage + (size_t)(y / k) * row);
+    uint32_t *out = (uint32_t *)(dst + (size_t)y * pitch);
+    for (int x = 0; x < g_snes_width * k; ++x) out[x] = src[x / k];
   }
 }
 
@@ -2493,7 +2549,8 @@ static void DrawPpuFrameWithPerfImpl(void) {
    * present must not rebind its buffers to a newer window size. */
   SetPresenterDotScale(HasHiresField() ? 2 : 1);
   const int present_width = g_snes_width * g_present_horizontal_scale;
-  const int render_scale = 1;
+  const int render_scale = PresentScale();
+  SetPresenterSupersample(render_scale);
   uint8 *present_buffer = 0;
   int present_pitch = 0;
 
@@ -2531,8 +2588,10 @@ static void DrawPpuFrameWithPerfImpl(void) {
 #endif
 
   profile_start = ProfileStart();
-  RtlDrawPpuFrame(pixel_buffer, pitch, g_ppu_render_flags);
-  SnesPresentationHistoryRecord(pixel_buffer, pitch, present_width, g_snes_height);
+  if (render_scale > 1) DrawScaledFrame(pixel_buffer, pitch, render_scale);
+  else RtlDrawPpuFrame(pixel_buffer, pitch, g_ppu_render_flags);
+  SnesPresentationHistoryRecord(pixel_buffer, pitch, present_width * render_scale,
+                                g_snes_height * render_scale);
 #if defined(SNESRECOMP_HOST_HAS_BLEND)
   /* The shared blend keeps the UNBLENDED frame, so the mix never feeds back
    * on itself, and the PPU's own renderBuffer stays pure for thumbnails.
@@ -2574,14 +2633,20 @@ static void DrawPpuFrameWithPerfImpl(void) {
    * is not executing. That is what locked Super Metroid up when the
    * save-state browser was opened. */
   {
-    const int rows = g_snes_height * render_scale;
-    const int row_bytes = present_width * render_scale * 4;
+    /* A k-times surface keeps its first sub-sample of each pixel: the
+     * frozen backdrop stays frame-sized, as panels expect. */
+    const int rows = g_snes_height;
+    const int row_bytes = present_width * 4;
     if (rows > 0 && row_bytes > 0 &&
         (size_t)rows * (size_t)row_bytes <= sizeof(g_frozen_frame)) {
-      for (int y = 0; y < rows; y++)
-        memcpy(g_frozen_frame + (size_t)y * (size_t)row_bytes,
-               pixel_buffer + (size_t)y * (size_t)pitch, (size_t)row_bytes);
-      g_frozen_w = present_width * render_scale;
+      for (int y = 0; y < rows; y++) {
+        const uint8_t *src = pixel_buffer + (size_t)y * render_scale * (size_t)pitch;
+        uint8_t *dst = g_frozen_frame + (size_t)y * (size_t)row_bytes;
+        if (render_scale == 1) memcpy(dst, src, (size_t)row_bytes);
+        else for (int x = 0; x < present_width; x++)
+          ((uint32_t *)dst)[x] = ((const uint32_t *)src)[x * render_scale];
+      }
+      g_frozen_w = present_width;
       g_frozen_h = rows;
     }
   }
@@ -2593,14 +2658,15 @@ static void DrawPpuFrameWithPerfImpl(void) {
   snes_color_lut_map_rect(pixel_buffer, (size_t)pitch, present_width * render_scale,
                           g_snes_height * render_scale);
   const SnesHdFrame *hd = NULL;
-  if (g_present_horizontal_scale == 1 && g_config.mode7.enabled && !snesrecomp_get_frame_blend()) {
+  if (g_present_horizontal_scale == 1 && render_scale == 1 && g_config.mode7.enabled &&
+      !snesrecomp_get_frame_blend()) {
     hd = g_game->hd_frame ? g_game->hd_frame() :
          !g_custom_frame ? SnesHdCaptureFrame(g_hd_capture) : NULL;
   }
   PrepareHdOsd(hd, present_width * render_scale, g_snes_height * render_scale);
   if (!HeadlessCapture_Enabled())   /* OSD/toasts stay out of captured footage */
-    ComposeOsd(pixel_buffer, pitch, present_width * render_scale,
-               g_snes_height * render_scale, 2);
+    ComposeOsdScaled(pixel_buffer, pitch, present_width * render_scale,
+                     g_snes_height * render_scale, render_scale, 2);
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
   if (g_config.output_method == kOutputMethod_OpenGL && g_hd_osd_active)
     snesrecomp_opengl_set_hd(hd, g_hd_osd, present_width * render_scale * 4);
@@ -4644,15 +4710,17 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
   int output_width = 0, output_height = 0;
   SdlRenderer_GetOutputSize(&output_width, &output_height);
   SnesDisplayViewport viewport;
-  SnesDisplayAspect_ComputeViewport(width / g_present_horizontal_scale, height, output_width, output_height,
+  const int logical_width = width / g_present_horizontal_scale / g_present_supersample;
+  const int logical_height = height / g_present_supersample;
+  SnesDisplayAspect_ComputeViewport(logical_width, logical_height, output_width, output_height,
                                     SnesDisplayAspect_Clamp(g_config.display_aspect),
                                     g_config.ignore_aspect_ratio, false, &viewport);
   if (g_game->compute_viewport)
-    g_game->compute_viewport(width / g_present_horizontal_scale, height,
+    g_game->compute_viewport(logical_width, logical_height,
                               output_width, output_height, &viewport);
   if (g_config.integer_scaling)
-    SnesDisplayAspect_ApplyIntegerScaling(width / g_present_horizontal_scale,
-        height, SnesDisplayAspect_Clamp(g_config.display_aspect), &viewport);
+    SnesDisplayAspect_ApplyIntegerScaling(logical_width,
+        logical_height, SnesDisplayAspect_Clamp(g_config.display_aspect), &viewport);
   g_sdl_present_rect.x = viewport.x;
   g_sdl_present_rect.y = viewport.y;
   g_sdl_present_rect.w = viewport.width;

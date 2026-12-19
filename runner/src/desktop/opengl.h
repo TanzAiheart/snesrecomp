@@ -30,6 +30,11 @@ void snesrecomp_opengl_set_viewport(void (*compute)(int, int, int, int,
 /* Physical hi-res dots are half a logical column wide. This affects display
  * geometry only, including custom viewport callbacks, never texture data. */
 void snesrecomp_opengl_set_horizontal_scale(int scale);
+/* A k-times surface (docs/SMOOTH_MOTION.md, E4): the picture is the frame
+ * drawn at k times its size in both directions. Display geometry treats it
+ * as the frame, so aspect, integer scaling and viewport hooks are unchanged.
+ * 1..4; anything else is 1. */
+void snesrecomp_opengl_set_supersample(int scale);
 /* The picture rectangle the last present used (pointer_map.h); returns 0
  * before the first present. */
 struct SnesPresentedViewport;
