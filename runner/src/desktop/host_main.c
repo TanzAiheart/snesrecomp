@@ -4306,8 +4306,29 @@ typedef struct ModalPanelRun {
   unsigned frames, host_audio_blocks;
 } ModalPanelRun;
 
+/* --capture-wav with a menu or panel that keeps audio (keep_audio,
+ * settings_menu_audio): capture mode has no device, so each pump mixes the
+ * host streams alone for one simulated frame's worth of samples (the same
+ * per-frame counts as guest frames get, counted from the pump) and appends
+ * them to the WAV, as the device would have played them. The guest is
+ * frozen and contributes nothing. One step per pump, so a scripted capture
+ * stays deterministic. */
+static void CaptureHostOnlyAudio(uint32_t pump) {
+  if (!HeadlessCapture_Enabled() || !HeadlessCapture_AudioEnabled()) return;
+  static int16 buf[4096 * 2];
+  int n = HeadlessCapture_AudioFramesFor(pump);
+  if (n > 4096) n = 4096;
+  if (n <= 0) return;
+  memset(buf, 0, (size_t)n * 2 * sizeof(int16));
+  RtlApuLock();   /* pull callbacks run with the APU lock held */
+  snes_mod_audio_mix_streams(buf, n, (uint32_t)HeadlessCapture_AudioRate(), 2);
+  RtlApuUnlock();
+  HeadlessCapture_Audio(buf, n, g_present_frame);
+}
+
 static ModalPanelRun RunModalPanelLoop(bool *running, const ModalPanelLoop *l) {
   unsigned frames = 0, after_script = 0;
+  uint32_t capture_pumps = 0;
   SetOverlayModal(true);
   /* keep_audio: the device keeps running for host streams. Asked on every
    * pump, so a title can start (or stop) it from inside the panel. */
@@ -4349,6 +4370,7 @@ static ModalPanelRun RunModalPanelLoop(bool *running, const ModalPanelLoop *l) {
     if (!l->is_open()) break;
     PresentFrozenWithOverlay();
     *l->dump = NULL;
+    if (host_audio) CaptureHostOnlyAudio(++capture_pumps);
     SDL_Delay(8);
     frames++;
   }

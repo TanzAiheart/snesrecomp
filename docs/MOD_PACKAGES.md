@@ -207,7 +207,12 @@ rest of the block being played is silence (no stream, or a silent one) it is
 dropped, so the guest's audio is what the device's next request gets. A
 block that carries stream audio still plays out. When the hook is NULL
 or returns zero the device is paused, as before. The breadcrumb at menu close
-counts the host-only blocks played.
+counts the host-only blocks played. Headless `--capture-wav` has no device:
+there each menu pump (or title panel pump with `keep_audio`) appends one
+simulated frame's worth of the streams alone to the WAV (about 799 samples at
+the capture's 48 kHz, the same per-frame counts guest frames get), so a stream
+played in the menu is captured; one step per pump keeps a scripted capture
+deterministic. Without host-only audio the capture is unchanged.
 - With no stream active, nothing changes: the guest mix is byte-identical.
 
 ## Plugin registration

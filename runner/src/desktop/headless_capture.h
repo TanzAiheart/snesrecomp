@@ -8,7 +8,14 @@
  *   --capture-every K        keep every Kth picture of the range
  *   --capture-wav FILE       the mixed output (post resampler), 48 kHz stereo,
  *                            starting at --capture-from so it lines up with the
- *                            first frame written
+ *                            first frame written. While a settings menu or
+ *                            title panel that keeps audio (settings_menu_audio,
+ *                            keep_audio) is open over the frozen guest, each
+ *                            pump appends one frame's worth of the host
+ *                            streams alone (mod_audio.h), as a device would
+ *                            have played them; the menu's length then shifts
+ *                            the audio after it relative to the PNGs. Panels
+ *                            without it add nothing, as before.
  *   --input-script FILE      `<frame> [P:]BUTTONS`; BUTTONS joined by `+`
  *                            (B Y SELECT START UP DOWN LEFT RIGHT A X L R);
  *                            `-` or nothing releases; `2:` selects pad 2.
