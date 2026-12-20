@@ -335,6 +335,16 @@ static double g_present_alpha = 1;
 double snesrecomp_host_present_alpha(void) { return g_present_alpha; }
 static bool g_reset_clock;
 static double g_simulation_hz = SNES_HOST_NTSC_HZ;
+/* Android fast-forward (settings drawer): pace the guest at a multiple of
+ * its field rate. Presentation still presents each simulated frame; the
+ * pacing clock simply makes frames due sooner. 1x everywhere else. */
+static double EffectiveSimulationHz(void) {
+#ifdef __ANDROID__
+  return g_simulation_hz * snesrecomp_android_speed_value();
+#else
+  return g_simulation_hz;
+#endif
+}
 static const SnesHostClock *g_observation_clock;
 static const uint64_t *g_observation_presentations;
 
@@ -1524,6 +1534,37 @@ static GamepadInfo *GetGamepadInfo(SDL_JoystickID id) {
   for (int i = 0; i < kSnesHostPadSeats; ++i)
     if (g_gamepad[i].joystick_id == id) return &g_gamepad[i];
   return NULL;
+}
+
+/* Game-event rumble backend for title adapters (e.g. Metal Max
+ * Returns mmr_rumble): seat 0's pad motors via SDL. Returns nonzero
+ * when a pad accepted the rumble, so the title can fall back to a
+ * phone motor on Android when no pad is present. Zero strengths stop
+ * the motors. Callable from the emulation or UI thread; SDL rumble
+ * calls are thread-safe in both SDL2 and SDL3. */
+int snesrecomp_host_rumble(uint16_t low, uint16_t high, uint32_t duration_ms) {
+  GamepadInfo *seat = &g_gamepad[0];
+  if (seat->joystick_id == (SDL_JoystickID)-1) return 0;
+  if (seat->raw_joystick && seat->joystick) {
+#if SNESRECOMP_SDL3
+    return SDL_RumbleJoystick(seat->joystick, low, high, duration_ms) ? 1 : 0;
+#else
+    return SDL_JoystickRumble(seat->joystick, low, high, duration_ms) == 0;
+#endif
+  }
+#if SNESRECOMP_SDL3
+  SDL_Gamepad *pad = SDL_GetGamepadFromID(seat->joystick_id);
+  return pad && SDL_RumbleGamepad(pad, low, high, duration_ms) ? 1 : 0;
+#else
+  SDL_GameController *pad = SDL_GameControllerFromInstanceID(seat->joystick_id);
+  return pad && SDL_GameControllerRumble(pad, low, high, duration_ms) == 0;
+#endif
+}
+
+const char *snesrecomp_host_rumble_backend_name(void) {
+  GamepadInfo *seat = &g_gamepad[0];
+  if (seat->joystick_id == (SDL_JoystickID)-1) return "none";
+  return seat->raw_joystick ? "sdl-joystick" : "sdl-gamepad";
 }
 
 /* Seats the game declares (GameInfo num_players), 2..kSnesHostPadSeats.
@@ -3281,6 +3322,13 @@ static SDL_Rect g_sdl_renderer_rect;
 static SDL_Rect g_sdl_present_rect;
 static SDL_Texture *g_prescale_texture;
 static int g_prescale_w, g_prescale_h;
+#ifdef __ANDROID__
+/* Locked frame pixels between BeginDraw/EndDraw, staged into the GLSL
+ * preset runtime before SDL_UnlockTexture when a preset is selected. */
+static const uint8 *g_android_locked_pixels;
+static int g_android_locked_pitch, g_android_src_w, g_android_src_h;
+static int g_android_output_w, g_android_output_h;
+#endif
 /* Sharp-shimmerless (sharp-bilinear) prescale factors: largest integer
  * scale that fits the present rect, per axis. Clean-room implementation
  * of the well-known algorithm (RetroArch popularised it): prescale by
@@ -3398,32 +3446,77 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
   snesrecomp_sdl_set_texture_opaque(g_texture);
   int output_width = 0, output_height = 0;
   SdlRenderer_GetOutputSize(&output_width, &output_height);
+  /* Android screen size scales the drawable the picture is fitted into,
+   * BEFORE aspect/integer fitting: shrinking the finished rect instead
+   * broke integer multiples (e.g. 1196x896 at 90% became 1076x806). */
+  int fit_width = output_width, fit_height = output_height;
+#ifdef __ANDROID__
+  {
+    int pct = snesrecomp_android_screen_percent_value();
+    if (pct < 100 && output_width > 0 && output_height > 0) {
+      fit_width = output_width * pct / 100;
+      fit_height = output_height * pct / 100;
+      if (fit_width < 1) fit_width = 1;
+      if (fit_height < 1) fit_height = 1;
+    }
+  }
+#endif
   SnesDisplayViewport viewport;
-  SnesDisplayAspect_ComputeViewport(width / g_present_horizontal_scale, height, output_width, output_height,
+  SnesDisplayAspect_ComputeViewport(width / g_present_horizontal_scale, height, fit_width, fit_height,
                                     SnesDisplayAspect_Clamp(g_config.display_aspect),
                                     g_config.ignore_aspect_ratio, false, &viewport);
   if (g_game->compute_viewport)
     g_game->compute_viewport(width / g_present_horizontal_scale, height,
-                              output_width, output_height, &viewport);
+                              fit_width, fit_height, &viewport);
   if (g_config.integer_scaling)
     SnesDisplayAspect_ApplyIntegerScaling(width / g_present_horizontal_scale,
         height, SnesDisplayAspect_Clamp(g_config.display_aspect), &viewport);
+#ifdef __ANDROID__
+  /* Re-centre in the full drawable (fit-area rounding can leave the
+   * picture a few pixels off centre at odd percentages). */
+  if (output_width > 0 && output_height > 0) {
+    viewport.x = (output_width - viewport.width) / 2;
+    viewport.y = (output_height - viewport.height) / 2;
+  }
+#endif
   g_sdl_present_rect.x = viewport.x;
   g_sdl_present_rect.y = viewport.y;
   g_sdl_present_rect.w = viewport.width;
   g_sdl_present_rect.h = viewport.height;
 #ifdef __ANDROID__
-  snesrecomp_android_note_present(output_width, output_height,
-      viewport.x, viewport.y, viewport.width, viewport.height,
-      texture_width, texture_height,
-      width / g_present_horizontal_scale, height,
-      SnesDisplayAspect_Clamp(g_config.display_aspect),
-      g_config.integer_scaling, g_config.ignore_aspect_ratio,
-      g_config.linear_filtering, g_config.video_filter,
-      viewport.width>0&&width>0?viewport.width/(width/g_present_horizontal_scale):1,
-      viewport.height>0&&height>0?viewport.height/height:1,
-      DisplayRefresh(),
-      snesrecomp_sdl_renderer_name(g_renderer));
+  /* A Sharp preset that failed to load falls back to clean-room sharp;
+   * keep the reported filter/prescale describing that path. */
+  if (snesrecomp_android_sharp_fallback_active())
+    g_config.video_filter = kSnesVideoFilter_SharpShimmerless;
+  {
+    /* Actual prescale pass (EndDraw): sharp/CRT only, and only when a
+     * whole-number block >1 fits; Nearest/Linear report 1x1. The
+     * clean-room prescale cap (prescale_max param) applies too. */
+    int note_px = (g_config.video_filter==kSnesVideoFilter_SharpShimmerless||
+       g_config.video_filter==kSnesVideoFilter_CrtLite) &&
+        width>0 && viewport.width/width>1 ? viewport.width/width : 1;
+    int note_py = (g_config.video_filter==kSnesVideoFilter_SharpShimmerless||
+       g_config.video_filter==kSnesVideoFilter_CrtLite) &&
+        height>0 && viewport.height/height>1 ? viewport.height/height : 1;
+    int cap = snesrecomp_android_sharp_prescale_max();
+    if (cap > 0 && g_config.video_filter==kSnesVideoFilter_SharpShimmerless) {
+      if (note_px > cap) note_px = cap;
+      if (note_py > cap) note_py = cap;
+    }
+    snesrecomp_android_note_present(output_width, output_height,
+        viewport.x, viewport.y, viewport.width, viewport.height,
+        texture_width, texture_height,
+        width / g_present_horizontal_scale, height,
+        SnesDisplayAspect_Clamp(g_config.display_aspect),
+        g_config.integer_scaling, g_config.ignore_aspect_ratio,
+        g_config.linear_filtering, g_config.video_filter,
+        note_px, note_py,
+        DisplayRefresh(),
+        snesrecomp_sdl_renderer_name(g_renderer));
+  }
+  g_android_output_w = output_width;
+  g_android_output_h = output_height;
+  g_android_locked_pixels = NULL;
 #endif
   g_sdl_renderer_rect.w = width;
   g_sdl_renderer_rect.h = height;
@@ -3434,6 +3527,12 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
     *pixels = NULL;
     return;
   }
+#ifdef __ANDROID__
+  g_android_locked_pixels = *pixels;
+  g_android_locked_pitch = *pitch;
+  g_android_src_w = width;
+  g_android_src_h = height;
+#endif
   ProfileEnd(SNES_HOST_TEXTURE_LOCK,lock_start);
 }
 
@@ -3589,17 +3688,63 @@ static bool StandardReviewBegin(unsigned *frame,bool *running) {
   return true;
 }
 #endif
+#ifdef __ANDROID__
+/* Stage the locked pixels for the GLSL preset runtime (before unlock). */
+static void AndroidGlslStageIfNeeded(void) {
+  if (!snesrecomp_android_glsl_should_attempt()) return;
+  android_glsl_stage_source(g_android_locked_pixels, g_android_locked_pitch,
+                            g_android_src_w, g_android_src_h);
+}
+/* Try presenting through the selected GLSL preset. The SDL queue is
+ * flushed first so the clear above has executed and the GL context is
+ * current; the runtime restores all GL state SDL_Renderer needs, and
+ * SDL_RenderPresent still swaps. False = caller does its normal blit
+ * (Filter row, clean-room sharp, or Sharp-preset fallback). */
+static bool AndroidGlslTryPresent(void) {
+  if (!snesrecomp_android_glsl_should_attempt()) return false;
+  SDL_RenderFlush(g_renderer);
+  bool ok = android_glsl_render(g_android_output_w, g_android_output_h,
+      g_sdl_present_rect.x, g_sdl_present_rect.y,
+      g_sdl_present_rect.w, g_sdl_present_rect.h);
+  if (!ok && snesrecomp_android_sharp_fallback_active())
+    g_config.video_filter = kSnesVideoFilter_SharpShimmerless;
+  return ok;
+}
+#endif
 static void SdlRenderer_EndDraw(void) {
   HostProfileToken phase=ProfileStart();
+#ifdef __ANDROID__
+  AndroidGlslStageIfNeeded();
+#endif
   SDL_UnlockTexture(g_texture);
   ProfileEnd(SNES_HOST_TEXTURE_UNLOCK,phase);phase=ProfileStart();
   SDL_RenderClear(g_renderer);
   ProfileEnd(SNES_HOST_CLEAR,phase);phase=ProfileStart();
+#ifdef __ANDROID__
+  if (AndroidGlslTryPresent()) {
+    ProfileEnd(SNES_HOST_BLIT,phase);
+    if (HeadlessCapture_FrameWanted(g_present_frame))
+      CaptureSdlFrame(g_present_frame);
+    phase=ProfileStart();SDL_RenderPresent(g_renderer);ProfileEnd(SNES_HOST_SWAP,phase);
+    snesrecomp_android_refresh_shader_diagnostics();
+    return;
+  }
+#endif
   int filter=g_config.video_filter;
   if(filter<0||filter>=kSnesVideoFilter_Count) filter=kSnesVideoFilter_SharpShimmerless;
   bool sharp = filter==kSnesVideoFilter_SharpShimmerless||filter==kSnesVideoFilter_CrtLite;
   int src_w=g_sdl_renderer_rect.w, src_h=g_sdl_renderer_rect.h;
   int px=1,py=1; VideoFilterPrescale(src_w,src_h,g_sdl_present_rect.w,g_sdl_present_rect.h,&px,&py);
+#ifdef __ANDROID__
+  /* Clean-room sharp prescale cap from the prescale_max shader param. */
+  {
+    int cap=snesrecomp_android_sharp_prescale_max();
+    if(cap>0&&filter==kSnesVideoFilter_SharpShimmerless){
+      if(px>cap)px=cap;
+      if(py>cap)py=cap;
+    }
+  }
+#endif
   if(sharp && (px>1||py>1)){
     int pw=src_w*px, ph=src_h*py;
     if(!g_prescale_texture||g_prescale_w!=pw||g_prescale_h!=ph){
@@ -3624,8 +3769,15 @@ static void SdlRenderer_EndDraw(void) {
       snesrecomp_sdl_render_texture(g_renderer,g_texture,&g_sdl_renderer_rect,&g_sdl_present_rect);
     }
   } else {
+#ifdef __ANDROID__
+    /* Drawer filter is authoritative: legacy LinearFiltering must not
+     * turn Nearest back into Linear. */
+    snesrecomp_sdl_set_texture_linear(g_texture,
+        filter==kSnesVideoFilter_Linear);
+#else
     snesrecomp_sdl_set_texture_linear(g_texture,
         filter==kSnesVideoFilter_Linear||g_config.linear_filtering);
+#endif
     snesrecomp_sdl_render_texture(g_renderer, g_texture, &g_sdl_renderer_rect,
                                   &g_sdl_present_rect);
   }
@@ -3648,6 +3800,9 @@ static void SdlRenderer_EndDraw(void) {
   if (HeadlessCapture_FrameWanted(g_present_frame))
     CaptureSdlFrame(g_present_frame);
   phase=ProfileStart();SDL_RenderPresent(g_renderer);ProfileEnd(SNES_HOST_SWAP,phase);
+#ifdef __ANDROID__
+  snesrecomp_android_refresh_shader_diagnostics();
+#endif
 }
 
 /* SDL_Renderer re-activates its own context on every call, so only the
@@ -5733,7 +5888,7 @@ error_reading:;
   g_observation_clock=&video_clock;
   double presentation_hz = WantedPresentationHz(DisplayRefresh());
   if (presentation_hz <= 0) presentation_hz = g_simulation_hz;
-  snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+  snes_host_clock_reset(&video_clock, MonotonicSeconds(), EffectiveSimulationHz(), presentation_hz);
   double next_display_check = 0;
   bool last_turbo = false;
   double last_turbo_present = 0.0;
@@ -5927,6 +6082,19 @@ error_reading:;
 #ifdef __ANDROID__
     if(snesrecomp_android_commands(&running,&g_paused)) GameReset();
     if(!running) { exit_reason="Android return to launcher"; break; }
+    { /* Drawer volume/speed land in g_config / the speed atomic; apply
+       * the mixer level and re-anchor pacing when they change. */
+      static int last_android_volume = -1, last_android_speed = 1;
+      if (g_config.volume != last_android_volume) {
+        last_android_volume = g_config.volume;
+        ApplyVolume();
+      }
+      int speed = snesrecomp_android_speed_value();
+      if (speed != last_android_speed) {
+        last_android_speed = speed;
+        g_reset_clock = true;
+      }
+    }
 #endif
     ProfileEnd(kProfileEvents, event_profile_start);
     lua_bridge_poll();
@@ -5951,7 +6119,7 @@ error_reading:;
         &last_vsync_interval, &next_vsync_check);
 
     if (lua_bridge_paused()) {
-      snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, MonotonicSeconds(), EffectiveSimulationHz(), presentation_hz);
       SDL_Delay(16);
       continue;
     }
@@ -5967,7 +6135,7 @@ error_reading:;
           memcpy(pixels+(size_t)y*pitch, picture+(size_t)y*width*4, (size_t)width*4);
         g_renderer_funcs.EndDraw();
       }
-      snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, MonotonicSeconds(), EffectiveSimulationHz(), presentation_hz);
       SDL_Delay(16);
       continue;
     }
@@ -5975,7 +6143,7 @@ error_reading:;
         !g_open_launcher_hotkey) {
       g_present_alpha = 1;
       DrawPpuFrameWithPerf();
-      snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, MonotonicSeconds(), EffectiveSimulationHz(), presentation_hz);
       SDL_Delay(16);
       continue;
     }
@@ -6086,7 +6254,7 @@ error_reading:;
       } else {
         /* Do not repay a transport stall as a wall-clock turbo burst. The
          * network's explicit catch-up budget above owns peer catch-up. */
-        snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+        snes_host_clock_reset(&video_clock, MonotonicSeconds(), EffectiveSimulationHz(), presentation_hz);
         SDL_Delay(1);
       }
       g_present_alpha = 1;
@@ -6113,7 +6281,7 @@ error_reading:;
       next_display_check = video_now + 0.25;
     }
     if (g_reset_clock) {
-      snes_host_clock_reset(&video_clock, video_now, g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, video_now, EffectiveSimulationHz(), presentation_hz);
       g_reset_clock = false;
     }
     if (paced_realtime && !snes_host_clock_simulation_due(&video_clock, MonotonicSeconds())) {
@@ -6301,7 +6469,7 @@ error_reading:;
     if (game->before_run_frame) game->before_run_frame();
     /* Turbo keeps only the newest PCM that fits the delivery cushion, so its
      * backlog never becomes latency once it ends. */
-    RtlAudioSetFastForward(g_turbo && !prepare_frame && !capture_mode);
+    RtlAudioSetFastForward((g_turbo || EffectiveSimulationHz() > g_simulation_hz) && !prepare_frame && !capture_mode);
     g_audio_producer_active = paced_realtime && g_audio_device != 0;
     /* Run-ahead owns the whole frame when it is on: it advances the guest
      * once and speculates N further, so calling RtlRunFrame as well would
@@ -6402,7 +6570,7 @@ error_reading:;
                                       RtlLastFramePeriods());
     }
     else
-      snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
+      snes_host_clock_reset(&video_clock, MonotonicSeconds(), EffectiveSimulationHz(), presentation_hz);
     if (!g_snes->disableRender &&
         (!paced_custom || snes_host_clock_presentation_due(&video_clock, MonotonicSeconds()) ||
          (run_frames && frameCtr >= run_frames))) {

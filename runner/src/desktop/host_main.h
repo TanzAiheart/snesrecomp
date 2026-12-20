@@ -369,6 +369,12 @@ typedef struct SnesDesktopHostGame {
 
 /* The whole program. Returns the process exit code. */
 int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **argv);
+
+/* Game-event rumble backend for title adapters: seat 0's pad motors
+ * via SDL (gamepad or raw joystick). Returns nonzero when a pad
+ * accepted the rumble; zero strengths stop the motors. */
+int snesrecomp_host_rumble(uint16_t low, uint16_t high, uint32_t duration_ms);
+const char *snesrecomp_host_rumble_backend_name(void);
 /* For title setting save hooks; respects an explicitly selected config file. */
 const char *snesrecomp_desktop_config_path(void);
 

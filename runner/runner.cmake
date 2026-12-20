@@ -1170,7 +1170,19 @@ function(snesrecomp_target_desktop_host target)
     if(ANDROID)
         target_sources(${target} PRIVATE
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_glsl.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
+        # android_glsl.c is the GLES2 libretro-preset runtime; it carries
+        # the vendored stb_image.h for preset LUT textures (same GCC
+        # false-positive waiver as glsl_shader.c) and links GLESv2 for
+        # the raw-GL present inside SDL's opengles2 renderer.
+        set_source_files_properties(
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_glsl.c
+            PROPERTIES COMPILE_OPTIONS
+            "$<$<C_COMPILER_ID:GNU>:-Wno-stringop-overflow>")
+        target_include_directories(${target} PRIVATE
+            ${SNESRECOMP_FRAMEWORK_ROOT}/third_party)
+        target_link_libraries(${target} PRIVATE GLESv2)
     elseif(NOT SNESRECOMP_SDL_GLES2_ONLY)
         snesrecomp_target_opengl(${target})
     endif()
