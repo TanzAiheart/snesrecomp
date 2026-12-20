@@ -200,7 +200,12 @@ menu opens and on every menu pump; while it returns nonzero the audio device
 keeps running and plays host streams only, without a gap at either edge (the
 block being played is kept, not cleared). The guest stays frozen: its S-DSP
 ring, the render servo and fade, MSU-1 and clips are neither produced nor
-consumed, so the game resumes exactly as it would have. When the hook is NULL
+consumed, so the game resumes exactly as it would have, and without added
+latency: at close the guest's own audio continues at once from its ring as
+it was left (its fill level and priming kept, not re-primed), and when the
+rest of the block being played is silence (no stream, or a silent one) it is
+dropped, so the guest's audio is what the device's next request gets. A
+block that carries stream audio still plays out. When the hook is NULL
 or returns zero the device is paused, as before. The breadcrumb at menu close
 counts the host-only blocks played.
 - With no stream active, nothing changes: the guest mix is byte-identical.

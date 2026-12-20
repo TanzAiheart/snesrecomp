@@ -5322,17 +5322,30 @@ static void SetAudioPaused(bool paused) {
 /* Host-only audio over a frozen guest (settings_menu_audio). On: run the
  * device; from the next block FillAudioBuffer mixes host streams only and
  * never touches the guest's ring. Off: the next block is guest audio again,
- * after the prefill cushion, as after a timeline reset. Neither drops the
- * block being played: it carries the streams, which must not jump (the tail
- * of guest audio it may hold on the way in is under one block, ~11 ms).
- * Returns the device blocks mixed while it was on. */
+ * straight from the ring as it was left. The guest was frozen, so its ring
+ * still holds the fill level, servo and fade state it had when the menu
+ * opened, and g_audio_primed (which host-only blocks never change) is what
+ * it was then: a primed ring resumes at once. Re-priming here used to make
+ * the game's own audio come back 750-1664 samples (25-50 ms) late, the
+ * cushion refilled from a ring that never drained. Neither edge drops the
+ * block being played while it carries sound: a stream must not jump (the
+ * tail of guest audio it may hold on the way in is under one block,
+ * ~11 ms). On the way out, a rest of the block that is pure silence (no
+ * stream, or a silent one) is dropped instead, so the guest's audio starts
+ * with the device's next request rather than after up to a block of
+ * nothing. Returns the device blocks mixed while it was on. */
 static unsigned SetHostOnlyAudio(bool on) {
   if (!g_audio_mutex || !g_audiobuffer) return 0;
   SDL_LockMutex(g_audio_mutex);
   const unsigned blocks = g_audio_host_only_blocks;
+  if (!on && g_audio_host_only) {
+    bool silent = true;
+    for (const uint8 *p = g_audiobuffer_cur; p < g_audiobuffer_end && silent; ++p)
+      silent = *p == 0;
+    if (silent) g_audiobuffer_end = g_audiobuffer_cur;
+  }
   g_audio_host_only = on;
   g_audio_host_only_blocks = 0;
-  if (!on) g_audio_primed = false;
   SDL_UnlockMutex(g_audio_mutex);
   if (on) SetAudioPaused(false);
   return blocks;
