@@ -299,6 +299,14 @@ void RtlSetAudioOutputRate(int freq);
  * synchronization is automatic inside RtlRunFrame; clients only supply the
  * presentation policy needed to discard stale PCM after fast-forward. */
 void RtlAudioSetFastForward(bool active);
+/* Fast transitions: RtlAudioWriteMark() before a guest frame, then
+ * RtlAudioDropSilentSince(mark, threshold) after it takes back the PCM that
+ * frame produced if every sample of it is quieter than `threshold`, and
+ * returns whether it was silent. PCM queued before the mark is never touched,
+ * nor anything the audio thread has consumed, and the normal delivery
+ * cushion stays queued (as silence) so playback never starves. */
+uint32_t RtlAudioWriteMark(void);
+bool RtlAudioDropSilentSince(uint32_t mark, int threshold);
 /* Optional host backpressure. Register during host initialization (NULL disables).
  * From the producer thread, call RtlAudioWaitForConsumer after releasing the
  * outermost APU mutex. The callback must bound its wait, bypass inactive devices,

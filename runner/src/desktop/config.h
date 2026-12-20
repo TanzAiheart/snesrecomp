@@ -117,6 +117,7 @@ typedef struct Config {
   // stays in sync; cfg-only escape hatch (DisableFrameDelay = 1) for users on
   // an exactly-60 Hz / vsync-correct display who want the perf.
   bool disable_frame_delay;
+  bool fast_transitions;
 
   // Boot straight to the game, skipping the GUI launcher, on subsequent runs.
   // Set from the launcher's dashboard checkbox. Force the launcher back with the

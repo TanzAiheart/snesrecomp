@@ -314,6 +314,16 @@ static uint32 g_win_flags = SDL_WINDOW_RESIZABLE;
 SDL_Window *g_window;
 
 static uint8 g_paused, g_turbo, g_cursor = true;
+/* Fast transitions (see host_main.h). -1: follow [General] FastTransitions. */
+static volatile int g_fast_transitions_override = -1;
+void snesrecomp_set_fast_transitions(bool on) { g_fast_transitions_override = on ? 1 : 0; }
+static bool FastTransitionsEnabled(void) {
+  int o = g_fast_transitions_override;
+  return o >= 0 ? o != 0 : g_config.fast_transitions;
+}
+/* PCM quieter than this (of 32768) counts as silence: -60 dB, below the
+ * tail of a reverb that has already died away. */
+#define FAST_TRANSITION_SILENCE 32
 static uint8 g_current_window_scale;
 static uint32 g_input_state;
 static uint32 g_mouse_buttons;
@@ -4845,6 +4855,7 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
   if (game->in_game_launcher) ConfigUseInGameLauncherDefaults();
   /* Before parsing: default [GamepadMap] rows exist for each routed seat. */
   ConfigSetPadSeats(HostConfiguredSeats());
+  g_config.fast_transitions = game->fast_transitions_default != 0;
   ParseConfigFile(config_file);
   g_active_config_file = config_file;
   /* Local overrides (gitignored). Last parser to set a key wins. */
@@ -6234,6 +6245,10 @@ error_reading:;
     HostRamWatch(frameCtr);
     if (game->before_run_frame) game->before_run_frame();
     g_audio_producer_active = paced_realtime && g_audio_device != 0;
+    /* Fast transitions decide after the frame; mark where its PCM starts. */
+    bool ft_active = paced_realtime && !paced_custom && !g_netplay_session &&
+                     FastTransitionsEnabled();
+    uint32_t ft_mark = ft_active ? RtlAudioWriteMark() : 0;
     /* Run-ahead owns the whole frame when it is on: it advances the guest
      * once and speculates N further, so calling RtlRunFrame as well would
      * double-advance. It declines (returns 0) during netplay and whenever
@@ -6302,6 +6317,36 @@ error_reading:;
       g_snes->disableRender = false;
     }
     snes_osd_set_turbo(g_turbo);
+    /* Fast transitions. A frame that started and ended black (forced blank or
+     * brightness 0) and whose own PCM is all silence is not shown and not
+     * waited for, and its silence is taken back out of the audio queue. A
+     * silent fade shows every other frame. Anything audible runs normally,
+     * so music fades and starts are never touched. At least one frame is
+     * shown every 100 ms to keep the window and input alive. */
+    bool ft_fast = false;
+    {
+      static bool ft_prev_black;
+      static unsigned ft_phase;
+      static double ft_last_shown;
+      if (ft_active && g_snes->ppu) {
+        uint8 ini = g_snes->ppu->inidisp;
+        bool black = (ini & 0x80) || (ini & 0x0F) == 0;
+        bool dim = !black && (ini & 0x0F) < 15;
+        bool silent = (black || dim) &&
+            RtlAudioDropSilentSince(ft_mark, FAST_TRANSITION_SILENCE);
+        double now = MonotonicSeconds();
+        if (silent && black && ft_prev_black) ft_fast = true;
+        else if (silent && dim) ft_fast = (++ft_phase & 1) != 0;
+        else ft_phase = 0;
+        if (ft_fast && now - ft_last_shown > 0.1) ft_fast = false;
+        if (ft_fast) g_snes->disableRender = true;
+        else ft_last_shown = now;
+        ft_prev_black = black;
+      } else {
+        ft_prev_black = false;
+        ft_phase = 0;
+      }
+    }
 
     profile_start = ProfileStart();
     /* Run-ahead already did this, from the speculated frame, before it
@@ -6320,7 +6365,7 @@ error_reading:;
               g_cpu.S, g_cpu.D, g_cpu.DB, g_cpu.PB, g_cpu.P);
     ProfileEnd(kProfileTrace, profile_start);
     RecordFrameTiming(runahead_captured);
-    if (paced_realtime) {
+    if (paced_realtime && !ft_fast) {
       bool keep_debt = game->keep_pacing_debt && game->keep_pacing_debt();
       snes_host_clock_simulation_done_from_start(&video_clock, guest_start,
                                       MonotonicSeconds(), keep_debt,

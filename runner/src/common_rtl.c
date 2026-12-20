@@ -2859,6 +2859,39 @@ void RtlAudioSetFastForward(bool active) {
   RtlApuUnlock();
 }
 
+uint32_t RtlAudioWriteMark(void) {
+  if (!g_snes || !g_snes->apu) return 0;
+  RtlApuLock();
+  uint32_t w = g_snes->apu->dsp->sampleWrite;
+  RtlApuUnlock();
+  return w;
+}
+
+bool RtlAudioDropSilentSince(uint32_t mark, int threshold) {
+  if (!g_snes || !g_snes->apu) return false;
+  RtlApuLock();
+  Dsp *dsp = g_snes->apu->dsp;
+  uint32_t start = mark;
+  /* The consumer may already be past the mark; only unread PCM can go. */
+  if ((int32_t)(dsp->sampleRead - start) > 0) start = dsp->sampleRead;
+  bool silent = (int32_t)(dsp->sampleWrite - start) >= 0;
+  for (uint32_t i = start; silent && i != dsp->sampleWrite; i++) {
+    uint32_t w = i & (DSP_SAMPLE_RING - 1);
+    int l = dsp->sampleBuffer[w * 2], r = dsp->sampleBuffer[w * 2 + 1];
+    if (l >= threshold || l <= -threshold || r >= threshold || r <= -threshold)
+      silent = false;
+  }
+  if (silent) {
+    /* Keep the delivery cushion queued (it is silence) so the consumer never
+     * starves: starving re-enters priming and ramps the next sound in. */
+    uint32_t keep = dsp->sampleRead + RTL_AUDIO_TARGET_NATIVES;
+    if ((int32_t)(keep - start) > 0) start = keep;
+    if ((int32_t)(dsp->sampleWrite - start) > 0) dsp->sampleWrite = start;
+  }
+  RtlApuUnlock();
+  return silent;
+}
+
 /* ---- Native-rate delivery with an occupancy servo ----------------------
  *
  * Two independent clocks meet here and nowhere else: the guest produces

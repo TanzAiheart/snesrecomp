@@ -365,10 +365,19 @@ typedef struct SnesDesktopHostGame {
   int content_preparation_reports_progress;
   /* App battery/state base; NULL derives it from sram_path, then saves. */
   const char *save_root;
+  /* 1: [General] FastTransitions defaults on for this title (the file can
+   * still turn it off). See snesrecomp_set_fast_transitions. */
+  int fast_transitions_default;
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */
 int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **argv);
+/* Fast transitions: frames where the picture is black and the sound is
+ * silent are run without waiting for the frame clock and without being shown,
+ * and silent fades run at double speed (every other frame shown). The guest
+ * runs exactly the same frames; only their presentation changes, and no
+ * audible sample is ever dropped. Safe to call from another thread. */
+void snesrecomp_set_fast_transitions(bool on);
 /* For title setting save hooks; respects an explicitly selected config file. */
 const char *snesrecomp_desktop_config_path(void);
 
