@@ -148,10 +148,14 @@ Selection, in the order the host applies it (a later step wins):
    for testing; an unset variable keeps the config's choice;
 3. the title's `on_machine_ready`, which runs after both and may call
    `snes_color_lut_set_vision` from its own options file;
-4. the in-game settings rows **COLOUR FILTER** (off and the three
-   daltonizing filters) and **FILTER STRENGTH**, shown when the title sets
-   `color_filter_supported` in its `SnesDesktopHostGame`. A change applies at
-   once, behind the open menu, and is saved to `config.ini`.
+4. the in-game settings rows **COLOUR FILTER** (off, the three
+   daltonizing filters, then the three simulations: every
+   `SnesVisionKind`, so a `-sim` chosen by config, launcher or environment
+   shows as itself) and **FILTER STRENGTH** (dimmed for off and the
+   simulations), shown when the title sets `color_filter_supported` in its
+   `SnesDesktopHostGame`. A change applies at once, behind the open menu,
+   and is saved to `config.ini`; opening and closing the menu without
+   changing the row writes nothing.
 
 `SNESRECOMP_SCREEN=crt|composite|trinitron` selects a screen model the same
 way; it now takes effect in the desktop host too.

@@ -4724,16 +4724,19 @@ static void ApplyColorFilterConfig(void) {
             snes_color_lut_vision_name(snes_color_lut_vision()),
             snes_color_lut_vision_strength());
 }
-/* The menu offers the three daltonizing filters; a *-sim chosen elsewhere
- * reads as OFF here and is replaced by whatever the player picks. */
+/* The row's index is the SnesVisionKind itself, every kind listed (the
+ * three daltonizing filters, then the three simulations), so a *-sim chosen
+ * in config.ini, by the launcher or SNESRECOMP_COLOR_FILTER shows as itself
+ * and survives the menu: a value is written only when the player changes
+ * the row. */
 static int SetColorFilterGet(void *ud) {
   (void)ud;
   const int v = snes_color_lut_vision();
-  return v >= SNES_VISION_PROTAN_FIX && v <= SNES_VISION_TRITAN_FIX ? v : 0;
+  return v > SNES_VISION_NONE && v < SNES_VISION_KIND_COUNT ? v : SNES_VISION_NONE;
 }
 static void SetColorFilterSet(void *ud, int v) {
   (void)ud;
-  if (v < SNES_VISION_NONE || v > SNES_VISION_TRITAN_FIX) v = SNES_VISION_NONE;
+  if (v < SNES_VISION_NONE || v >= SNES_VISION_KIND_COUNT) v = SNES_VISION_NONE;
   (void)snes_color_lut_set_vision(v, snes_color_lut_vision_strength());
   snprintf(g_config.color_filter, sizeof(g_config.color_filter), "%s",
            snes_color_lut_vision_name(v));
@@ -4967,11 +4970,15 @@ static void RegisterHostSettings(void) {
 #endif
   }
   if (g_game->color_filter_supported) {
-    static const char *const kFilters[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
+    /* Indexed by SnesVisionKind. */
+    static const char *const kFilters[SNES_VISION_KIND_COUNT] = {
+        "OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA",
+        "PROTAN SIM", "DEUTAN SIM", "TRITAN SIM"};
     memset(&it, 0, sizeof(it));
     it.kind = kSnesSetting_Choice; it.label = "COLOUR FILTER";
-    it.get = SetColorFilterGet; it.set = SetColorFilterSet; it.choices = kFilters; it.count = 4;
-    it.help = "SHIFTS COLOURS SO RED/GREEN (PROTAN, DEUTAN) OR BLUE/YELLOW (TRITAN) STAND APART.";
+    it.get = SetColorFilterGet; it.set = SetColorFilterSet; it.choices = kFilters;
+    it.count = SNES_VISION_KIND_COUNT;
+    it.help = "SHIFTS COLOURS SO RED/GREEN (PROTAN, DEUTAN) OR BLUE/YELLOW (TRITAN) STAND APART. SIM SHOWS WHAT THAT VIEWER SEES.";
     snes_settings_menu_add(&it);
     memset(&it, 0, sizeof(it));
     it.kind = kSnesSetting_Range; it.label = "FILTER STRENGTH"; it.indent = 1;
