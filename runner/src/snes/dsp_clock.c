@@ -470,7 +470,7 @@ static void emit_sample(Dsp *dsp, Dsp *filtered) {
     dsp->sampleBuffer[w * 2 + 1] = r;
     dsp->sampleWrite++;
   }
-  audio_trace_on_sample(l, r, dropped, dropped ? fill : fill + 1);
+  if (!dsp->noAudioTrace) audio_trace_on_sample(l, r, dropped, dropped ? fill : fill + 1);
 }
 
 /* Which voice steps run on each of the 32 clocks: {voice, step} pairs, step 31/32/33 = 3a/3b/3c. */

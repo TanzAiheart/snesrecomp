@@ -193,6 +193,14 @@ uint32_t snes_mod_audio_stream_underruns(SNESModAudioStream stream);
   (reset, state load) leaves them alone, and they are mixed even while the
   host plays no guest audio: during the startup prefill and, when the title
   opts in, over the frozen game in the settings menu.
+- A private second core behind a stream (its own `apu_init()`) feeds the
+  global audio trace (`audio_trace.h`: samples, DSP register writes,
+  consumption, S-SMP port traffic) like the console's APU unless told not to:
+  `apu_setAudioTrace(apu, false)` keeps that instance, and its `Dsp`, out of
+  it, so the trace, the debug server's audio queries and the diagnostics
+  built on them describe the game alone. It is host policy (never serialized)
+  and changes nothing the instance produces; the default stays traced. A bare
+  `Dsp` sets `dsp->noAudioTrace = true`.
 
 A title that wants a stream audible in the settings menu (a jukebox page)
 sets `SnesDesktopHostGame.settings_menu_audio`. The host asks it when the

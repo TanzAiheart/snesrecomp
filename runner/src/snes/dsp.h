@@ -144,6 +144,11 @@ struct Dsp {
   // Host publication policy, outside the guest snapshot. Speculation still
   // executes every DSP cycle but must never enter the live consumer queue.
   bool suppressOutput;
+  /* Host policy, outside the snapshot like suppressOutput: true keeps this
+   * instance out of the global audio_trace (a title's private second core,
+   * a jukebox). Default false: traced, as before. Set with
+   * apu_setAudioTrace (apu.h) or directly for a bare Dsp. */
+  bool noAudioTrace;
   /* Host reporting latch, not simulation. A suppressed rollback can cross
    * an already-reported transition again without counting/logging it twice. */
   bool referenceReported;
