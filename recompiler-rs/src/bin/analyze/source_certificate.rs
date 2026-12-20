@@ -178,6 +178,7 @@ pub(super) fn certify(
             hle_dispatch: Some(&inputs.hle_dispatch),
             authority_bytes: Some(&inputs.authority_bytes),
             authority_data: Some(&inputs.authority_data),
+            longjmp_slots: Some(&inputs.longjmp_slots),
             data_regions: Some(&inputs.data_regions),
             callee_exit_mx: Some(exact),
             callee_exit_mx_modes: Some(sets),
@@ -187,6 +188,7 @@ pub(super) fn certify(
                 .get(&bank)
                 .or_else(|| mirror.and_then(|m| inputs.hle_entries.get(&m))),
             callee_inline_skip: Some(inline_args),
+            callee_stack_args: Some(&inputs.stack_args),
             inline_dispatch_loop_pcs: cfg.map(|c| &c.inline_dispatch_loops),
             terminal_jsr_sites: Some(&inputs.terminal_jsr_sites),
             live_operand_sites: Some(&inputs.live_operand_sites),
