@@ -148,6 +148,7 @@ static bool g_want_screenshot;
 static double g_screenshot_flash_start_time = -1.0;
 static const double kScreenshotFlashSeconds = 0.15;
 
+/* Headless capture: the simulated frame the next presents belong to. */
 void snesrecomp_opengl_capture_frame(uint32_t frame) {
   g_capture_frame = frame;
 }
@@ -953,12 +954,12 @@ static void OpenGLRenderer_EndDraw(void) {
     g_overlay = NULL;   /* one EndDraw only */
   }
 
-  if (g_capture_frame) {
-    const uint32_t frame = g_capture_frame;
-    g_capture_frame = 0;
-    if (HeadlessCapture_FrameWanted(frame))
-      CaptureBackBuffer(drawable_width, drawable_height, frame);
-  }
+  /* Every present of the latched frame, like the SDL presenter: a menu or
+   * panel presented over the frozen guest replaces that frame's picture,
+   * as it replaces it in a window. Read after the post-shader layer above,
+   * before the screenshot flash below (a window never keeps the flash). */
+  if (g_capture_frame && HeadlessCapture_FrameWanted(g_capture_frame))
+    CaptureBackBuffer(drawable_width, drawable_height, g_capture_frame);
 
   if (g_want_screenshot) {
     g_want_screenshot = false;

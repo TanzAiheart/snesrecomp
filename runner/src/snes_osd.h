@@ -87,6 +87,16 @@ void snes_osd_push_slot_saved(int slot);
 void snes_osd_push_slot_loaded(int slot);
 void snes_osd_push_slot_empty(int slot);
 
+/* ---- clock --------------------------------------------------------------- */
+
+/*
+ * Time source for toast/volume expiry and the FPS readout, in microseconds.
+ * NULL (the default) is the wall clock. Headless capture installs simulated
+ * time, so a toast lasts the same number of captured frames on every run
+ * and the FPS readout reports the simulated rate.
+ */
+void snes_osd_set_clock(uint64_t (*now_us)(void));
+
 /* ---- presenting --------------------------------------------------------- */
 
 /*

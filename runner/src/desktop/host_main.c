@@ -2614,13 +2614,14 @@ static void HdOsdRect(const uint32_t *src, int sw, int sh, int dx, int dy,
 }
 /* The title HUD (snes_hud.h): a canvas twice the logical field, cleared
  * where it was drawn last frame, composited over the whole picture under
- * the OSD. Nothing at all without a registered element; never in capture
- * footage. */
+ * the OSD. Nothing at all without a registered element. Headless capture
+ * reads the presented picture back, so it records the HUD as a window
+ * shows it. */
 static uint32_t *g_hud_canvas;
 static int g_hud_w, g_hud_h;
 static SnesHudRect g_hud_dirty;
 static void ComposeHud(uint8 *dst, int pitch, int dst_w, int dst_h) {
-  if (!snes_hud_count() || HeadlessCapture_Enabled()) return;
+  if (!snes_hud_count()) return;
   const int cw = 2 * snesrecomp_desktop_frame_width();
   const int ch = 2 * snesrecomp_desktop_frame_height();
   if (cw != g_hud_w || ch != g_hud_h) {
@@ -2988,9 +2989,8 @@ static void DrawPpuFrameWithPerfImpl(void) {
   }
   PrepareHdOsd(hd, present_width * render_scale, g_snes_height * render_scale);
   ComposeHud(pixel_buffer, pitch, present_width * render_scale, g_snes_height * render_scale);
-  if (!HeadlessCapture_Enabled())   /* OSD/toasts stay out of captured footage */
-    ComposeOsdScaled(pixel_buffer, pitch, present_width * render_scale,
-                     g_snes_height * render_scale, render_scale, 2);
+  ComposeOsdScaled(pixel_buffer, pitch, present_width * render_scale,
+                   g_snes_height * render_scale, render_scale, 2);
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
   if (g_config.output_method == kOutputMethod_OpenGL && g_hd_osd_active)
     snesrecomp_opengl_set_hd(hd, g_hd_osd, present_width * render_scale * 4);
@@ -3951,7 +3951,18 @@ static void PresentHeldSecondaryViews(void) {
 
 static bool SettingsPreviewSplitsColour(void);
 
+/* Headless capture runs the OSD on simulated time (snes_osd_set_clock): each
+ * simulated frame and each present over the frozen guest (a menu or panel
+ * pump) is one step of 1/hz, so a toast covers the same captured frames on
+ * every run however fast the host renders them. */
+static uint32_t g_capture_frozen_presents;
+static uint64_t CaptureOsdClockUs(void) {
+  const double steps = (double)g_present_frame + (double)g_capture_frozen_presents;
+  return (uint64_t)(steps * 1e6 / g_simulation_hz);
+}
+
 static void PresentFrozenWithOverlay(void) {
+  if (HeadlessCapture_Enabled()) g_capture_frozen_presents++;
   const uint32_t *panel = NULL;
   int pw = 0, ph = 0;
   int is_menu = (snes_settings_menu_overlay_image(&panel, &pw, &ph) && panel) ||
@@ -4076,8 +4087,7 @@ static void PresentFrozenWithOverlay(void) {
                                  0, draw_h - strip_h, draw_w, strip_h);
     }
   }
-  if (!HeadlessCapture_Enabled())
-    ComposeOsdInto(pixel_buffer, pitch, layer, draw_w, draw_h, draw_w >= 512 ? 1 : 2);
+  ComposeOsdInto(pixel_buffer, pitch, layer, draw_w, draw_h, draw_w >= 512 ? 1 : 2);
   /* SNESRECOMP_OVERLAY_DUMP=<path> (browser) / SNESRECOMP_REWIND_DUMP=<path>
    * (filmstrip): write the composited overlay frame as a PPM. The overlays can only be driven by a human, so this is the only way
    * to check that a panel actually reaches the screen rather than inferring
@@ -7987,6 +7997,7 @@ error_reading:;
     audio_output_rate = HeadlessCapture_AudioRate();
     host_report_breadcrumb("capture mode: audio mixed per frame at %d Hz",
                            audio_output_rate);
+    snes_osd_set_clock(CaptureOsdClockUs);
   } else if (g_config.enable_audio) {
     /* Enumerate output devices into the breadcrumb ring: which device
      * SDL picks (and what else was available) is exactly the per-machine

@@ -168,11 +168,24 @@ static SDL_Texture  *s_tex;
 static int           s_tw, s_th;
 static SDL_Renderer *s_ren;
 
+/* Wall clock unless the host installs one (snes_osd_set_clock). */
+static uint64_t (*s_clock_us)(void);
+
+static Uint32 osd_now_ms(void) {
+    return s_clock_us ? (Uint32)(s_clock_us() / 1000u) : (Uint32)SDL_GetTicks();
+}
+
+void snes_osd_set_clock(uint64_t (*now_us)(void)) {
+    s_clock_us = now_us;
+    /* The FPS window measured intervals on the old clock. */
+    s_fps_last_tick = 0;
+}
+
 /* ---- helpers ------------------------------------------------------------ */
 
 static int msg_visible(void) {
     if (!s_msg_active) return 0;
-    if ((int32_t)(SDL_GetTicks() - s_expire_ms) >= 0) {
+    if ((int32_t)(osd_now_ms() - s_expire_ms) >= 0) {
         s_msg_active = 0;
         s_msg[0] = '\0';
         s_needs_clear = 1;
@@ -234,8 +247,8 @@ void snes_osd_set_fps_visible(int on) {
 }
 
 void snes_osd_note_frame(void) {
-    const Uint64 now = SDL_GetPerformanceCounter();
-    const Uint64 freq = SDL_GetPerformanceFrequency();
+    const Uint64 now = s_clock_us ? s_clock_us() : SDL_GetPerformanceCounter();
+    const Uint64 freq = s_clock_us ? 1000000u : SDL_GetPerformanceFrequency();
     if (s_fps_last_tick && freq) {
         const Uint64 delta = now - s_fps_last_tick;
         if (delta > 0) {
@@ -281,7 +294,7 @@ void snes_osd_push(const char *msg, int duration_ms) {
     if (!msg || !msg[0]) return;
     if (duration_ms <= 0) duration_ms = OSD_DEFAULT_MS;
     snprintf(s_msg, sizeof(s_msg), "%s", msg);
-    s_expire_ms = SDL_GetTicks() + (Uint32)duration_ms;
+    s_expire_ms = osd_now_ms() + (Uint32)duration_ms;
     s_msg_active = 1;
     s_needs_clear = 0;
     s_img_dirty = 1;
@@ -390,12 +403,12 @@ void snes_osd_note_volume(int percent) {
     if (percent != s_vol_percent) s_vol_dirty = 1;
     s_vol_percent = percent;
     s_vol_active = 1;
-    s_vol_expire_ms = SDL_GetTicks() + VOL_SHOW_MS;
+    s_vol_expire_ms = osd_now_ms() + VOL_SHOW_MS;
 }
 
 static int volume_visible(void) {
     if (!s_vol_active) return 0;
-    if ((int32_t)(SDL_GetTicks() - s_vol_expire_ms) >= 0) {
+    if ((int32_t)(osd_now_ms() - s_vol_expire_ms) >= 0) {
         s_vol_active = 0;
         s_needs_clear = 1;
         return 0;

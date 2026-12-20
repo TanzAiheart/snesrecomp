@@ -329,8 +329,10 @@ composes the OSD, under the OSD (FPS and toasts stay on top), on both present
 paths (the PPU picture and a title's `present_frame` surface), and into the HD
 Mode 7 OSD layer when that path presents. Like the OSD it is presentation
 only: not in VRAM, a savestate, a replay, rewind or the netplay-visible state.
-It is skipped in headless capture footage and while a modal panel is up (the
-frozen picture behind a panel is copied before the HUD is drawn).
+It is skipped while a modal panel is up (the frozen picture behind a panel
+is copied before the HUD is drawn). Headless capture (`--capture-out`)
+records it, like the OSD, panels and the post-shader layer, as a window
+shows it.
 
 Coordinates are a canvas twice the logical field: 512x448 over a 256x224
 field, wider with widescreen columns (`2 * snesrecomp_desktop_frame_width()`).

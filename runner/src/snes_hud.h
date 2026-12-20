@@ -15,8 +15,8 @@ extern "C" {
  * Mode 7 OSD layer when that path presents.
  *
  * Presentation only, like the OSD: nothing here is in VRAM, a savestate,
- * a replay or the netplay-visible frame. The host skips the HUD in headless
- * capture (SNESRECOMP_CAPTURE footage) and while a modal panel is up.
+ * a replay or the netplay-visible frame. The host skips the HUD while a
+ * modal panel is up; headless capture records it as a window shows it.
  *
  * Coordinates are a HUD canvas twice the logical field: 512x448 over a
  * 256x224 field, wider with widescreen columns. One canvas pixel is half a

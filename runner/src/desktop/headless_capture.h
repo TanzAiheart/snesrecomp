@@ -25,6 +25,19 @@
  * Capture mode reads the completed SDL or OpenGL back buffer, including
  * presentation filters. It has no visible window or playback device and
  * mixes audio per simulated frame.
+ *
+ * A frame is what a window of the capture size shows: the back buffer is
+ * read after everything the host draws over the game picture and before the
+ * swap, on both presenters. That includes the title HUD (snes_hud.h), the
+ * host OSD (FPS readout, toasts, volume bar), modal panels and menus
+ * (snes_overlay_panel.h, the settings menu, the save-state browser), the
+ * post-shader layer (RendererFuncs.SetOverlay / ui_after_shader), widescreen
+ * margins, smooth-motion surfaces and blurred borders. A menu or panel
+ * presented over the frozen guest replaces the picture of the frame it
+ * opened on (the last present of a frame wins), as in a window. The OSD
+ * runs on simulated time here (snes_osd_set_clock), so a toast spans the
+ * same frames on every run. Frames with nothing drawn over them are the
+ * game picture alone, as before.
  */
 #ifndef SNESRECOMP_HEADLESS_CAPTURE_H
 #define SNESRECOMP_HEADLESS_CAPTURE_H
