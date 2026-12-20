@@ -1,5 +1,6 @@
-/* Settings menu pages (sub-lists): navigation, back, page_left, and that a
- * menu without pages behaves as the flat list it always was. */
+/* Settings menu pages (sub-lists): navigation, back, page_left, that a
+ * menu without pages behaves as the flat list it always was, and the
+ * preview strip of previewable rows. */
 #include "snes_settings_menu.h"
 #include "snes_overlay_draw.h"
 #include "desktop/sdl_compat.h"
@@ -164,9 +165,46 @@ static void test_pages(void) {
   assert(!snes_settings_menu_is_open() && s_left_calls == 4);
 }
 
+/* Previewable rows: the strip only with the preview on and such a row
+ * selected; clear above it, the full panel otherwise. */
+static void test_preview_strip(void) {
+  snes_settings_menu_clear();
+  SnesSettingItem plain = { .kind = kSnesSetting_Toggle, .label = "Music",
+                            .get = get_toggle, .set = set_toggle };
+  SnesSettingItem shader = { .kind = kSnesSetting_Toggle, .label = "Shader",
+                             .get = get_toggle, .set = set_toggle, .previewable = 1 };
+  assert(snes_settings_menu_add(&plain) && snes_settings_menu_add(&shader));
+  const uint32_t *px = NULL;
+  int w = 0, h = 0;
+  snes_settings_menu_set_preview(0);
+  snes_settings_menu_open();
+  press(SNES_PAD_DOWN);
+  assert(snes_settings_menu_selected() == 1 && !snes_settings_menu_previewing());
+  assert(snes_settings_menu_overlay_image(&px, &w, &h) && w == SNES_SETTINGS_W);
+  assert(px[0] >> 24);                               /* the full panel */
+  snes_settings_menu_set_preview(1);
+  assert(snes_settings_menu_previewing());
+  assert(snes_settings_menu_overlay_image(&px, &w, &h));
+  const int strip_y = SNES_SETTINGS_H - SNES_SETTINGS_STRIP_H;
+  for (int y = 0; y < strip_y; y++)
+    for (int x = 0; x < w; x++) assert(px[y * w + x] == 0);
+  assert(px[(strip_y + 4) * w + 4] >> 24);            /* the strip */
+  snes_settings_menu_set_split_labels(1);
+  assert(snes_settings_menu_overlay_image(&px, &w, &h));
+  assert(px[12 * w + w / 2 - 20] >> 24 && px[12 * w + w / 2 + 20] >> 24);
+  snes_settings_menu_set_split_labels(0);
+  press(SNES_PAD_UP);                                 /* a plain row: full panel */
+  assert(!snes_settings_menu_previewing());
+  assert(snes_settings_menu_overlay_image(&px, &w, &h) && (px[0] >> 24));
+  press(SNES_PAD_B);
+  assert(!snes_settings_menu_is_open() && !snes_settings_menu_previewing());
+  snes_settings_menu_set_preview(0);
+}
+
 int main(void) {
   test_flat_menu_unchanged();
   test_pages();
+  test_preview_strip();
   puts("settings menu tests passed");
   return 0;
 }

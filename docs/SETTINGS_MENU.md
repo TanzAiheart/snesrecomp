@@ -1,4 +1,4 @@
-# In-game settings menu: title items, pages and audio
+# In-game settings menu: title items, pages, audio and previewable rows
 
 The desktop host's settings menu (`runner/src/snes_settings_menu.h`) is a
 full-screen panel over the frozen game, opened by `[KeyMap] SettingsMenu`
@@ -61,3 +61,52 @@ runs and plays the host streaming voices of `mod_audio.h`
 (`snes_mod_audio_play_stream`) only. The guest stays frozen and its own
 audio (S-DSP ring, MSU-1, clips) is neither produced nor consumed. See
 [MOD_PACKAGES.md](MOD_PACKAGES.md#streaming-voices).
+
+## Previewable rows
+
+A title that sets `SnesDesktopHostGame.settings_preview` gets a before/after
+view while a display row is selected. Off (the default), every menu looks
+and behaves as before.
+
+- An item with `.previewable = 1` shrinks the menu, while it is selected,
+  to a strip `SNES_SETTINGS_STRIP_H` (150) panel pixels high at the bottom:
+  the selected row between its neighbours, its help (two lines) and the
+  hint line. The picture above is the frozen game.
+- On the OpenGL presenter the host also splits that picture at the middle
+  (`snesrecomp_desktop_set_preview`, [TITLE_UI_HOOKS.md](TITLE_UI_HOOKS.md#split-preview)):
+  left as it looked when the menu opened (BEFORE), right with the current
+  values (AFTER), labelled at the top beside the divider. The baseline is
+  taken as the menu opens, so nothing is applied twice and B needs no
+  undo: rows apply live, as always. Moving to a row that is not previewable
+  brings the full menu back and ends the split; the baseline stays until the
+  menu closes.
+- On the SDL presenters only the strip changes (they cannot draw two
+  pictures), so the change fills the picture.
+
+The host marks its own rows that can be shown honestly this way:
+
+| Row | Left of the divider | Notes |
+|---|---|---|
+| SHADER | the baseline chain | the presenter's split |
+| SMOOTHING | the baseline's filtering | new row, shown when the title sets `smoothing_supported` ([Graphics] LinearFiltering) |
+| COLOUR FILTER, FILTER STRENGTH | the filter the menu opened with | the filter is applied to the frozen copy on the CPU, so the host maps the left half with a copy of the opening table (`snes_color_lut_save_baseline`) and the right half with the live one. Exact away from the divider; a shader that samples neighbours blends the two within its reach of it |
+
+Not marked: the slang parameter rows (while the baseline shares the live
+chain a parameter change shows on both sides), pixel shape, integer
+scaling, widescreen and HD Mode 7 (both sides change). A title marks its own
+rows the same way; a row the split cannot show (widescreen sides, say)
+still gets the strip, so the player sees the whole picture change.
+
+The module side, for a host of its own: `snes_settings_menu_set_preview(1)`
+turns the strip on, `snes_settings_menu_previewing()` says whether it is
+shown now, and `snes_settings_menu_set_split_labels(1)` draws the BEFORE /
+AFTER labels. `tests/host/settings_menu_test.c` covers the strip.
+
+Verified 2026-12-19 on Breath of Fire, real OpenGL (NVIDIA, 960x720 window,
+hidden desktop) through `SNESRECOMP_SETTINGS_SCRIPT`: SHADER none to
+`crt-soft`, SMOOTHING off to on, and COLOUR FILTER off to protanopia, each
+changed while its row was selected: above the strip, every column left of
+the divider equals a run that opened the menu with the old value and every
+column right of it a run that opened it with the new one. With
+`settings_preview` unset, the settings-menu dumps, screenshots, WRAM traces
+and end dumps match the engine before this change.

@@ -370,6 +370,63 @@ static void draw_arrow(int cx, int y, int dir, uint32_t col) {
   }
 }
 
+/* View item i as a list row at y. */
+static void draw_row(int i, int y) {
+  char val[96], shown[128];
+  const SnesSettingItem *it = VIEW(i);
+  const int x = TEXT_X + it->indent * 16;
+  if (it->kind == kSnesSetting_Header) {
+    draw_clipped(20, y + 8, it->label, (W - 40) / 8, COL_HEADER);
+    snes_ovl_fill_rect(s_panel, W, H, 20, y + 18, W - 40, 1, COL_RULE);
+    return;
+  }
+  const int sel = i == s_sel;
+  const int dim = it->dimmed && it->dimmed(it->ud);
+  if (sel) {
+    snes_ovl_fill_rect(s_panel, W, H, 14, y + 2, W - 28, ROW_H - 2, COL_SEL_BG);
+    snes_ovl_stroke_rect(s_panel, W, H, 14, y + 2, W - 28, ROW_H - 2, COL_SEL);
+  }
+  value_string(it, val, sizeof(val));
+  if (it->kind == kSnesSetting_Action)
+    snprintf(val, sizeof(val), "%s", s_confirm == i ? "PRESS A AGAIN" : "");
+  if (it->kind == kSnesSetting_Page && !val[0])
+    snprintf(val, sizeof(val), ">");
+  int pending = 0;
+  if (it->restart && it->running && it->get)
+    pending = it->running(it->ud) != it->get(it->ud);
+  if (it->kind == kSnesSetting_Info && !it->label[0]) {
+    draw_clipped(x, y + 9, val, CHARS - it->indent * 2, COL_INFO);
+    return;
+  }
+  shown[0] = 0;
+  if (val[0]) {
+    if ((it->kind == kSnesSetting_Choice || it->kind == kSnesSetting_Range ||
+         it->kind == kSnesSetting_Toggle) && sel)
+      snprintf(shown, sizeof(shown), "< %s >", val);
+    else
+      snprintf(shown, sizeof(shown), "%s", val);
+  }
+  /* Right column: [NEXT LAUNCH] value. */
+  int right = W - TEXT_X;
+  if (shown[0]) {
+    const int len = (int)strlen(shown);
+    right -= len * 8;
+    snes_ovl_draw_text(s_panel, W, H, right, y + 9, shown,
+                       s_confirm == i ? COL_WARN : sel ? 0xFFFFFFFFu : dim ? COL_DIM : COL_VALUE, 1);
+  }
+  if (pending) {
+    static const char kNext[] = "NEXT LAUNCH";
+    right -= (int)(sizeof(kNext) - 1) * 8 + 8;
+    snes_ovl_draw_text(s_panel, W, H, right, y + 9, kNext, COL_NEXT, 1);
+  }
+  const uint32_t fg = it->kind == kSnesSetting_Info ? COL_INFO
+                      : sel ? COL_SEL : dim ? COL_DIM : COL_TEXT;
+  draw_clipped(x, y + 9, it->label, (right - 8 - x) / 8, fg);
+}
+
+static void draw_help(int y, int lines);
+static void draw_hints(void);
+
 static void rasterize(void) {
   for (int i = 0; i < W * H; i++) s_panel[i] = COL_PANEL;
   snes_ovl_fill_rect(s_panel, W, H, 0, 0, W, TITLE_H, COL_BAR);
@@ -395,60 +452,10 @@ static void rasterize(void) {
   }
   if (s_scroll < 0) s_scroll = 0;
 
-  char val[96], shown[128];
   for (int row = 0; row < LIST_ROWS; row++) {
     const int i = s_scroll + row;
     if (i >= s_view_count) break;
-    const SnesSettingItem *it = VIEW(i);
-    const int y = LIST_Y + row * ROW_H;
-    const int x = TEXT_X + it->indent * 16;
-    if (it->kind == kSnesSetting_Header) {
-      draw_clipped(20, y + 8, it->label, (W - 40) / 8, COL_HEADER);
-      snes_ovl_fill_rect(s_panel, W, H, 20, y + 18, W - 40, 1, COL_RULE);
-      continue;
-    }
-    const int sel = i == s_sel;
-    const int dim = it->dimmed && it->dimmed(it->ud);
-    if (sel) {
-      snes_ovl_fill_rect(s_panel, W, H, 14, y + 2, W - 28, ROW_H - 2, COL_SEL_BG);
-      snes_ovl_stroke_rect(s_panel, W, H, 14, y + 2, W - 28, ROW_H - 2, COL_SEL);
-    }
-    value_string(it, val, sizeof(val));
-    if (it->kind == kSnesSetting_Action)
-      snprintf(val, sizeof(val), "%s", s_confirm == i ? "PRESS A AGAIN" : "");
-    if (it->kind == kSnesSetting_Page && !val[0])
-      snprintf(val, sizeof(val), ">");
-    int pending = 0;
-    if (it->restart && it->running && it->get)
-      pending = it->running(it->ud) != it->get(it->ud);
-    if (it->kind == kSnesSetting_Info && !it->label[0]) {
-      draw_clipped(x, y + 9, val, CHARS - it->indent * 2, COL_INFO);
-      continue;
-    }
-    shown[0] = 0;
-    if (val[0]) {
-      if ((it->kind == kSnesSetting_Choice || it->kind == kSnesSetting_Range ||
-           it->kind == kSnesSetting_Toggle) && sel)
-        snprintf(shown, sizeof(shown), "< %s >", val);
-      else
-        snprintf(shown, sizeof(shown), "%s", val);
-    }
-    /* Right column: [NEXT LAUNCH] value. */
-    int right = W - TEXT_X;
-    if (shown[0]) {
-      const int len = (int)strlen(shown);
-      right -= len * 8;
-      snes_ovl_draw_text(s_panel, W, H, right, y + 9, shown,
-                         s_confirm == i ? COL_WARN : sel ? 0xFFFFFFFFu : dim ? COL_DIM : COL_VALUE, 1);
-    }
-    if (pending) {
-      static const char kNext[] = "NEXT LAUNCH";
-      right -= (int)(sizeof(kNext) - 1) * 8 + 8;
-      snes_ovl_draw_text(s_panel, W, H, right, y + 9, kNext, COL_NEXT, 1);
-    }
-    const uint32_t fg = it->kind == kSnesSetting_Info ? COL_INFO
-                        : sel ? COL_SEL : dim ? COL_DIM : COL_TEXT;
-    draw_clipped(x, y + 9, it->label, (right - 8 - x) / 8, fg);
+    draw_row(i, LIST_Y + row * ROW_H);
   }
 
   /* More above / below. */
@@ -457,18 +464,25 @@ static void rasterize(void) {
 
   /* The selected item: whether it waits for a restart, then its help. */
   snes_ovl_fill_rect(s_panel, W, H, 20, LIST_END + 6, W - 40, 1, COL_RULE);
-  if (selectable(s_sel)) {
-    const SnesSettingItem *it = VIEW(s_sel);
-    int y = HELP_Y;
-    if (it->restart) {
-      snes_ovl_draw_text(s_panel, W, H, TEXT_X, y, "CHANGES APPLY ON THE NEXT LAUNCH", COL_NEXT, 1);
-      y += 14;
-    }
-    if (it->help && it->help[0])
-      draw_wrapped(y, it->help, it->restart ? 2 : 3, COL_INFO);
-  }
+  draw_help(HELP_Y, 3);
+  draw_hints();
+}
 
-  /* Hint row. */
+/* The selected item's restart note and help, from y, in at most `lines`. */
+static void draw_help(int y, int lines) {
+  if (!selectable(s_sel)) return;
+  const SnesSettingItem *it = VIEW(s_sel);
+  if (it->restart) {
+    snes_ovl_draw_text(s_panel, W, H, TEXT_X, y, "CHANGES APPLY ON THE NEXT LAUNCH", COL_NEXT, 1);
+    y += 14;
+    lines--;
+  }
+  if (it->help && it->help[0] && lines > 0)
+    draw_wrapped(y, it->help, lines, COL_INFO);
+}
+
+/* The hint row along the bottom. */
+static void draw_hints(void) {
   const int hy = H - HINT_H;
   snes_ovl_fill_rect(s_panel, W, H, 0, hy, W, HINT_H, COL_BAR);
   snes_ovl_draw_button(s_panel, W, H, 20, hy + 10, 'A', SNES_OVL_COL_A);
@@ -479,12 +493,59 @@ static void rasterize(void) {
                      s_depth > 0 ? "BACK (ESC)" : "BACK TO GAME (ESC)", COL_TEXT, 1);
 }
 
+/* ---- preview strip ---------------------------------------------------------- */
+#define STRIP_Y (H - SNES_SETTINGS_STRIP_H)            /* 298 */
+#define STRIP_ROWS 3
+#define STRIP_LIST_Y (STRIP_Y + 6)
+#define STRIP_RULE_Y (STRIP_LIST_Y + STRIP_ROWS * ROW_H + 4)
+#define COL_TAG 0xE0171B25u
+
+static int s_preview, s_split_labels;
+
+void snes_settings_menu_set_preview(int enabled) { s_preview = enabled != 0; }
+int snes_settings_menu_previewing(void) {
+  return s_open && s_preview && selectable(s_sel) && VIEW(s_sel)->previewable;
+}
+void snes_settings_menu_set_split_labels(int on) { s_split_labels = on != 0; }
+
+/* A label on a dark tag: right-aligned to x when `right`, else from x. */
+static void draw_tag(int x, int y, const char *s, int right) {
+  const int w = (int)strlen(s) * 8 + 12;
+  const int x0 = right ? x - w : x;
+  snes_ovl_fill_rect(s_panel, W, H, x0, y, w, 16, COL_TAG);
+  snes_ovl_draw_text(s_panel, W, H, x0 + 6, y + 4, s, COL_TITLE, 1);
+}
+
+/* Clear above the strip, so the picture shows; the strip lists the selected
+ * row between its neighbours, then its help and the hints. */
+static void rasterize_strip(void) {
+  for (int i = 0; i < W * STRIP_Y; i++) s_panel[i] = 0;
+  for (int i = W * STRIP_Y; i < W * H; i++) s_panel[i] = COL_PANEL;
+  snes_ovl_fill_rect(s_panel, W, H, 0, STRIP_Y, W, 2, COL_RULE);
+  int first = s_sel - 1;
+  if (first > s_view_count - STRIP_ROWS) first = s_view_count - STRIP_ROWS;
+  if (first < 0) first = 0;
+  for (int row = 0; row < STRIP_ROWS && first + row < s_view_count; row++)
+    draw_row(first + row, STRIP_LIST_Y + row * ROW_H);
+  if (first > 0) draw_arrow(W - 20, STRIP_LIST_Y - 2, -1, COL_HEADER);
+  if (first + STRIP_ROWS < s_view_count)
+    draw_arrow(W - 20, STRIP_RULE_Y - 3, 1, COL_HEADER);
+  snes_ovl_fill_rect(s_panel, W, H, 20, STRIP_RULE_Y, W - 40, 1, COL_RULE);
+  draw_help(STRIP_RULE_Y + 8, 2);
+  draw_hints();
+  if (s_split_labels) {
+    draw_tag(W / 2 - 6, 8, "BEFORE", 1);
+    draw_tag(W / 2 + 6, 8, "AFTER", 0);
+  }
+}
+
 int snes_settings_menu_overlay_image(const uint32_t **pixels, int *w, int *h) {
   if (!s_open) {
     if (pixels) *pixels = NULL;
     return 0;
   }
-  rasterize();
+  if (snes_settings_menu_previewing()) rasterize_strip();
+  else rasterize();
   if (pixels) *pixels = s_panel;
   if (w) *w = W;
   if (h) *h = H;

@@ -83,6 +83,11 @@ typedef struct SnesSettingItem {
   int target;                         /* Page: the page it opens */
   /* Page: runs when the page it opened is left (back, or the menu closes). */
   void (*page_left)(void *ud);
+  /* Nonzero: while this row is selected and the menu's preview is on
+   * (snes_settings_menu_set_preview), the menu shrinks to a strip at the
+   * bottom so the picture above shows the change; the desktop host then
+   * draws a before/after split over the frozen frame. Ignored otherwise. */
+  int previewable;
 } SnesSettingItem;
 
 /* Items are copied (strings are not: keep them alive). */
@@ -115,6 +120,20 @@ void snes_settings_menu_poll_nav(uint32_t inputs, uint32_t ticks_ms);
 void snes_settings_menu_handle_key(int key, int repeat);
 
 int snes_settings_menu_overlay_image(const uint32_t **pixels, int *w, int *h);
+
+/* Preview strip (docs/SETTINGS_MENU.md, "Previewable rows"). Off by default,
+ * so a menu looks as it always did. On: while a `previewable` row is
+ * selected the image is clear above a SNES_SETTINGS_STRIP_H strip at the
+ * bottom, which lists the selected row with its neighbours, its help and the
+ * hint line. The desktop host turns it on for SnesDesktopHostGame
+ * .settings_preview. */
+#define SNES_SETTINGS_STRIP_H 150
+void snes_settings_menu_set_preview(int enabled);
+/* Open, preview on, and the selected row previewable: the strip is shown. */
+int snes_settings_menu_previewing(void);
+/* The host draws a split at the middle of the picture: label the halves
+ * BEFORE and AFTER, beside the divider at the top of the image. */
+void snes_settings_menu_set_split_labels(int on);
 
 #ifdef __cplusplus
 }

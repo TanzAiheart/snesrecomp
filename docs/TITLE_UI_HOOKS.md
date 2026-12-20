@@ -573,6 +573,8 @@ divider between. The baseline is the shader preset (none, `.glslp` or
 `.slangp`) and linear filtering. Presentation only, like the panels: no
 guest state, savestate, replay or netplay state sees it.
 
+The host's own settings menu drives it by itself for a title that sets
+`settings_preview` ([SETTINGS_MENU.md](SETTINGS_MENU.md#previewable-rows)).
 A title's own panel drives it like this, changing the settings through the
 [presenter setters](#presenter-settings):
 

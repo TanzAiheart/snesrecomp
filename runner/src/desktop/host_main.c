@@ -3949,6 +3949,8 @@ static void PresentHeldSecondaryViews(void) {
     Die("Unable to present a player view");
 }
 
+static bool SettingsPreviewSplitsColour(void);
+
 static void PresentFrozenWithOverlay(void) {
   const uint32_t *panel = NULL;
   int pw = 0, ph = 0;
@@ -4005,8 +4007,15 @@ static void PresentFrozenWithOverlay(void) {
   else
     memset(pixel_buffer, 0, (size_t)draw_h * (size_t)pitch);
   /* The frozen copy is unfiltered: filter it here, so a choice made in the
-   * settings menu shows behind the panel at once. */
-  snes_color_lut_map_rect(pixel_buffer, (size_t)pitch, draw_w, draw_h);
+   * settings menu shows behind the panel at once. Under the settings menu's
+   * split preview the left half keeps the filter the menu opened with. */
+  if (SettingsPreviewSplitsColour()) {
+    const int sx = draw_w / 2;
+    snes_color_lut_map_rect_baseline(pixel_buffer, (size_t)pitch, sx, draw_h);
+    snes_color_lut_map_rect(pixel_buffer + (size_t)sx * 4, (size_t)pitch, draw_w - sx, draw_h);
+  } else {
+    snes_color_lut_map_rect(pixel_buffer, (size_t)pitch, draw_w, draw_h);
+  }
 
   /* Panels after the shader (docs/TITLE_UI_HOOKS.md): with ui_after_shader,
    * or a title panel's after_shader, on a presenter that has a post-shader
@@ -4306,6 +4315,7 @@ typedef struct ModalPanelLoop {
   void (*script_extra)(const PanelScriptExtra *extra);
   const char *script_left_open;              /* log line: script ended, open */
   void (*modal_off)(void);                   /* right after the modal flag drops */
+  void (*pre_present)(void);                 /* each pump, before the present */
 } ModalPanelLoop;
 
 typedef struct ModalPanelRun {
@@ -4374,6 +4384,7 @@ static ModalPanelRun RunModalPanelLoop(bool *running, const ModalPanelLoop *l) {
     if (l->script_extra && (extra.click || extra.key)) l->script_extra(&extra);
     l->poll_nav(OverlayNavInputs() | scripted, SDL_GetTicks());
     if (!l->is_open()) break;
+    if (l->pre_present) l->pre_present();
     PresentFrozenWithOverlay();
     *l->dump = NULL;
     if (host_audio) CaptureHostOnlyAudio(++capture_pumps);
@@ -4409,6 +4420,49 @@ static void SettingsMenuPersist(void) {
   }
 }
 
+/* Previewable rows (docs/SETTINGS_MENU.md): with settings_preview, the
+ * menu draws a strip while such a row is selected, and the frozen picture
+ * shows a split: the presenter's baseline (shader, smoothing) and the colour
+ * filter's, both taken as the menu opens, left of the middle; the live
+ * values right of it. split_ok: the presenter can draw the split. */
+static struct {
+  bool on, split_ok, showing;
+} g_menu_preview;
+
+static void SettingsPreviewBegin(void) {
+  memset(&g_menu_preview, 0, sizeof(g_menu_preview));
+  snes_settings_menu_set_preview(g_game->settings_preview);
+  snes_settings_menu_set_split_labels(0);
+  if (!g_game->settings_preview) return;
+  g_menu_preview.on = true;
+  g_menu_preview.split_ok =
+      snesrecomp_desktop_set_preview(&(SnesPresentPreview){ .baseline = 1 }) != 0;
+  if (g_menu_preview.split_ok) (void)snes_color_lut_save_baseline();
+}
+static void SettingsPreviewPump(void) {
+  if (!g_menu_preview.on) return;
+  const bool want = snes_settings_menu_previewing() != 0;
+  if (want == g_menu_preview.showing) return;
+  g_menu_preview.showing = want;
+  if (!g_menu_preview.split_ok) return;
+  snesrecomp_desktop_set_preview(&(SnesPresentPreview){ .active = want, .split = 0.5f });
+  snes_settings_menu_set_split_labels(want);
+}
+static void SettingsPreviewEnd(void) {
+  if (!g_menu_preview.on) return;
+  snes_color_lut_drop_baseline();
+  snes_settings_menu_set_split_labels(0);
+  memset(&g_menu_preview, 0, sizeof(g_menu_preview));
+}
+/* The colour filter half of the split: the presenter's split draws the
+ * shader and smoothing; the filter is applied to the frozen copy, so each
+ * half gets its own table here (exact away from the divider; a shader that
+ * samples neighbours blends the two tables within its reach of it). */
+static bool SettingsPreviewSplitsColour(void) {
+  return g_menu_preview.showing && g_menu_preview.split_ok && snes_settings_menu_is_open() &&
+         snes_color_lut_baseline_differs();
+}
+
 static void RunSettingsMenuLoop(bool *running) {
   host_report_breadcrumb("settings menu OPEN - guest frozen until it closes "
                          "(pad B, or Escape on the keyboard)");
@@ -4432,8 +4486,11 @@ static void RunSettingsMenuLoop(bool *running) {
     .dump = &g_settings_dump,
     .script_left_open = "[settings] script finished with the menu open; closing it",
     .modal_off = SettingsMenuPersist,
+    .pre_present = SettingsPreviewPump,
   };
+  SettingsPreviewBegin();
   const ModalPanelRun run = RunModalPanelLoop(running, &loop);
+  SettingsPreviewEnd();
   if (g_game->settings_menu_audio)
     host_report_breadcrumb("settings menu CLOSED after %u pumps - guest resuming "
                            "(%u host-only audio blocks)", run.frames, run.host_audio_blocks);
@@ -4961,6 +5018,11 @@ int snesrecomp_desktop_set_smoothing(int linear, unsigned flags) {
   return 1;
 }
 int snesrecomp_desktop_smoothing(void) { return g_config.linear_filtering ? 1 : 0; }
+static int SetSmoothingGet(void *ud) { (void)ud; return snesrecomp_desktop_smoothing(); }
+static void SetSmoothingSet(void *ud, int v) {
+  (void)ud;
+  snesrecomp_desktop_set_smoothing(v, kSnesDesktopSet_Save);
+}
 static int SetVolumeGet(void *ud) { (void)ud; return g_config.volume; }
 static void SetVolumeSet(void *ud, int v) {
   (void)ud;
@@ -5043,12 +5105,20 @@ static void RegisterHostSettings(void) {
     it.help = "FILLS THE BLACK BARS BESIDE THE PICTURE WITH A SOFT BLUR OF THE GAME.";
     snes_settings_menu_add(&it);
   }
+  if (g_game->smoothing_supported) {
+    memset(&it, 0, sizeof(it));
+    it.kind = kSnesSetting_Toggle; it.label = "SMOOTHING";
+    it.get = SetSmoothingGet; it.set = SetSmoothingSet; it.previewable = 1;
+    it.help = "BLENDS NEIGHBOURING PIXELS WHERE THE PICTURE IS SCALED. OFF KEEPS EVERY PIXEL SHARP.";
+    snes_settings_menu_add(&it);
+  }
   if (g_game->shader_supported) {
     ShaderScan();
     memset(&it, 0, sizeof(it));
     it.kind = kSnesSetting_Choice; it.label = "SHADER";
     it.get = SetShaderGet; it.set = SetShaderSet; it.choices = g_shader_labels; it.count = g_shader_count;
     it.help = "A PICTURE FILTER: CRT, LCD, SHARP PIXELS OR SMOOTH UPSCALERS. NEEDS OPENGL OUTPUT.";
+    it.previewable = 1;
     snes_settings_menu_add(&it);
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
     SnesSlang_RegisterSettings();   /* live .slangp parameters */
@@ -5062,13 +5132,13 @@ static void RegisterHostSettings(void) {
     memset(&it, 0, sizeof(it));
     it.kind = kSnesSetting_Choice; it.label = "COLOUR FILTER";
     it.get = SetColorFilterGet; it.set = SetColorFilterSet; it.choices = kFilters;
-    it.count = SNES_VISION_KIND_COUNT;
+    it.count = SNES_VISION_KIND_COUNT; it.previewable = 1;
     it.help = "SHIFTS COLOURS SO RED/GREEN (PROTAN, DEUTAN) OR BLUE/YELLOW (TRITAN) STAND APART. SIM SHOWS WHAT THAT VIEWER SEES.";
     snes_settings_menu_add(&it);
     memset(&it, 0, sizeof(it));
     it.kind = kSnesSetting_Range; it.label = "FILTER STRENGTH"; it.indent = 1;
     it.get = SetColorStrengthGet; it.set = SetColorStrengthSet; it.value_text = SetPercentText;
-    it.dimmed = SetColorStrengthDimmed;
+    it.dimmed = SetColorStrengthDimmed; it.previewable = 1;
     it.min = 0; it.max = 100; it.step = 10;
     it.help = "HOW FAR THE FILTER MOVES COLOURS. 0 TURNS IT OFF.";
     snes_settings_menu_add(&it);

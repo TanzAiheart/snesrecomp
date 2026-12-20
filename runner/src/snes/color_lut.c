@@ -353,6 +353,53 @@ void snes_color_lut_map_rect(uint8_t* pixels, size_t pitch, int width, int heigh
   }
 }
 
+// ---- baseline (before/after view) ----
+static uint32_t* g_base_lut = NULL;
+static int g_base_kept, g_base_active, g_base_screen, g_base_vision, g_base_strength;
+
+int snes_color_lut_save_baseline(void) {
+  if (g_active && g_lut) {
+    if (!g_base_lut) g_base_lut = (uint32_t*)malloc(32768u * sizeof(uint32_t));
+    if (!g_base_lut) {
+      g_base_kept = 0;
+      return 0;
+    }
+    memcpy(g_base_lut, g_lut, 32768u * sizeof(uint32_t));
+  }
+  g_base_kept = 1;
+  g_base_active = g_active && g_lut;
+  g_base_screen = g_screen;
+  g_base_vision = g_vision;
+  g_base_strength = g_strength;
+  return 1;
+}
+
+void snes_color_lut_drop_baseline(void) {
+  free(g_base_lut);
+  g_base_lut = NULL;
+  g_base_kept = 0;
+  g_base_active = 0;
+}
+
+int snes_color_lut_baseline_differs(void) {
+  return g_base_kept && (g_base_active != (g_active && g_lut) ||
+                         g_base_screen != g_screen || g_base_vision != g_vision ||
+                         g_base_strength != g_strength);
+}
+
+void snes_color_lut_map_rect_baseline(uint8_t* pixels, size_t pitch, int width, int height) {
+  if (!g_base_kept || !g_base_active || !g_base_lut || !pixels || width <= 0 || height <= 0)
+    return;
+  for (int y = 0; y < height; ++y) {
+    uint32_t* row = (uint32_t*)(pixels + (size_t)y * pitch);
+    for (int x = 0; x < width; ++x) {
+      const uint32_t px = row[x];
+      const uint32_t idx = ((px >> 19) & 31) | (((px >> 11) & 31) << 5) | (((px >> 3) & 31) << 10);
+      row[x] = (px & 0xff000000u) | g_base_lut[idx];
+    }
+  }
+}
+
 uint16_t snes_color_lut_map_bgr555(uint16_t color) {
   if (!g_active || !g_lut) return color;
   const uint32_t rgb = g_lut[color & 0x7fff];

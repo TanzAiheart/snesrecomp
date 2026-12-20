@@ -89,6 +89,19 @@ void snes_color_lut_map_rect(uint8_t* pixels, size_t pitch, int width, int heigh
 // Mode 7 jobs. Identity when inactive.
 uint16_t snes_color_lut_map_bgr555(uint16_t color);
 
+// Baseline for a before/after view (the desktop host's settings-menu split
+// preview): keep a copy of the table in effect now, so a later choice can be
+// shown beside it. Saving again replaces it; drop frees it. Returns 1 when
+// kept (also for passthrough), 0 on allocation failure (nothing kept).
+int snes_color_lut_save_baseline(void);
+void snes_color_lut_drop_baseline(void);
+// A baseline is kept and the screen model, vision filter or strength now
+// differs from it.
+int snes_color_lut_baseline_differs(void);
+// As snes_color_lut_map_rect, with the baseline's table; nothing when no
+// baseline is kept or it was passthrough.
+void snes_color_lut_map_rect_baseline(uint8_t* pixels, size_t pitch, int width, int height);
+
 #ifdef __cplusplus
 }
 #endif

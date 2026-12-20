@@ -476,6 +476,18 @@ typedef struct SnesDesktopHostGame {
    * panel can still opt in alone (SnesOverlayPanel.after_shader). The SDL
    * presenter always composites. docs/TITLE_UI_HOOKS.md. */
   int ui_after_shader;
+
+  /* Nonzero: the settings menu previews. While a row marked `previewable`
+   * (SHADER, SMOOTHING, COLOUR FILTER, FILTER STRENGTH, and any title row
+   * that sets it) is selected, the menu shrinks to a strip at the bottom and,
+   * on the OpenGL presenter, the frozen picture above is split: left of the
+   * middle as it looked when the menu opened, right of it with the current
+   * values. On the SDL presenters only the strip changes. Zero keeps every
+   * menu as it was. docs/SETTINGS_MENU.md, "Previewable rows". */
+  int settings_preview;
+  /* Nonzero: the settings menu offers SMOOTHING ([Graphics] LinearFiltering,
+   * snesrecomp_desktop_set_smoothing). */
+  int smoothing_supported;
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */
