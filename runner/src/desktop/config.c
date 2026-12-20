@@ -95,6 +95,7 @@ static uint16 kDefaultKbdControls[kKeys_Total] = {
 #else
   _(SDLK_PRINTSCREEN),
 #endif
+  [kKeys_ToggleAspect] = A(SDLK_a),
 };
 /* Opt in before parsing: existing hosts keep their legacy slot defaults. */
 void ConfigUseStateMenuDefaults(void) {
@@ -139,6 +140,7 @@ static const KeyNameId kKeyNameId[] = {
   S(SaveStateMenu), S(Rewind), S(Screenshot), S(OpenLauncher),
   S(ToggleVSync), S(ToggleFrameBlend), S(ToggleRunAhead),
   S(PresentationDebug), S(PresentationStepForward), S(PresentationStepBack),
+  S(ToggleAspect),
 };
 #undef S
 #undef M
@@ -644,6 +646,12 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       g_config.output_method = StringEqualsNoCase(value, "SDL-Software") ? kOutputMethod_SDLSoftware :
                                StringEqualsNoCase(value, "OpenGL") ? kOutputMethod_OpenGL : kOutputMethod_SDL;
       return true;
+    } else if (StringEqualsNoCase(key, "VideoFilter")) {
+      if (StringEqualsNoCase(value,"Nearest")) g_config.video_filter=kSnesVideoFilter_Nearest;
+      else if (StringEqualsNoCase(value,"Linear")) g_config.video_filter=kSnesVideoFilter_Linear;
+      else if (StringEqualsNoCase(value,"CrtLite")||StringEqualsNoCase(value,"CRT")) g_config.video_filter=kSnesVideoFilter_CrtLite;
+      else g_config.video_filter=kSnesVideoFilter_SharpShimmerless;
+      return true;
     } else if (StringEqualsNoCase(key, "LinearFiltering")) {
       return ParseBool(value, &g_config.linear_filtering);
     } else if (StringEqualsNoCase(key, "IntegerScaling")) {
@@ -840,6 +848,7 @@ void ParseConfigFile(const char *filename) {
   g_config.gamepad_deadzone = SNES_CONFIG_DEFAULT_DEADZONE;
   for (int i = 0; i < kSnesHostPadSeats; ++i) g_config.gamepad_deadzone_player[i] = -1;
   g_config.display_aspect = kSnesDisplayAspect_Crt4x3;
+  g_config.video_filter = kSnesVideoFilter_SharpShimmerless;
   g_config.skip_launcher = false;
   g_config.state_menu_pad_binding = 0;
   memset(g_config.input_action_key, 0, sizeof(g_config.input_action_key));
@@ -1112,6 +1121,7 @@ void WriteConfigFile(const char *filename) {
   CfgSet(kvs, N, "Graphics", "OutputMethod", "%s",
          g_config.output_method == kOutputMethod_OpenGL ? "OpenGL" :
          g_config.output_method == kOutputMethod_SDLSoftware ? "SDL-Software" : "SDL");
+  CfgSet(kvs, N, "Graphics", "VideoFilter", "%s", SnesVideoFilter_Name(g_config.video_filter));
   CfgSet(kvs, N, "Graphics", "LinearFiltering", "%d", g_config.linear_filtering ? 1 : 0);
   CfgSet(kvs, N, "Graphics", "IntegerScaling", "%d", g_config.integer_scaling ? 1 : 0);
   CfgSet(kvs, N, "Graphics", "Shader", "%s", g_config.shader ? g_config.shader : "");

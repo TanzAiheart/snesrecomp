@@ -380,6 +380,13 @@ static inline void snesrecomp_sdl_mix_audio(Uint8 *dst, const Uint8 *src,
 #endif
 }
 
+static inline bool snesrecomp_sdl_set_render_target(SDL_Renderer *r, SDL_Texture *t){
+#if SNESRECOMP_SDL3
+  return SDL_SetRenderTarget(r,t);
+#else
+  return SDL_SetRenderTarget(r,t)==0;
+#endif
+}
 static inline void snesrecomp_sdl_fill_rect(SDL_Renderer *renderer) {
 #if SNESRECOMP_SDL3
   SDL_RenderFillRect(renderer, NULL);

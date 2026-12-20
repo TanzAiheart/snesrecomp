@@ -72,6 +72,8 @@ enum {
   kKeys_PresentationDebug,
   kKeys_PresentationStepForward,
   kKeys_PresentationStepBack,
+  /* Cycle display aspect 4:3 -> 8:7 -> 1:1 (Alt+A default). Appended. */
+  kKeys_ToggleAspect,
   kKeys_Total,
 };
 
@@ -90,6 +92,20 @@ enum {
   kSnesVSync_Adaptive = 2,
 };
 
+/* Present-path video filter (RetroArch-style, clean-room implementations):
+ * nearest, sharp-shimmerless (sharp-bilinear: integer prescale with
+ * nearest, remainder bilinear), linear, crt-lite (sharp + scanlines). */
+enum SnesVideoFilter {
+  kSnesVideoFilter_Nearest = 0,
+  kSnesVideoFilter_SharpShimmerless = 1,
+  kSnesVideoFilter_Linear = 2,
+  kSnesVideoFilter_CrtLite = 3,
+  kSnesVideoFilter_Count,
+};
+static inline const char *SnesVideoFilter_Name(int v) {
+  static const char *names[] = {"Nearest","SharpShimmerless","Linear","CrtLite"};
+  return names[v>=0&&v<kSnesVideoFilter_Count?v:kSnesVideoFilter_SharpShimmerless];
+}
 typedef struct Config {
   int window_width;
   int window_height;
@@ -100,6 +116,7 @@ typedef struct Config {
   uint8 window_scale;
   bool enable_audio;
   bool linear_filtering;
+  uint8 video_filter; /* enum SnesVideoFilter; default SharpShimmerless */
   bool integer_scaling; /* Keep source rows equally tall, including custom views. */
   SnesHdSettings mode7; /* Local presentation; defaults to GPU 8x. */
   uint8 output_method;

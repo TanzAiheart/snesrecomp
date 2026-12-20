@@ -3279,6 +3279,17 @@ static SDL_Renderer *g_renderer;
 static SDL_Texture *g_texture;
 static SDL_Rect g_sdl_renderer_rect;
 static SDL_Rect g_sdl_present_rect;
+static SDL_Texture *g_prescale_texture;
+static int g_prescale_w, g_prescale_h;
+/* Sharp-shimmerless (sharp-bilinear) prescale factors: largest integer
+ * scale that fits the present rect, per axis. Clean-room implementation
+ * of the well-known algorithm (RetroArch popularised it): prescale by
+ * this integer with nearest, then bilinear the fractional remainder, so
+ * texels stay even-sized and scrolling does not shimmer. */
+static void VideoFilterPrescale(int src_w,int src_h,int dst_w,int dst_h,int *px,int *py){
+  *px = src_w>0 ? dst_w/src_w : 1; if(*px<1)*px=1;
+  *py = src_h>0 ? dst_h/src_h : 1; if(*py<1)*py=1;
+}
 
 void snesrecomp_desktop_audio_diagnostics(int enabled,
     const SnesDesktopHostFrameStats *frame, int final_snapshot) {
@@ -3401,6 +3412,19 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
   g_sdl_present_rect.y = viewport.y;
   g_sdl_present_rect.w = viewport.width;
   g_sdl_present_rect.h = viewport.height;
+#ifdef __ANDROID__
+  snesrecomp_android_note_present(output_width, output_height,
+      viewport.x, viewport.y, viewport.width, viewport.height,
+      texture_width, texture_height,
+      width / g_present_horizontal_scale, height,
+      SnesDisplayAspect_Clamp(g_config.display_aspect),
+      g_config.integer_scaling, g_config.ignore_aspect_ratio,
+      g_config.linear_filtering, g_config.video_filter,
+      viewport.width>0&&width>0?viewport.width/(width/g_present_horizontal_scale):1,
+      viewport.height>0&&height>0?viewport.height/height:1,
+      DisplayRefresh(),
+      snesrecomp_sdl_renderer_name(g_renderer));
+#endif
   g_sdl_renderer_rect.w = width;
   g_sdl_renderer_rect.h = height;
   HostProfileToken lock_start=ProfileStart();
@@ -3571,9 +3595,55 @@ static void SdlRenderer_EndDraw(void) {
   ProfileEnd(SNES_HOST_TEXTURE_UNLOCK,phase);phase=ProfileStart();
   SDL_RenderClear(g_renderer);
   ProfileEnd(SNES_HOST_CLEAR,phase);phase=ProfileStart();
-  /* SDL3's SDL_RenderTexture takes SDL_FRect, not SDL_Rect. */
-  snesrecomp_sdl_render_texture(g_renderer, g_texture, &g_sdl_renderer_rect,
-                                &g_sdl_present_rect);
+  int filter=g_config.video_filter;
+  if(filter<0||filter>=kSnesVideoFilter_Count) filter=kSnesVideoFilter_SharpShimmerless;
+  bool sharp = filter==kSnesVideoFilter_SharpShimmerless||filter==kSnesVideoFilter_CrtLite;
+  int src_w=g_sdl_renderer_rect.w, src_h=g_sdl_renderer_rect.h;
+  int px=1,py=1; VideoFilterPrescale(src_w,src_h,g_sdl_present_rect.w,g_sdl_present_rect.h,&px,&py);
+  if(sharp && (px>1||py>1)){
+    int pw=src_w*px, ph=src_h*py;
+    if(!g_prescale_texture||g_prescale_w!=pw||g_prescale_h!=ph){
+      if(g_prescale_texture) SDL_DestroyTexture(g_prescale_texture);
+      g_prescale_texture=SDL_CreateTexture(g_renderer,SDL_PIXELFORMAT_ARGB8888,
+          SDL_TEXTUREACCESS_TARGET,pw,ph);
+      g_prescale_w=pw; g_prescale_h=ph;
+      if(g_prescale_texture){
+        snesrecomp_sdl_set_texture_opaque(g_prescale_texture);
+        snesrecomp_sdl_set_texture_linear(g_prescale_texture,true);
+      }
+    }
+    if(g_prescale_texture && snesrecomp_sdl_set_render_target(g_renderer,g_prescale_texture)){
+      snesrecomp_sdl_set_texture_linear(g_texture,false); /* nearest prescale */
+      SDL_Rect full={0,0,pw,ph};
+      snesrecomp_sdl_render_texture(g_renderer,g_texture,&g_sdl_renderer_rect,&full);
+      snesrecomp_sdl_set_render_target(g_renderer,NULL);
+      SDL_RenderClear(g_renderer);
+      snesrecomp_sdl_render_texture(g_renderer,g_prescale_texture,&full,&g_sdl_present_rect);
+    } else {
+      snesrecomp_sdl_set_texture_linear(g_texture,true);
+      snesrecomp_sdl_render_texture(g_renderer,g_texture,&g_sdl_renderer_rect,&g_sdl_present_rect);
+    }
+  } else {
+    snesrecomp_sdl_set_texture_linear(g_texture,
+        filter==kSnesVideoFilter_Linear||g_config.linear_filtering);
+    snesrecomp_sdl_render_texture(g_renderer, g_texture, &g_sdl_renderer_rect,
+                                  &g_sdl_present_rect);
+  }
+  if(filter==kSnesVideoFilter_CrtLite && src_h>0){
+    /* CRT-lite scanlines: one dark line per source row band. */
+    int step=g_sdl_present_rect.h/src_h; if(step<3)step=3;
+    SDL_SetRenderDrawBlendMode(g_renderer,SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(g_renderer,0,0,0,80);
+    for(int y=g_sdl_present_rect.y+step-1;y<g_sdl_present_rect.y+g_sdl_present_rect.h;y+=step){
+#if SNESRECOMP_SDL3
+      SDL_FRect line={(float)g_sdl_present_rect.x,(float)y,(float)g_sdl_present_rect.w,1.0f};
+#else
+      SDL_Rect line={g_sdl_present_rect.x,y,g_sdl_present_rect.w,1};
+#endif
+      SDL_RenderFillRect(g_renderer,&line);
+    }
+    SDL_SetRenderDrawColor(g_renderer,0,0,0,255);
+  }
   ProfileEnd(SNES_HOST_BLIT,phase);
   if (HeadlessCapture_FrameWanted(g_present_frame))
     CaptureSdlFrame(g_present_frame);
@@ -6629,7 +6699,7 @@ static void HandleCommand(uint32 j, bool pressed) {
 #endif
       return;
     case kKeys_Fullscreen: case kKeys_WindowBigger: case kKeys_WindowSmaller:
-    case kKeys_DisplayPerf: case kKeys_Screenshot:
+    case kKeys_DisplayPerf: case kKeys_Screenshot: case kKeys_ToggleAspect:
     case kKeys_VolumeUp: case kKeys_VolumeDown:
       break; /* Presentation controls do not change the agreed simulation. */
     default:
@@ -6704,6 +6774,11 @@ static void HandleCommand(uint32 j, bool pressed) {
     case kKeys_ToggleRenderer:
       snesrecomp_desktop_set_new_renderer(!snesrecomp_desktop_new_renderer());
       printf("New renderer = %x\n", g_ppu_render_flags & kPpuRenderFlags_NewRenderer);
+      break;
+    case kKeys_ToggleAspect:
+      g_config.display_aspect = (uint8)((SnesDisplayAspect_Clamp(g_config.display_aspect) + 1) % kSnesDisplayAspect_Count);
+      printf("Display aspect = %s\n", SnesDisplayAspect_Name(g_config.display_aspect));
+      WriteConfigFile(g_active_config_file);
       break;
     case kKeys_ToggleWidescreen:
       printf("Widescreen is a per-title presentation setting; see the launcher's Mods page.\n");
@@ -7069,6 +7144,9 @@ static const char kDefaultConfigIniContent[] =
   "# Don't keep the aspect ratio\n"
   "IgnoreAspectRatio = 0\n"
   "\n"
+  "# Display aspect: 4:3 (CRT), 8:7 (square pixels) or 1:1. Alt+A cycles in-game.\n"
+  "DisplayAspect = 4:3\n"
+  "\n"
   "# Remove the sprite limits per scan line\n"
   "NoSpriteLimits = 1\n"
   "\n"
@@ -7095,6 +7173,7 @@ static const char kDefaultConfigIniContent[] =
   "VolumeDown = Keypad -\n"
   "DisplayPerf = f\n"
   "ToggleRenderer = r\n"
+  "ToggleAspect = Alt+a\n"
   "SaveStateMenu = F11\n"
   "Rewind = F12\n"
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
