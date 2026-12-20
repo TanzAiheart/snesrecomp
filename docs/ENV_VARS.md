@@ -3592,25 +3592,25 @@ Off unless SNESRECOMP_EMIT_AOT_DENY_GATE.
 
 SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT: output JSON path for a debug snapshot of the target variant's exit equation once analysis is stable.
 
-- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:2049](../recompiler-rs/src/bin/analyze.rs#L2049)
+- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:2058](../recompiler-rs/src/bin/analyze.rs#L2058)
 - Read as: `std::env::var("SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT"),`
-- Read at: [recompiler-rs/src/bin/analyze.rs:2050](../recompiler-rs/src/bin/analyze.rs#L2050)
+- Read at: [recompiler-rs/src/bin/analyze.rs:2059](../recompiler-rs/src/bin/analyze.rs#L2059)
 
 ### `SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT_TARGET`
 
 SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT_TARGET: variant to snapshot, as PC24:M:X; both snapshot variables must be set.
 
-- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:2051](../recompiler-rs/src/bin/analyze.rs#L2051)
+- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:2060](../recompiler-rs/src/bin/analyze.rs#L2060)
 - Read as: `std::env::var("SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT_TARGET"),`
-- Read at: [recompiler-rs/src/bin/analyze.rs:2052](../recompiler-rs/src/bin/analyze.rs#L2052)
+- Read at: [recompiler-rs/src/bin/analyze.rs:2061](../recompiler-rs/src/bin/analyze.rs#L2061)
 
 ### `SNESRECOMP_NATIVE_ROUND_LOG`
 
 SNESRECOMP_NATIVE_ROUND_LOG: file path; when set, one JSON line of per-round analysis counts (nodes, poisoned, helpers, changes) is written there.
 
-- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:1515](../recompiler-rs/src/bin/analyze.rs#L1515)
+- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:1523](../recompiler-rs/src/bin/analyze.rs#L1523)
 - Read as: `let mut round_log = std::env::var("SNESRECOMP_NATIVE_ROUND_LOG")`
-- Read at: [recompiler-rs/src/bin/analyze.rs:1516](../recompiler-rs/src/bin/analyze.rs#L1516)
+- Read at: [recompiler-rs/src/bin/analyze.rs:1524](../recompiler-rs/src/bin/analyze.rs#L1524)
 
 ### `SNESRECOMP_NLR_DEBUG`
 
