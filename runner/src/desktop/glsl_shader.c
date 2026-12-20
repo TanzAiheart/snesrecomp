@@ -563,7 +563,7 @@ static void GlslShader_SetShaderVars(GlslShader *gs, RenderCtx *ctx, int pass) {
   glActiveTexture(GL_TEXTURE0);
 }
 
-static void GlslShader_DrawPasses(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height) {
+static void GlslShader_DrawPasses(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height, const int *clip) {
   gs->pass[0].gl_texture = tex->gl_texture;
   gs->pass[0].width = tex->width;
   gs->pass[0].height = tex->height;
@@ -610,6 +610,10 @@ static void GlslShader_DrawPasses(GlslShader *gs, GlTextureWithSize *tex, int vi
       // output to screen
       glBindFramebuffer(GL_FRAMEBUFFER, previous_framebuffer);
       glViewport(viewport_x, viewport_y, viewport_width, viewport_height);
+      if (clip) {   /* only the last pass: the others fill their own targets */
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(clip[0], clip[1], clip[2], clip[3]);
+      }
     }
 
     glBindTexture(GL_TEXTURE_2D, p[-1].gl_texture);
@@ -629,6 +633,8 @@ static void GlslShader_DrawPasses(GlslShader *gs, GlTextureWithSize *tex, int vi
     ctx.offset = last_pass ? sizeof(float) * 8 : 0;
     GlslShader_SetShaderVars(gs, &ctx, pass);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (clip && last_pass)
+      glDisable(GL_SCISSOR_TEST);
     for(int i = 0; i < (int)ctx.num_vaos; i++)
       glDisableVertexAttribArray(ctx.vaos[i]);
     if (p->srgb_framebuffer)
@@ -643,7 +649,14 @@ static void GlslShader_DrawPasses(GlslShader *gs, GlTextureWithSize *tex, int vi
 }
 
 void GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height) {
-  GlslShader_DrawPasses(gs, tex, viewport_x, viewport_y, viewport_width, viewport_height);
+  GlslShader_RenderClipped(gs, tex, viewport_x, viewport_y, viewport_width, viewport_height, NULL);
+}
+
+/* As GlslShader_Render; a non-NULL clip {x, y, w, h} scissors the last pass
+ * (the one into the caller's framebuffer), so only that part of the
+ * viewport changes while the picture is computed for all of it. */
+void GlslShader_RenderClipped(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height, const int *clip) {
+  GlslShader_DrawPasses(gs, tex, viewport_x, viewport_y, viewport_width, viewport_height, clip);
 
   // Store the input frame in the prev array, and extract the next one.
   if (gs->max_prev_frame != 0) {
@@ -676,7 +689,7 @@ void GlslShader_Warm(GlslShader *gs, int viewport_width, int viewport_height) {
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 224, 0, GL_BGRA,
                GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
   GlTextureWithSize input = { scratch, 256, 224 };
-  GlslShader_DrawPasses(gs, &input, 0, 0, viewport_width, viewport_height);
+  GlslShader_DrawPasses(gs, &input, 0, 0, viewport_width, viewport_height, NULL);
   glDeleteTextures(1, &scratch);
 }
 

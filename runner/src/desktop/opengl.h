@@ -50,6 +50,12 @@ void snesrecomp_opengl_set_hd_surface(int (*compose)(struct SnesHdGpu *,
     unsigned, unsigned, unsigned, int, struct SnesHdGpuImage *));
 void snesrecomp_opengl_set_hd_observer(void (*observe)(unsigned, unsigned));
 
+/* Split before/after preview (docs/TITLE_UI_HOOKS.md, "Split preview").
+ * SnesPresentPreview is in present_preview.h. NULL turns it off and frees
+ * the baseline. Hosts and titles call snesrecomp_desktop_set_preview. */
+struct SnesPresentPreview;
+void snesrecomp_opengl_set_preview(const struct SnesPresentPreview *preview);
+
 /* Capture the next fully composited OpenGL frame to screenshots/*.bmp. */
 void OpenGLRenderer_RequestScreenshot(void);
 #if SNESRECOMP_STANDARD_REVIEW

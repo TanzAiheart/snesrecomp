@@ -47,6 +47,7 @@
 #include "host_report.h"
 #include "present_shader.h"
 #include "shader_warmup.h"
+#include "present_preview.h"
 #if SNESRECOMP_SDL3
 #define DeleteGlContext SDL_GL_DestroyContext
 #else
@@ -219,6 +220,57 @@ void snesrecomp_opengl_set_hard_sync(int enabled) { g_hard_sync = enabled != 0; 
 static char g_shader_path[1024];
 static bool g_shader_resolved;
 
+/* Split preview (present_preview.h). The baseline is the shader path and
+ * linear filtering when it was taken. Until the live preset changes it
+ * shares the live chain (shares_live); the change then hands the old chain
+ * to the baseline instead of destroying it, and changing back hands it
+ * back, so a menu never compiles a preset twice. Reconfigure never destroys
+ * it; set_preview(NULL) and Destroy do. */
+static struct {
+  bool captured, active, shares_live, linear;
+  float split;
+  char shader[1024];
+  GlslShader *glsl;
+  SnesSlangChain *slang;
+} g_base;
+static GLuint g_preview_fbo;   /* reads a baseline slang chain's output */
+
+static void ReleaseBaselineChains(void) {
+  if (g_base.glsl) GlslShader_Destroy(g_base.glsl);
+  SnesSlang_FreeChain(g_base.slang);
+  g_base.glsl = NULL;
+  g_base.slang = NULL;
+}
+
+static void ReleasePreviewTargets(void) {
+  if (g_preview_fbo) glDeleteFramebuffers(1, &g_preview_fbo);
+  g_preview_fbo = 0;
+}
+
+void snesrecomp_opengl_set_preview(const SnesPresentPreview *preview) {
+  if (!g_context) return;
+  SDL_GL_MakeCurrent(g_window, g_context);
+  if (!preview) {
+    ReleaseBaselineChains();
+    ReleasePreviewTargets();
+    memset(&g_base, 0, sizeof(g_base));
+    return;
+  }
+  if (preview->baseline || !g_base.captured) {
+    ReleaseBaselineChains();
+    g_base.captured = true;
+    g_base.shares_live = true;
+    g_base.linear = g_config.linear_filtering != 0;
+    snprintf(g_base.shader, sizeof(g_base.shader), "%s", g_shader_path);
+  }
+  g_base.active = preview->active != 0;
+  float split = preview->split;
+  if (!(split >= 0.0f)) split = 0.0f;   /* NaN too */
+  if (split > 1.0f) split = 1.0f;
+  g_base.split = split;
+  if (!g_base.active) ReleasePreviewTargets();
+}
+
 static void ApplySwapInterval(void) {
   int interval = g_vsync_set ? g_vsync_override
                              : (g_config.disable_frame_delay ? 0 : 1);
@@ -289,6 +341,26 @@ static bool LoadShaderFromConfig(double *build_ms) {
   if (g_shader_resolved && strcmp(want, g_shader_path) == 0)
     return false;
   const double start = GlSeconds();
+  if (g_base.captured && g_base.shares_live) {
+    /* The split preview's baseline keeps the outgoing chain. */
+    g_base.glsl = g_glsl_shader;
+    g_base.slang = SnesSlang_Detach();
+    g_glsl_shader = NULL;
+    g_base.shares_live = false;
+  } else if (g_base.captured && strcmp(want, g_base.shader) == 0 &&
+             (!g_base.slang || SnesSlang_ChainUsable(g_base.slang))) {
+    /* Back to the baseline's preset: it becomes the live chain again. */
+    if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader);
+    g_glsl_shader = g_base.glsl;
+    SnesSlang_Attach(g_base.slang);
+    g_base.glsl = NULL;
+    g_base.slang = NULL;
+    g_base.shares_live = true;
+    snprintf(g_shader_path, sizeof(g_shader_path), "%s", want);
+    g_shader_resolved = true;
+    if (build_ms) *build_ms += (GlSeconds() - start) * 1000.0;
+    return true;
+  }
   if (g_glsl_shader) {
     GlslShader_Destroy(g_glsl_shader);
     g_glsl_shader = NULL;
@@ -514,6 +586,9 @@ static void OpenGLRenderer_Destroy(void) {
   if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader);
   g_glsl_shader = NULL; g_shader_resolved = false;
   SnesSlang_Unload();
+  ReleaseBaselineChains();
+  ReleasePreviewTargets();
+  memset(&g_base, 0, sizeof(g_base));
   glDeleteTextures(1, &g_texture.gl_texture); memset(&g_texture, 0, sizeof(g_texture));
   glDeleteProgram(g_program); glDeleteProgram(g_flash_program);
   glDeleteVertexArrays(1, &g_VAO);
@@ -653,6 +728,80 @@ static void CaptureBackBuffer(int width, int height, uint32_t frame) {
   HeadlessCapture_Present(NULL, 0, 0, 0, 0, 0, 0, 0, frame);
 }
 
+/* ---- split preview: baseline left, live right (present_preview.h) ----
+ *
+ * The live path has already drawn the whole picture, exactly as without a
+ * preview. The baseline path then draws over the part left of the split
+ * only: the plain program and a GLSL preset's last pass under a scissor, a
+ * slang chain into its own output and a blit of that part (as EndDraw's
+ * slang path blits all of it). Both halves are therefore pixel for pixel
+ * what each path draws alone. (An off-screen copy of a side is not: on an
+ * NVIDIA window a preset drawn into a texture lands its mask edges on other
+ * columns than drawn into the window.) Then the 2-pixel divider. */
+static void DrawPreviewBaseline(const GlTextureWithSize *image, bool enhanced,
+                                const SnesDisplayViewport *vp) {
+  const int w = vp->width, h = vp->height;
+  const int split = (int)(g_base.split * (float)w + 0.5f);
+  if (w <= 0 || h <= 0) return;
+  const bool live_linear = g_config.linear_filtering;
+  /* A shared chain draws the same picture, unless the filter setting changed
+   * under a path that reads it (slang output does not). */
+  const bool same = g_base.shares_live && (SnesSlang_Active() || g_base.linear == live_linear);
+  if (split > 0 && !same) {
+    if (!g_base.shares_live && g_base.slang) {
+      const GLuint out = SnesSlang_RenderToTexture(g_base.slang, image->gl_texture,
+                                                   image->width, image->height, w, h);
+      if (out) {   /* else the chain failed: the live picture on both sides */
+        if (!g_preview_fbo) glGenFramebuffers(1, &g_preview_fbo);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, g_preview_fbo);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, split, h, vp->x, vp->y, vp->x + split, vp->y + h,
+                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      }
+    } else {
+      GlslShader *glsl = g_base.shares_live ? g_glsl_shader : g_base.glsl;
+      const int clip[4] = { vp->x, vp->y, split, h };
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, image->gl_texture);
+      if (glsl) {
+        /* The last pass reads the filter setting; the baseline has its own. */
+        g_config.linear_filtering = g_base.linear;
+        GlTextureWithSize input = *image;   /* history rotates the caller's copy */
+        GlslShader_RenderClipped(glsl, &input, vp->x, vp->y, w, h, clip);
+        g_config.linear_filtering = live_linear;
+      } else {
+        glViewport(vp->x, vp->y, w, h);
+        glUseProgram(g_program);
+        glUniform1i(glGetUniformLocation(g_program, "exactNearest"), enhanced && !g_base.linear);
+        glUniform4i(glGetUniformLocation(g_program, "nearestViewport"), vp->x, vp->y, w, h);
+        const int filter = g_base.linear ? GL_LINEAR : GL_NEAREST;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(clip[0], clip[1], clip[2], clip[3]);
+        glBindVertexArray(g_VAO);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisable(GL_SCISSOR_TEST);
+      }
+    }
+  }
+  if (split > 0 && split < w) {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(vp->x + split - 1, vp->y, 2, h);
+    glClearColor(0.92f, 0.92f, 0.92f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  }
+}
+
 static void OpenGLRenderer_EndDraw(void) {
   int drawable_width, drawable_height;
 
@@ -724,6 +873,7 @@ static void OpenGLRenderer_EndDraw(void) {
     glBindTexture(GL_TEXTURE_2D, image.gl_texture);
   }
 
+  const GlTextureWithSize preview_image = image;   /* the GLSL path may rotate `image` */
   if (SnesSlang_Active() &&
       SnesSlang_Render(image.gl_texture, image.width, image.height,
                        viewport.x, viewport.y, viewport.width, viewport.height)) {
@@ -742,6 +892,7 @@ static void OpenGLRenderer_EndDraw(void) {
     GlslShader_Render(g_glsl_shader, &image, viewport.x, viewport.y,
                       viewport.width, viewport.height);
   }
+  if (g_base.active) DrawPreviewBaseline(&preview_image, enhanced, &viewport);
 
   /* A custom camera atlas already contains its title foregrounds. Retain the
    * common OSD as a transparent layer over it, including with display filters. */

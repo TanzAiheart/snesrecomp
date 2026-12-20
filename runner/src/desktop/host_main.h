@@ -42,6 +42,7 @@
 #include "rom_identity.h"
 #include "hires_present.h"
 #include "frame_views.h"
+#include "present_preview.h"
 struct SnesWidescreenMod;
 
 #ifdef __cplusplus
@@ -526,6 +527,15 @@ enum {
 };
 void snesrecomp_desktop_set_pointer_mode(int mode);
 int snesrecomp_desktop_pointer_mode(void);
+
+/* Split before/after preview over the frozen game (present_preview.h):
+ * baseline left of the divider, live settings right of it, on the OpenGL
+ * presenter. Call with .baseline = 1 when your menu or panel opens, then
+ * .active = 1 while a previewable row is selected. NULL ends it and frees
+ * the baseline; the host also ends it when the settings menu or a title
+ * panel closes. Returns 1 on the OpenGL presenter, 0 elsewhere (the call
+ * does nothing there). docs/TITLE_UI_HOOKS.md, "Split preview". */
+int snesrecomp_desktop_set_preview(const SnesPresentPreview *preview);
 
 #ifdef __cplusplus
 }

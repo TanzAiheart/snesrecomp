@@ -1,4 +1,4 @@
-# Title UI hooks: pointer, synthesized input, state loads, colour filter, panels
+# Title UI hooks: pointer, synthesized input, state loads, colour filter, panels, split preview
 
 Small, opt-in desktop-host facilities for a title that adds its own
 interface on top of the game (mouse in menus, accessibility filters, its own
@@ -478,3 +478,81 @@ before `title_inputs` is called, as a player's presses would, and the
 title's return value is ORed in after them. `script-pads after` (the
 default) keeps the original order. The frame the guest runs gets the same
 bits either way unless the title's hook answers differently.
+
+## Split preview
+
+```c
+#include "host_main.h"   /* SnesPresentPreview: present_preview.h */
+typedef struct SnesPresentPreview {
+  int active;      /* draw the split on every present until turned off */
+  float split;     /* divider, 0..1 of the picture width */
+  int baseline;    /* nonzero: take the presenter's state as the baseline now */
+} SnesPresentPreview;
+int snesrecomp_desktop_set_preview(const SnesPresentPreview *preview);
+```
+
+A before/after view over the frozen game while a menu or panel is up: left
+of the divider the picture as the presenter drew it when the baseline was
+taken, right of it as the current settings draw it, with a 2-pixel light
+divider between. The baseline is the shader preset (none, `.glslp` or
+`.slangp`) and linear filtering. Presentation only, like the panels: no
+guest state, savestate, replay or netplay state sees it.
+
+```c
+/* when the menu opens, before any row changes a setting: */
+snesrecomp_desktop_set_preview(&(SnesPresentPreview){ .baseline = 1 });
+/* while a previewable row is selected (the divider can move every pump): */
+snesrecomp_desktop_set_preview(&(SnesPresentPreview){ .active = 1, .split = 0.5f });
+/* row deselected: the ordinary present, baseline kept */
+snesrecomp_desktop_set_preview(&(SnesPresentPreview){ .active = 0 });
+```
+
+- `NULL` ends it and frees the baseline. The host also ends it when the
+  settings menu or a title panel closes (`RunModalPanelLoop`), so a preview
+  never reaches gameplay.
+- A call with `baseline = 0` before any baseline was taken takes one.
+- Returns 1 on the OpenGL presenter. On the SDL presenters it returns 0 and
+  does nothing: they have one picture path and nothing to draw a second
+  side with.
+- With `active = 0` (and with no call at all) the present is the same code
+  path as before, byte for byte.
+
+How the OpenGL presenter (`desktop/opengl.c`) does it:
+
+- The baseline shares the live chain until a setting changes it. Then
+  `Reconfigure` hands the outgoing chain (GLSL `GlslShader`, or a slang
+  `SnesSlangChain` from `SnesSlang_Detach`) to the baseline instead of
+  destroying it, and changing back to the baseline's preset hands it back,
+  so a menu never compiles a preset twice. Only `NULL` and the presenter's
+  `Destroy` free it.
+- `EndDraw` draws the live path exactly as without a preview, then the
+  baseline over the part left of the split only: the plain program under a
+  scissor, a GLSL preset with its last pass scissored
+  (`GlslShader_RenderClipped`), a slang chain into its own output
+  (`SnesSlang_RenderToTexture`, which skips the final blit) and a blit of
+  that part. Then the divider, then the panel layer (`SetOverlay`). Each
+  side is therefore pixel for pixel what its path draws alone. (Rendering
+  both sides into textures and compositing them is not: on an NVIDIA window
+  a preset drawn into a texture puts its mask edges on other columns than
+  drawn into the window, measured on `crt-soft.glslp`.)
+- Slang chains are self-contained (`SnesSlangChain`: chain, targets, frame
+  count, parameters), so the live chain and a baseline chain coexist. The
+  settings rows edit the live chain only.
+- If a baseline slang chain fails a frame it is released and the live
+  picture shows on both sides.
+- Limits: the baseline holds the preset and linear filtering only; pixel
+  shape, integer scaling, widescreen and HD Mode 7 changes show on both
+  sides. While the baseline still shares the live chain, a slang parameter
+  change shows on both sides too. Expect about twice the GPU work while the
+  split is on (the game is frozen).
+
+Verified 2026-12-19 on Breath of Fire, real OpenGL (NVIDIA RTX 5070, driver
+621.24) on a hidden desktop, 960x720 window, a test panel over the frozen
+frame: for none, `crt-soft.glslp`, `crt-easymode.slangp` and
+`crt-geom.slangp` as baseline and live in seven combinations, plus a
+linear-filter change and a split at 0.25, every column left of the divider
+equals a run of the baseline alone and every column right of it equals a
+run of the live settings alone; with the shader changed and changed back,
+or unchanged, the picture differs from the plain present only in the
+divider's 2x720 pixels. With the preview off the GL screenshot is
+identical to the engine before this feature for none, GLSL and slang.

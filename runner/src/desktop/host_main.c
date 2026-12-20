@@ -3289,6 +3289,25 @@ void snesrecomp_desktop_set_pointer_mode(int mode) {
 }
 int snesrecomp_desktop_pointer_mode(void) { return g_pointer_mode; }
 
+/* Split preview (present_preview.h): the OpenGL presenter's; nothing on the
+ * SDL presenters, which have one picture path and no second target. */
+static bool g_preview_used;
+int snesrecomp_desktop_set_preview(const SnesPresentPreview *preview) {
+#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
+  if (g_config.output_method == kOutputMethod_OpenGL) {
+    snesrecomp_opengl_set_preview(preview);
+    g_preview_used = preview != NULL;
+    return 1;
+  }
+#endif
+  (void)preview;
+  return 0;
+}
+/* A preview never outlives the panel that drove it. */
+static void EndPreview(void) {
+  if (g_preview_used) snesrecomp_desktop_set_preview(NULL);
+}
+
 static void SetAudioPaused(bool paused);
 static void ResetAudioTimeline(void);
 static unsigned SetHostOnlyAudio(bool on);
@@ -4334,6 +4353,7 @@ static ModalPanelRun RunModalPanelLoop(bool *running, const ModalPanelLoop *l) {
     frames++;
   }
   *l->dump = NULL;
+  EndPreview();
   SetOverlayModal(false);
   if (l->modal_off) l->modal_off();
   /* Host-only audio queued nothing stale from the guest: keep it queued so
