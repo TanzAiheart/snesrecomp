@@ -659,6 +659,23 @@ bool PpuDetachedWsShadow(void);
 typedef void PpuPictureLineObserver(const Ppu *ppu, int line, void *context);
 void PpuSetPictureLineObserver(PpuPictureLineObserver *observer, void *context);
 
+/* Host-only display palette (docs/TITLE_UI_HOOKS.md, "Display palette"):
+ * called for the same lines as the observer above (the live machine's
+ * visible lines 1..240 drawn with pixels, on the beam driver's replay and the
+ * line-owned path alike, a line drawn twice called twice), just before it.
+ * `cgram` holds the colours the line would be drawn with; change any of them
+ * and return nonzero to draw this line with the result. The PPU's CGRAM is
+ * swapped for the line's draw and put back right after it, before the next
+ * guest write can happen, so guest reads, savestates, rewind, run-ahead,
+ * netplay and every hash of guest state keep the game's colours. What the
+ * line's draw reads sees the substitute: the pixels, the HD Mode 7 jobs,
+ * the WS shadow and the picture-line observer (a smooth-motion record keeps
+ * the colours the line was shown with). Detached and private Ppu copies are
+ * never called. Return 0 (cgram contents ignored) to draw the game's
+ * colours. NULL, the default, costs one test per line. Main thread. */
+typedef int PpuPictureLinePalette(const Ppu *ppu, int line, uint16_t cgram[256], void *context);
+void PpuSetPictureLinePalette(PpuPictureLinePalette *hook, void *context);
+
 void ppu_sec_reset(void);
 void ppu_sec_read(double *eval, double *line, double *bg, double *spr,
                   double *compose, double *hdma);

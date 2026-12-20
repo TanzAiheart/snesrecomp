@@ -86,6 +86,13 @@ static _Thread_local bool s_detached_ws_shadow;
 /* Host-only live-picture observer (PpuSetPictureLineObserver). */
 static PpuPictureLineObserver *s_picture_observer;
 static void *s_picture_observer_context;
+/* Host-only display palette (PpuSetPictureLinePalette): while a line is
+ * drawn with the substitute, the game's CGRAM waits in s_line_palette_saved
+ * and s_line_palette_ppu names the Ppu to put it back into. */
+static PpuPictureLinePalette *s_line_palette;
+static void *s_line_palette_context;
+static Ppu *s_line_palette_ppu;
+static uint16_t s_line_palette_saved[256];
 
 #ifdef SNESRECOMP_INTERP_PROFILE
 static double g_ppu_sec_eval_ms = 0;
@@ -1029,6 +1036,31 @@ static void PpuFineBrightnessTable(Ppu *ppu) {
 static inline void PpuDrawLinePixels(Ppu *ppu, int line, bool live);
 static void PpuDrawFineFixedLine(Ppu *ppu, int line, bool live);
 
+/* Display palette: swap the hook's colours in for this line's draw. */
+static void PpuLinePaletteApply(Ppu *ppu, int line) {
+  uint16_t pal[256];
+  memcpy(pal, ppu->cgram, sizeof(pal));
+  if (!s_line_palette(ppu, line, pal, s_line_palette_context)) return;
+  if (!memcmp(pal, ppu->cgram, sizeof(pal))) return;
+  memcpy(s_line_palette_saved, ppu->cgram, sizeof(s_line_palette_saved));
+  memcpy(ppu->cgram, pal, sizeof(pal));
+  s_line_palette_ppu = ppu;
+}
+
+/* ... and put the game's colours back once everything that reads the
+ * line's draw has run. */
+static inline void PpuLinePaletteRestore(void) {
+  if (!s_line_palette_ppu) return;
+  memcpy(s_line_palette_ppu->cgram, s_line_palette_saved, sizeof(s_line_palette_saved));
+  s_line_palette_ppu = NULL;
+}
+
+void PpuSetPictureLinePalette(PpuPictureLinePalette *hook, void *context) {
+  PpuLinePaletteRestore();
+  s_line_palette = hook;
+  s_line_palette_context = hook ? context : NULL;
+}
+
 static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
   /* Frame-model and detached callers can start directly on a visible line. */
   PpuUpdateMosaicTable(ppu);
@@ -1054,6 +1086,9 @@ static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
     if (!s_detached_line_depth) s_state_lines++;
     return;
   }
+  if (s_line_palette && !s_detached_line_depth && !s_guest_scope &&
+      g_snes && ppu == g_snes->ppu)
+    PpuLinePaletteApply(ppu, line);
   if (s_picture_observer && !s_detached_line_depth && !s_guest_scope &&
       g_snes && ppu == g_snes->ppu)
     s_picture_observer(ppu, line, s_picture_observer_context);
@@ -1239,6 +1274,7 @@ static void PpuRunLineJob(Ppu* ppu, int line, bool pixels, bool live) {
       ppu->hiresAny = false;
     }
     PpuDrawVisibleLine(ppu, line, pixels, live);
+    PpuLinePaletteRestore();
   }
 }
 
@@ -1257,6 +1293,7 @@ void ppu_renderRasterLine(Ppu *ppu, int line) {
   PpuDrawVisibleLine(ppu, line, true, false);
   if (ppu->hdCapture && !s_guest_scope)
     SnesHdCaptureLine(ppu->hdCapture, ppu, (unsigned)line);
+  PpuLinePaletteRestore();
 }
 
 void ppu_drawCapturedLine(Ppu* ppu, int line, bool pixels) {

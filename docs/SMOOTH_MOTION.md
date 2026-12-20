@@ -282,6 +282,11 @@ in line-owned paths alike, and the record keeps, per line y = 0..223:
   the side budget while drawing line 1 again (Breath of Fire's FieldPolicy
   does) gets what the line was finally drawn with.
 
+A title's display palette (`PpuSetPictureLinePalette`, [TITLE_UI_HOOKS.md](TITLE_UI_HOOKS.md#display-palette))
+runs before the observer, so a line's CGRAM image is the palette the line
+was shown with, and a record drawn again matches the shown field. The
+game's own CGRAM is untouched.
+
 After the field, the host calls the title's `motion_capture(record)` to fill
 `record->game` (zeroed, `motion_game_bytes` long) with whatever the title
 needs to know what moved: camera position, actor positions. That runs before

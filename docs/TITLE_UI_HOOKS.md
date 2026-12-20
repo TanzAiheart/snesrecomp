@@ -1,4 +1,4 @@
-# Title UI hooks: pointer, synthesized input, state loads, colour filter, panels, split preview, presenter settings
+# Title UI hooks: pointer, synthesized input, state loads, colour filter, panels, split preview, presenter settings, display palette
 
 Small, opt-in desktop-host facilities for a title that adds its own
 interface on top of the game (mouse in menus, accessibility filters, its own
@@ -695,3 +695,59 @@ column left of the divider equals a run with the baseline settings alone,
 every column right of it a run with the new settings alone. Without
 `kSnesDesktopSet_Save`, `config.ini` kept the values the run started with.
 
+## Display palette
+
+```c
+#include "snes/ppu.h"
+typedef int PpuPictureLinePalette(const Ppu *ppu, int line, uint16_t cgram[256], void *context);
+void PpuSetPictureLinePalette(PpuPictureLinePalette *hook, void *context);
+```
+
+A display-only palette per picture line: recolour packs, accessibility
+palettes, a highlighted party member. The hook is called just before each
+visible line of the live picture is drawn with pixels: on the beam frame
+driver's replay (`ppu_renderRasterLine`, also when a title's raster observer
+draws a line again) and on the line-owned path (`ppu_runLine`) alike, for
+lines 1..240, a line drawn twice called twice. `cgram` holds the 256
+BGR555 colours the line would be drawn with, after the line's own mid-frame
+writes; change any and return nonzero, and the line is drawn with them.
+Return 0 to draw the game's colours (the buffer is then ignored).
+
+The PPU's CGRAM is swapped for that line's draw only and put back right
+after it, before the next guest write can happen, so the game never sees the
+substitute: guest reads of CGRAM, savestates, rewind, run-ahead's
+snapshots, netplay, frame hashes and CGRAM dumps keep the game's colours.
+Run-ahead's hidden frames, state-only lines, detached and private `Ppu`
+copies (smooth motion's renders, thumbnails) are never called.
+
+What reads the line's draw sees the substitute: the pixels, the HD Mode 7
+jobs' palette, the WS shadow, and the picture-line observer
+(`PpuSetPictureLineObserver`), which is called after the hook. A [smooth
+motion](SMOOTH_MOTION.md) record therefore keeps the colours the line was
+**shown** with, and its in-betweens match the shown fields; the record's
+title data (`motion_capture`) reads WRAM, which the hook never touches. The
+colour filter (`snes_color_lut_*`) still applies on top, at present time.
+
+```c
+static int pack_line(const Ppu *ppu, int line, uint16_t cgram[256], void *ctx) {
+  (void)ppu; (void)line; (void)ctx;
+  int changed = 0;
+  for (int slot = 8; slot < 16; slot++)          /* sprite palettes */
+    changed |= ApplyPackFor(slot, &cgram[slot * 16]);
+  return changed;
+}
+/* on_machine_ready: */ PpuSetPictureLinePalette(pack_line, NULL);
+```
+
+NULL, the default, costs one test per line; with a hook set, a 512-byte copy
+and the call per line, plus two copies on the lines it changes. Main thread
+(set it from `on_machine_ready` or between frames).
+
+Verified 2026-12-19 on Breath of Fire, headless, 3,000 frames: a test hook
+rotating the colour channels of CGRAM 1..255 on every line was called
+672,000 times (224 a field; with run-ahead 2, still 672,000: hidden frames
+are not called), the screenshot changed, and the WRAM trace and the end
+dumps of WRAM, CGRAM, VRAM, OAM, registers and APU were byte-identical to
+the engine without the hook (with and without run-ahead).
+`SNESRECOMP_MOTION_GATE=1` and `=2` with the hook reported 3,000 of 3,000
+fields identical.
