@@ -21,6 +21,16 @@ probes, including negative answers. Exit equations are solved again without
 seeding the inferred answers being certified. Facts whose producers are no
 longer reachable get proof-only producer nodes.
 
+The replay uses the analyzer's final-round rules. A graph that stops at an
+unproven call decodes nothing past it, and its equation holds only if that
+callee is proven not to return. A graph without an equation (an unresolved
+indirect edge or an executed BRK) takes the exit of its direct returns,
+composed only with facts the replay has already reproduced. A proof-only
+producer that is not code, such as a `force_lle` routine, gets no exit fact;
+the recorded code-target test is its answer. The analyzer probes each node's
+own entry for an inline-argument count, because its dispatch row consumes
+one, so the count does not depend on whether another node calls it.
+
 Mapping and architectural vector results are program-level facts. Selection
 checks the resulting mapping and roots, rather than treating header checksum
 bytes as dependencies of every body. A changed mapping or root selects the
