@@ -424,6 +424,91 @@ static void test_guid_preference_roundtrip(void) {
   CHECK(!strcmp(g_config.player_guid[1], second), "second preference survives restart");
 }
 
+/* ConfigSetKey / ConfigGetKey, behind snesrecomp_desktop_config_set/get: a
+ * title's own key and an engine key, set one at a time, applied live and
+ * merged into the file alone, surviving the host's own full write and a
+ * restart, with the rest of the file kept. */
+static int s_title_level = 3;
+static void test_title_config_keys(void) {
+  static const SnesConfigBinding kBind[] = {
+      {"MyTitle", "Level", SNES_CONFIG_INT, &s_title_level, 0, NULL, NULL}};
+  ConfigSetBindings(kBind, 1);
+  /* Every ParseConfigFile appends the default pad binds to a map only a
+   * reload clears (the host parses once); the tests before this one take it
+   * close to its cap, so start from the defaults. */
+  write_file("[General]\n");
+  ConfigReloadGamepadMap(kPath);
+  write_file("# keep me\n[General]\nSkipLauncher = 0\nAutosave = 1\n"
+             "[MyTitle]\n# title comment\nLevel = 3\nFlavour = mint # trailing\n"
+             "[Video]\nFrameBlend = 1\n");
+  ParseConfigFile(kPath);
+  char v[64];
+
+  /* A free key in the title's own section, read back from the file. */
+  CHECK(ConfigGetKey(kPath, "MyTitle", "Flavour", v, sizeof(v)) == 1 &&
+        !strcmp(v, "mint"), "free title key read: %s", v);
+  CHECK(ConfigSetKey(kPath, "MyTitle", "Flavour", "lime") == 1, "free key set");
+  CHECK(ConfigSetKey(kPath, "MyTitle", "Jukebox", "on") == 1, "new key set");
+  CHECK(ConfigSetKey(kPath, "Brand New", "Thing", "7") == 1, "new section set");
+
+  /* A binding: live at once, and what the full writer emits. */
+  CHECK(ConfigSetKey(kPath, "MyTitle", "Level", "9") == 1 && s_title_level == 9,
+        "binding not applied live: %d", s_title_level);
+  CHECK(ConfigSetKey(kPath, "MyTitle", "Level", "nine") == 0 && s_title_level == 9,
+        "binding accepted a value it cannot parse");
+
+  /* Engine keys: applied to g_config, refused when the engine refuses. */
+  g_config.turbo_speed = 0;
+  CHECK(ConfigSetKey(kPath, "General", "TurboSpeed", "4") == 1 && g_config.turbo_speed == 4,
+        "TurboSpeed not live: %d", g_config.turbo_speed);
+  CHECK(ConfigSetKey(kPath, "Graphics", "Fullscreen", "1") == 1 && g_config.fullscreen == 1,
+        "Fullscreen not live");
+  CHECK(ConfigGetKey(kPath, "Graphics", "Fullscreen", v, sizeof(v)) == 1 && !strcmp(v, "1"),
+        "live engine key read: %s", v);
+  g_config.fullscreen = 0;   /* changed by the host since: get follows it */
+  CHECK(ConfigGetKey(kPath, "Graphics", "Fullscreen", v, sizeof(v)) == 1 && !strcmp(v, "0"),
+        "get did not follow the live value: %s", v);
+  CHECK(ConfigSetKey(kPath, "General", "NoSuchEngineKey", "1") == 0, "unknown engine key taken");
+  CHECK(ConfigSetKey(kPath, "Graphics", "VSync", "sometimes") == 0, "bad engine value taken");
+  CHECK(ConfigSetKey(kPath, "KeyMap", "Pause", "P") == 0, "[KeyMap] taken");
+  CHECK(ConfigSetKey(kPath, "GamepadMap", "EnableGamepad1", "false") == 0, "[GamepadMap] taken");
+  CHECK(ConfigSetKey(kPath, "MyTitle", "a=b", "1") == 0, "key with = taken");
+  CHECK(ConfigSetKey(kPath, "MyTitle", "x", "1 # no") == 0, "value with # taken");
+  CHECK(ConfigSetKey(kPath, "MyTitle", "x", "two\nlines") == 0, "value with a newline taken");
+  CHECK(ConfigSetKey(kPath, "My]Title", "x", "1") == 0, "section with ] taken");
+  CHECK(ConfigSetKey(kPath, "MyTitle", " x", "1") == 0, "padded key taken");
+  CHECK(ConfigSetKey(kPath, "MyTitle", "x", NULL) == 0, "NULL value taken");
+
+  const char *out = read_file();
+  CHECK(out && strstr(out, "# keep me") && strstr(out, "# title comment") &&
+        strstr(out, "Autosave = 1"), "partial write dropped a line");
+  CHECK(out && strstr(out, "Flavour = lime") && !strstr(out, "mint"), "free key not replaced");
+  CHECK(out && strstr(out, "TurboSpeed = 4"), "TurboSpeed not written");
+  CHECK(out && strstr(out, "[Video]\nFrameBlend = 1"),
+        "partial write touched a legacy line only the full writer re-emits");
+  CHECK(out && strstr(out, "[Brand New]\nThing = 7"), "new section not appended");
+  CHECK(out && !strstr(out, "Fullscreen = 0") , "partial write wrote an engine key it was not given");
+
+  /* The host's own full write keeps them all, then a restart reads them. */
+  WriteConfigFile(kPath);
+  s_title_level = 0;
+  g_config.turbo_speed = 0;
+  ParseConfigFile(kPath);
+  CHECK(s_title_level == 9, "binding lost: %d", s_title_level);
+  CHECK(g_config.turbo_speed == 4, "TurboSpeed lost: %d", g_config.turbo_speed);
+  CHECK(ConfigGetKey(kPath, "MyTitle", "Flavour", v, sizeof(v)) == 1 && !strcmp(v, "lime"),
+        "free key lost: %s", v);
+  CHECK(ConfigGetKey(kPath, "MyTitle", "Jukebox", v, sizeof(v)) == 1 && !strcmp(v, "on"),
+        "new key lost: %s", v);
+  CHECK(ConfigGetKey(kPath, "Brand New", "Thing", v, sizeof(v)) == 1 && !strcmp(v, "7"),
+        "new section lost: %s", v);
+  CHECK(ConfigGetKey(kPath, "MyTitle", "Missing", v, sizeof(v)) == 0, "missing key found");
+  out = read_file();
+  CHECK(out && strstr(out, "# keep me") && strstr(out, "# title comment"),
+        "full write dropped a comment");
+  ConfigSetBindings(NULL, 0);
+}
+
 int main(void) {
   test_guid_preference_roundtrip();
   ConfigEnableInputActions(1);
@@ -449,6 +534,7 @@ int main(void) {
   /* Last: it flips the process-wide opt-in and never flips it back. */
   test_rewind_opt_in();
   test_state_menu_binding();
+  test_title_config_keys();
   remove(kPath);
   if (g_failures) {
     fprintf(stderr, "config round-trip: %d failure(s)\n", g_failures);

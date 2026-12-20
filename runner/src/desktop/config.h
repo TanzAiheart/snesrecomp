@@ -372,6 +372,20 @@ void ConfigEnableInputActions(int count);
 // launcher returns PLAY.
 void WriteConfigFile(const char *filename);
 
+/* One key, for a title (snesrecomp_desktop_config_set/get in host_main.h,
+ * docs/TITLE_UI_HOOKS.md). ConfigSetKey applies `value` to the live
+ * configuration as the parser would (a title binding first, then an engine
+ * key, which must be one the engine accepts), then merges that line alone
+ * into `filename`, keeping every other line. [KeyMap], [GamepadMap] and
+ * [Controller.<guid>] are refused. Returns 1 when written, 0 when refused
+ * (nothing changed), -1 when applied but the file could not be written.
+ * ConfigGetKey answers the live value of a key the writer owns or a binding,
+ * else the last value in `filename` then config.local.ini; 1 if found. */
+int ConfigSetKey(const char *filename, const char *section, const char *key,
+                 const char *value);
+int ConfigGetKey(const char *filename, const char *section, const char *key,
+                 char *out, size_t cap);
+
 /* Extra title settings use the shared parser/writer. Bindings and their data
  * remain alive for the process. A legacy codec for a core key must update its
  * core storage too; the writer retains the core key's canonical format.

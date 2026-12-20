@@ -505,6 +505,23 @@ void snesrecomp_desktop_request_clock_reset(void);
 int snesrecomp_desktop_set_turbo_speed(int multiplier);
 int snesrecomp_desktop_turbo_speed(void);
 
+/* A title's own config.ini keys, set and persisted at once through the
+ * engine's writer (comments and unknown lines kept), on the main thread.
+ * The key is applied to the live configuration first, as the parser would:
+ * a title binding (ConfigSetBindings) or an engine key ([General]
+ * TurboSpeed, [Graphics] ColorFilter, ...) takes effect now and stays what
+ * the host writes later; an engine key or value the engine does not accept
+ * is refused. [KeyMap], [GamepadMap] and [Controller.<guid>] are refused.
+ * Names may not hold '#', '[', ']' or line breaks (keys not '='), values not
+ * '#', line breaks or surrounding blanks. Returns 1 when written, 0 when
+ * refused (nothing changed), -1 when applied but config.ini could not be
+ * written. docs/TITLE_UI_HOOKS.md. */
+int snesrecomp_desktop_config_set(const char *section, const char *key, const char *value);
+/* The current value: live for a key the host writes or a title binding,
+ * else as config.ini (then config.local.ini) has it. Returns 1 if found,
+ * with `out` holding it (truncated to `cap`), 0 if not. */
+int snesrecomp_desktop_config_get(const char *section, const char *key, char *out, size_t cap);
+
 /* Map a pointer position in window coordinates (SDL mouse event x/y) onto
  * the logical field: 0..snesrecomp_desktop_frame_width()-1 by
  * 0..snesrecomp_desktop_frame_height()-1, widescreen columns included and

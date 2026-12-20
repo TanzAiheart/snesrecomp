@@ -160,6 +160,77 @@ Selection, in the order the host applies it (a later step wins):
 `SNESRECOMP_SCREEN=crt|composite|trinitron` selects a screen model the same
 way; it now takes effect in the desktop host too.
 
+## Title config keys
+
+```c
+#include "host_main.h"
+int snesrecomp_desktop_config_set(const char *section, const char *key, const char *value);
+int snesrecomp_desktop_config_get(const char *section, const char *key, char *out, size_t cap);
+```
+
+A title's own settings in the player's `config.ini` (the file the host
+parsed, `snesrecomp_desktop_config_path()`), set and persisted at once
+without the title editing the file. `config_set` merges that one line through
+the host's own writer: the key is replaced where it stands (or where it is
+commented out), a new key goes at the end of its section, a new section at
+the end of the file, and every other line, comment and unknown key is kept.
+Call both on the main thread.
+
+The value is applied to the live configuration first, the way the parser
+applies a line at start-up:
+
+- a key the title declared with `ConfigSetBindings` (config.h) is parsed
+  into its variable now, and the host's own write at exit writes that same
+  value; a value the binding cannot parse is refused;
+- an engine key (`[General] TurboSpeed`, `[Graphics] ColorFilter`,
+  `[Sound] Volume`, ...) goes into the host's `g_config` now, so the value the
+  host uses, the one it writes back at exit and the file agree. A key or
+  value the engine does not accept in its own sections (`[General]`,
+  `[Graphics]`, `[Sound]`, `[Features]`, `[Netplay]`, `[Controller]`,
+  `[Rewind]`, `[Diagnostics]`) is refused, so a title cannot put a key the
+  engine would reject at the next start (or a future engine key) there; keep
+  the title's own keys in its own section. Keys the host reads live
+  (TurboSpeed, the colour filter, which is re-applied) take effect at once;
+  the rest at the next start, as if the player had edited the file;
+- any other key in the title's own section is stored as given.
+
+`[KeyMap]`, `[GamepadMap]` and the launcher's `[Controller.<guid>]` profiles
+are refused: they are bindings, not one-key settings. Section and key names
+may not contain `#`, `[`, `]` or a line break (a key not `=`, nor start with
+`!`), and a value may not contain `#` (the parser starts a comment there), a
+line break, or leading or trailing blanks; those are refused rather than
+written in a form that would read back differently.
+
+`config_set` returns 1 when written, 0 when refused (nothing changed), and
+-1 when the value was applied but the file could not be written.
+`config_get` returns 1 with the value in `out` (truncated to `cap`): the live
+value for a key the host writes or a title binding, otherwise the last value
+in `config.ini`, then `config.local.ini` (the order the host parsed them, so
+a local override wins). It returns 0 for a key neither has. A key the title
+sets is written to `config.ini` only; one `config.local.ini` overrides still
+reads from there at the next start.
+
+A section that is neither the engine's nor declared with `ConfigSetBindings`
+still parses (the host ignores it) but prints `Invalid .ini section` once at
+start-up; declare the title's keys with bindings to have them parsed into
+variables and silence it.
+
+```c
+static int s_jukebox_volume = 80;
+static const SnesConfigBinding kBofBindings[] = {
+    {"BreathOfFire", "JukeboxVolume", SNES_CONFIG_INT, &s_jukebox_volume},
+};
+/* before the host parses config.ini: */ ConfigSetBindings(kBofBindings, 1);
+/* later, when the player changes it: */
+snesrecomp_desktop_config_set("BreathOfFire", "JukeboxVolume", "65");  /* live and saved */
+snesrecomp_desktop_config_set("General", "TurboSpeed", "3");           /* the host's own key */
+```
+
+The work is `ConfigSetKey` / `ConfigGetKey` in `desktop/config.c`;
+`tests/host/config_roundtrip_test.c` covers a free key, a binding, engine
+keys, the refusals, kept comments and lines, and both values surviving the
+host's full write and a restart.
+
 ## Modal panels
 
 ```c

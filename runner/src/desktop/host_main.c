@@ -4724,6 +4724,20 @@ static void ApplyColorFilterConfig(void) {
             snes_color_lut_vision_name(snes_color_lut_vision()),
             snes_color_lut_vision_strength());
 }
+/* Title config keys (docs/TITLE_UI_HOOKS.md): config.c does the work on the
+ * file the host parsed; the host re-applies the engine keys whose live
+ * effect is not read straight from g_config. */
+int snesrecomp_desktop_config_set(const char *section, const char *key, const char *value) {
+  const int r = ConfigSetKey(snesrecomp_desktop_config_path(), section, key, value);
+  if (r != 0 && StringEqualsNoCase(section, "Graphics") &&
+      (StringEqualsNoCase(key, "ColorFilter") || StringEqualsNoCase(key, "ColorFilterStrength")))
+    ApplyColorFilterConfig();
+  return r;
+}
+int snesrecomp_desktop_config_get(const char *section, const char *key, char *out, size_t cap) {
+  return ConfigGetKey(snesrecomp_desktop_config_path(), section, key, out, cap);
+}
+
 /* The row's index is the SnesVisionKind itself, every kind listed (the
  * three daltonizing filters, then the three simulations), so a *-sim chosen
  * in config.ini, by the launcher or SNESRECOMP_COLOR_FILTER shows as itself
