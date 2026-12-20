@@ -178,7 +178,7 @@ echo "=== Smooth motion record and transformed render ==="
     -DSNESRECOMP_REVERSE_DEBUG=0 \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/ppu/ppu_motion_test.c" "$ROOT/runner/src/snes_motion.c" \
-    "$ROOT/runner/src/render_workers.c" \
+    "$ROOT/runner/src/render_workers.c" "$ROOT/runner/src/snes/ws_shadow.c" \
     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c" \
     "$ROOT/runner/src/snes/ppu_legacy.c" \
     -lpthread -lm -o "$OUT/ppu_motion_test"

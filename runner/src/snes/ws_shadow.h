@@ -211,6 +211,31 @@ uint16_t WsShadowTile(int layer, int screenX, uint32_t wrappedY,
                       uint16_t realTile);
 bool WsShadowLayerActive(int layer);
 
+/* Parallel detached draws (smooth motion, snes_motion.c). Between Begin and
+ * End, threads bound with BindThread may call WsShadowTile concurrently for
+ * detached lines; nothing else may touch the shadow (no frame, no VRAM
+ * write, no registration, no live line). Results are the same entries the
+ * calling thread would get drawing those lines one after another:
+ *  - the title's provider is asked at most once per world tile per bound
+ *    thread, under a lock (so never concurrently, but possibly from a worker
+ *    thread): a provider must answer from state that does not change during
+ *    the draw, as it already must for a draw that repeats a tile;
+ *  - exact provider tiles are entered in the tile history at End, in place
+ *    of during the draw; until then a bound thread reads each such cell as
+ *    the value that entry would have given it, so the history ends up as it
+ *    would have;
+ *  - margin statistics are kept per thread and added at End;
+ *  - the periodic fold's per-row period cache is per thread, seeded from the
+ *    shared one, and not written back (it only caches what the map shows).
+ * Begin returns false, and the caller must draw on its own thread as
+ * before, when the margin audit is on or a layer uses a VRAM margin filter
+ * (a title callback without the provider's contract). slots is the number of
+ * threads that will bind, each with its own index below it (at most 32). */
+bool WsShadowSessionBegin(unsigned slots);
+void WsShadowSessionBindThread(unsigned slot);
+void WsShadowSessionUnbindThread(void);
+void WsShadowSessionEnd(void);
+
 /* Latched world/scroll origins for margin pixel-phase (must match tile keys). */
 uint32_t WsShadowWorldX(int layer);
 uint32_t WsShadowWorldY(int layer);

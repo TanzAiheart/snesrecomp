@@ -9,6 +9,9 @@
  *    the live field at the floor()ed scroll for that phase; equal phases are
  *    drawn once;
  *  - history: latest / previous / drop, and that the live PPU is untouched;
+ *  - a widescreen field whose BG1 sides come from a WS shadow provider, drawn
+ *    on the render workers (a WS shadow session) and on the calling thread,
+ *    at k = 1, 2 and 4: the same pixels, tile history and margin statistics;
  *  - E5, in mode 1 (span renderer), mode 4 (compatibility renderer) and
  *    mode 7 EXTBG (native mode 7 line), with fixed-colour add, subtract and
  *    half math: whole brightness and COLDATA levels through the levels hook
@@ -23,21 +26,13 @@
 
 #include "snes/ppu.h"
 #include "snes/snes.h"
+#include "snes/ws_shadow.h"
 #include "snes_motion.h"
 
 Snes *g_snes;
 int snes_frame_counter;
 unsigned char g_snesrecomp_last_hdmaen;
 
-uint16_t WsShadowTile(int layer, int screen_x, uint32_t wrapped_y, uint16_t h, uint16_t m, uint16_t real_tile) {
-  (void)layer; (void)screen_x; (void)wrapped_y; (void)h; (void)m;
-  return real_tile;
-}
-bool WsShadowLayerActive(int layer) { (void)layer; return false; }
-uint32_t WsShadowWorldX(int layer) { (void)layer; return 0; }
-uint32_t WsShadowPresentWorldY(int layer, int screen_x) { (void)layer; (void)screen_x; return 0; }
-uint32_t WsShadowScrollY(int layer) { (void)layer; return 0; }
-void WsShadowOnVramWrite(uint16_t word_adr, uint16_t value) { (void)word_adr; (void)value; }
 
 static int failures;
 static void check(bool condition, const char *message) {
@@ -152,6 +147,122 @@ static bool rounded_mean(const uint8_t *mid, const uint8_t *lo, const uint8_t *h
 }
 
 static void draw_field(Ppu *ppu, uint8_t *pixels, const struct Field *f);
+
+/* WS shadow session. A provider with every kind of answer: exact tiles (some
+ * with another palette), margin overrides, and misses (then history or the
+ * blank tile). Called under the session lock, so the count is safe. */
+enum { kWsExtra = 64, kWsW = kW + 2 * kWsExtra, kWsPitch = kWsW * 4 };
+enum { kWsTx0 = 80, kWsTx1 = 220, kWsTy0 = 40, kWsTy1 = 110 };
+static unsigned g_ws_provider_calls;
+static WsShadowSource ws_provider(void *context, uint32_t tx, uint32_t ty, uint16_t *entry) {
+  (void)context;
+  ++g_ws_provider_calls;
+  switch ((tx * 7 + ty * 3) % 6) {
+  case 0: *entry = (uint16_t)((tx + ty) % 16); return kWsShadowExact;
+  case 1: *entry = (uint16_t)((tx * 3 % 16) | 0x0400); return kWsShadowExact;
+  case 2: *entry = 9; return kWsShadowMarginOverride;
+  case 3: return kWsShadowMiss;
+  case 4: *entry = (uint16_t)(ty % 16 | 0x4000); return kWsShadowExact;  /* h-flip */
+  default: return kWsShadowMiss;
+  }
+}
+
+/* A widescreen field with the scroll split of draw_field, BG1's sides from
+ * the provider. Resets the shadow first, so every call starts alike. */
+static const SnesMotionRecord *record_ws_field(Ppu *ppu, uint8_t *pixels, uint32_t frame) {
+  WsShadowReset();
+  setup_scene(ppu);
+  PpuSetExtraSpace(ppu, kWsExtra);
+  ppu->hScroll[0] = 5;
+  ppu->vScroll[0] = 3;
+  WsShadowSetWorld(0, 1000, 500);
+  WsShadowSetScroll(0, 5, 3);
+  WsShadowSetWorldProvider(0, ws_provider, NULL, false);
+  WsShadowSetBlankTile(0, 2);
+  WsShadowFrame(ppu);
+  SnesMotionBeginField(frame);
+  memset(pixels, 0xcd, (size_t)kWsPitch * kH);
+  PpuBeginDrawing(ppu, pixels, kWsPitch, 0);
+  ppu_runLine(ppu, 0);
+  for (int line = 1; line <= kH; ++line) {
+    ppu->hScroll[0] = (uint16_t)(5 + line / 16);
+    ppu->vScroll[0] = 3;
+    ppu_runLine(ppu, line);
+  }
+  return SnesMotionEndField();
+}
+
+typedef struct WsOutcome {
+  WsShadowMarginStat stats;   /* added by the render */
+  uint8_t cell[kWsTy1 - kWsTy0][kWsTx1 - kWsTx0];
+  uint16_t entry[kWsTy1 - kWsTy0][kWsTx1 - kWsTx0];
+} WsOutcome;
+
+static bool ws_render(Ppu *live, uint8_t *field, unsigned k, bool serial, uint8_t *out,
+    WsOutcome *o, SnesMotionRenderStats *stats) {
+  const SnesMotionRecord *record = record_ws_field(live, field, 200 + k);
+  if (!record || record->refused || !record->ws_shadow || record->width != kWsW) return false;
+  WsShadowMarginStat a, b;
+  WsShadowGetMarginStats(0, &a);
+  const SnesMotionTransform t = {move_line, NULL, NULL};
+  g_dx_numerator = 25; g_dx_denominator = 3;  /* 8 1/3 px: new side columns */
+  SnesMotionSetSerial(serial);
+  memset(out, 0x55, (size_t)kWsPitch * k * kH * k);
+  const bool ok = SnesMotionRender(record, k, &t, NULL, out, (size_t)kWsPitch * k, stats);
+  SnesMotionSetSerial(false);
+  WsShadowGetMarginStats(0, &b);
+  memset(o, 0, sizeof(*o));
+  o->stats.westHit = b.westHit - a.westHit; o->stats.westMiss = b.westMiss - a.westMiss;
+  o->stats.eastHit = b.eastHit - a.eastHit; o->stats.eastMiss = b.eastMiss - a.eastMiss;
+  o->stats.westBlank = b.westBlank - a.westBlank; o->stats.eastBlank = b.eastBlank - a.eastBlank;
+  o->stats.westFold = b.westFold - a.westFold; o->stats.eastFold = b.eastFold - a.eastFold;
+  o->stats.westRawFallback = b.westRawFallback - a.westRawFallback;
+  o->stats.eastRawFallback = b.eastRawFallback - a.eastRawFallback;
+  for (unsigned ty = kWsTy0; ty < kWsTy1; ++ty)
+    for (unsigned tx = kWsTx0; tx < kWsTx1; ++tx)
+      o->cell[ty - kWsTy0][tx - kWsTx0] =
+          (uint8_t)WsShadowDebugCell(0, tx, ty, &o->entry[ty - kWsTy0][tx - kWsTx0]);
+  return ok;
+}
+
+static void check_ws_session(Ppu *live) {
+  uint8_t *field = malloc((size_t)kWsPitch * kH);
+  uint8_t *a = malloc((size_t)kWsPitch * kH * 16), *b = malloc((size_t)kWsPitch * kH * 16);
+  WsOutcome *oa = malloc(sizeof(WsOutcome)), *ob = malloc(sizeof(WsOutcome));
+  if (!field || !a || !b || !oa || !ob) { check(false, "ws session: memory"); return; }
+  char message[160];
+  /* The record of an ordinary field draws through the session too: the
+   * identity against the live widescreen field. */
+  const SnesMotionRecord *record = record_ws_field(live, field, 199);
+  check(record && !record->refused && record->ws_shadow, "ws session: a WS shadow field is recorded");
+  SnesMotionRenderStats stats;
+  check(record && SnesMotionRender(record, 1, NULL, NULL, a, kWsPitch, &stats) &&
+        same_rows(a, kWsPitch, field, kWsPitch, kWsW, kH),
+        "ws session: identity k=1 is byte-identical to the live widescreen field");
+  unsigned parallel = 0;
+  for (unsigned k = 1; k <= 4; k *= 2) {
+    g_ws_provider_calls = 0;
+    const bool ok_a = ws_render(live, field, k, false, a, oa, &stats);
+    if (stats.participants > 1) ++parallel;
+    const unsigned calls = g_ws_provider_calls;
+    const bool ok_b = ws_render(live, field, k, true, b, ob, &stats);
+    snprintf(message, sizeof(message), "ws session k=%u: both renders succeed", k);
+    check(ok_a && ok_b, message);
+    snprintf(message, sizeof(message), "ws session k=%u: workers and calling thread draw the same pixels", k);
+    check(!memcmp(a, b, (size_t)kWsPitch * k * kH * k), message);
+    snprintf(message, sizeof(message), "ws session k=%u: the same tile history", k);
+    check(!memcmp(oa->cell, ob->cell, sizeof(oa->cell)) && !memcmp(oa->entry, ob->entry, sizeof(oa->entry)), message);
+    snprintf(message, sizeof(message), "ws session k=%u: the same margin statistics", k);
+    check(!memcmp(&oa->stats, &ob->stats, sizeof(oa->stats)) &&
+          oa->stats.westHit + oa->stats.eastHit > 0 && oa->stats.westBlank + oa->stats.eastBlank > 0, message);
+    snprintf(message, sizeof(message), "ws session k=%u: the provider is asked", k);
+    check(calls > 0, message);
+  }
+  if (!parallel) printf("ppu_motion_test: no render workers here; the ws session was not exercised\n");
+  WsShadowReset();
+  PpuSetExtraSpace(live, 0);
+  free(field); free(a); free(b); free(oa); free(ob);
+}
 
 /* E5 for one scene variant: the record is drawn at full brightness and
  * fixed colour (10, 20, 5); live fields are drawn at the values asked for. */
@@ -384,6 +495,8 @@ int main(void) {
     g_lv_brightness = -1;
     free(lo); free(hi);
   }
+
+  check_ws_session(live);
 
   /* Disarmed: no observer, no record. */
   SnesMotionSetEnabled(false, 0);

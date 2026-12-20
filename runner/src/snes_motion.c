@@ -3,6 +3,7 @@
  * here writes guest memory, the live PPU, snapshots or digests. */
 #include "snes_motion.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -374,10 +375,14 @@ static bool SamePlan(const MotionPlan *a, const MotionPlan *b) {
       !memcmp(a->high_oam, b->high_oam, sizeof(*a->high_oam) * a->oam_images);
 }
 
-/* One phase on a private PPU: the captured host state, then each line's
- * effective registers and images, drawn with the ordinary line renderer. */
+/* Lines [y0, y1) of one phase on a private PPU: the captured host state,
+ * then each line's effective registers and images, drawn with the ordinary
+ * line renderer. A line depends only on that state and its own images (the
+ * mosaic and brightness tables are caches the line rebuilds), so a band of
+ * lines drawn from the captured state is the same as those lines drawn after
+ * the ones above them. */
 static void RenderPlan(Ppu *p, const SnesMotionRecord *record, const MotionPlan *plan,
-    uint8_t *pixels, size_t pitch) {
+    uint8_t *pixels, size_t pitch, unsigned y0, unsigned y1) {
   memcpy(p, record->priv->prefix, MOTION_PREFIX_BYTES);
   p->renderBuffer = pixels;
   p->renderPitch = (uint32_t)pitch;
@@ -391,13 +396,13 @@ static void RenderPlan(Ppu *p, const SnesMotionRecord *record, const MotionPlan 
   p->widescreenLineEnhancer = NULL;
   p->widescreenLineEnhancerContext = NULL;
   memset(p->overlayRenderBuffer, 0, sizeof(p->overlayRenderBuffer));
-  for (unsigned y = 0; y < (unsigned)record->height; ++y)
+  for (unsigned y = y0; y < y1; ++y)
     memset(pixels + y * pitch, 0, (size_t)record->width * 4);
   /* No line 0: the replay that drew the field starts at line 1 from the
    * state the prefix holds (mosaic table, field parity, sprite history). */
   const uint16_t *palette = NULL;
   unsigned oam = ~0u;
-  for (unsigned y = 0; y < kSnesMotionLines; ++y) {
+  for (unsigned y = y0; y < y1; ++y) {
     memcpy(p, &plan->regs[y], sizeof(plan->regs[y]));
     p->fineBrightness = plan->fine[y][0];
     memcpy(p->fineFixed, &plan->fine[y][1], sizeof(p->fineFixed));
@@ -423,19 +428,35 @@ typedef struct RenderJob {
   size_t direct_pitch;
   uint8_t *out;
   size_t pitch;
+  unsigned bands;  /* tasks per distinct phase: bands of lines */
+  bool session;    /* WS shadow session: bind each participant */
   bool used_slot[SNES_RENDER_WORKERS_MAX];
 } RenderJob;
 
+/* Task i: band i % bands of distinct phase i / bands. */
 static void RenderRange(void *context, size_t begin, size_t end, unsigned slot) {
   RenderJob *job = context;
   job->used_slot[slot] = true;
+  bool ws_was = false;
+  if (job->session) {
+    ws_was = PpuDetachedWsShadow();
+    PpuSetDetachedWsShadow(true);
+    WsShadowSessionBindThread(slot);
+  }
+  const unsigned lines = (unsigned)job->record->height;
   for (size_t i = begin; i < end; ++i) {
-    const unsigned phase = job->distinct[i];
+    const unsigned phase = job->distinct[i / job->bands], band = (unsigned)(i % job->bands);
+    const unsigned y0 = band * lines / job->bands, y1 = (band + 1) * lines / job->bands;
     if (job->direct)
-      RenderPlan(g_motion.work[slot], job->record, g_motion.plans[phase], job->direct, job->direct_pitch);
+      RenderPlan(g_motion.work[slot], job->record, g_motion.plans[phase], job->direct,
+                 job->direct_pitch, y0, y1);
     else
       RenderPlan(g_motion.work[slot], job->record, g_motion.plans[phase],
-                 g_motion.phase_pixels[phase], (size_t)job->record->width * 4);
+                 g_motion.phase_pixels[phase], (size_t)job->record->width * 4, y0, y1);
+  }
+  if (job->session) {
+    WsShadowSessionUnbindThread();
+    PpuSetDetachedWsShadow(ws_was);
   }
 }
 
@@ -470,16 +491,42 @@ static bool EnsureWorkers(unsigned count) {
   return true;
 }
 
-bool SnesMotionRender(const SnesMotionRecord *record, unsigned k,
+/* SNESRECOMP_MOTION_SERIAL=1: draw every motion render on the calling thread,
+ * one whole phase after another, with WS shadow records through the shared
+ * shadow as before sessions existed (the reference for MOTION_COMPARE). */
+static int g_force_serial = -1;
+static bool MotionForceSerial(void) {
+  if (g_force_serial < 0) {
+    const char *v = getenv("SNESRECOMP_MOTION_SERIAL");
+    g_force_serial = v && v[0] && v[0] != '0';
+  }
+  return g_force_serial != 0;
+}
+
+void SnesMotionSetSerial(bool serial) { g_force_serial = serial; }
+
+/* SNESRECOMP_MOTION_COMPARE=1: draw every motion render a second time the
+ * serial way (MOTION_SERIAL) and compare the two byte for byte; the profile
+ * counts them and the first differences are printed. Diagnostics only. */
+static bool MotionCompare(void) {
+  static int compare = -1;
+  if (compare < 0) {
+    const char *v = getenv("SNESRECOMP_MOTION_COMPARE");
+    compare = v && v[0] && v[0] != '0';
+  }
+  return compare != 0;
+}
+
+static bool RenderImpl(const SnesMotionRecord *record, unsigned k,
     const SnesMotionTransform *transform, void *context,
-    uint8_t *out, size_t pitch, SnesMotionRenderStats *stats) {
+    uint8_t *out, size_t pitch, SnesMotionRenderStats *stats, bool force_serial, bool account) {
   if (stats) memset(stats, 0, sizeof(*stats));
   if (!record || record->refused || !record->priv || k < 1 || k > kSnesMotionMaxScale ||
       !out || record->width <= 0 || pitch < (size_t)record->width * k * 4)
     return false;
   /* The WS shadow holds the latest field's world placement and provider. */
-  const bool serial = record->ws_shadow;
-  if (serial && record != SnesMotionLatest()) return false;
+  const bool ws = record->ws_shadow;
+  if (ws && record != SnesMotionLatest()) return false;
   const double t0 = MotionNowMs();
   const unsigned phases = k * k, oam_images = OamSegments(record);
   RenderJob job;
@@ -512,30 +559,51 @@ bool SnesMotionRender(const SnesMotionRecord *record, unsigned k,
       }
     }
   }
-  if (!serial && distinct > 1 && !g_motion.pool_tried) {
+  if (!force_serial && !g_motion.pool_tried) {
     g_motion.pool_tried = true;
     g_motion.pool = SnesRenderWorkersCreate(0);
   }
-  SnesRenderWorkers *pool = serial ? NULL : g_motion.pool;
-  const unsigned participants = pool ? SnesRenderWorkersCount(pool) : 1;
+  SnesRenderWorkers *pool = force_serial ? NULL : g_motion.pool;
+  unsigned participants = pool ? SnesRenderWorkersCount(pool) : 1;
   if (!EnsureWorkers(participants)) return false;
+  /* About two tasks per participant: whole phases when there are enough of
+   * them, otherwise each phase in bands of lines (k = 1 is one phase). */
+  job.bands = 1;
+  if (participants > 1) {
+    job.bands = (2 * participants + distinct - 1) / distinct;
+    if (job.bands > 8) job.bands = 8;
+  }
+  /* A WS shadow record draws on the workers only inside a session; without
+   * one (refused, or no workers) it draws on this thread through the shared
+   * shadow, one phase after another. */
+  bool ws_serial = false;
+  if (ws) {
+    job.session = participants > 1 && WsShadowSessionBegin(participants);
+    if (!job.session) {
+      ws_serial = true;
+      pool = NULL;
+      participants = 1;
+      job.bands = 1;
+    }
+  }
   const double t1 = MotionNowMs();
   bool ok;
-  if (serial) {
+  if (ws_serial) {
     const bool was = PpuDetachedWsShadow();
     PpuSetDetachedWsShadow(true);
     RenderRange(&job, 0, distinct, 0);
     PpuSetDetachedWsShadow(was);
     ok = true;
   } else {
-    ok = SnesRenderWorkersRun(pool, distinct, 1, RenderRange, &job);
+    ok = SnesRenderWorkersRun(pool, (size_t)distinct * job.bands, 1, RenderRange, &job);
   }
+  if (job.session) WsShadowSessionEnd();
   const double t2 = MotionNowMs();
   if (ok && k > 1) {
     job.out = out;
     job.pitch = pitch;
     const size_t rows = (size_t)record->height * k;
-    ok = SnesRenderWorkersRun(serial ? NULL : pool, rows, 32, GatherRange, &job);
+    ok = SnesRenderWorkersRun(pool, rows, 32, GatherRange, &job);
   }
   const double t3 = MotionNowMs();
   unsigned used = 0;
@@ -544,16 +612,53 @@ bool SnesMotionRender(const SnesMotionRecord *record, unsigned k,
     stats->phases = phases;
     stats->renders = distinct;
     stats->participants = used;
+    stats->bands = job.bands;
     stats->plan_ms = t1 - t0;
     stats->render_ms = t2 - t1;
     stats->gather_ms = t3 - t2;
   }
-  const double ms = t3 - t0;
-  g_motion.profile.render_ms += ms;
-  if (ms > g_motion.profile.render_max_ms) g_motion.profile.render_max_ms = ms;
-  ++g_motion.profile.render_count;
-  g_motion.profile.render_phases += phases;
-  g_motion.profile.render_draws += distinct;
+  if (account) {
+    const double ms = t3 - t0;
+    g_motion.profile.render_ms += ms;
+    if (ms > g_motion.profile.render_max_ms) g_motion.profile.render_max_ms = ms;
+    ++g_motion.profile.render_count;
+    g_motion.profile.render_phases += phases;
+    g_motion.profile.render_draws += distinct;
+    if (job.session) ++g_motion.profile.render_ws_parallel;
+    if (ws_serial) ++g_motion.profile.render_ws_serial;
+  }
+  return ok;
+}
+
+bool SnesMotionRender(const SnesMotionRecord *record, unsigned k,
+    const SnesMotionTransform *transform, void *context,
+    uint8_t *out, size_t pitch, SnesMotionRenderStats *stats) {
+  const bool force_serial = MotionForceSerial();
+  const bool ok = RenderImpl(record, k, transform, context, out, pitch, stats, force_serial, true);
+  if (!ok || force_serial || !MotionCompare()) return ok;
+  static uint8_t *reference;
+  static size_t reference_bytes;
+  const size_t row = (size_t)record->width * k * 4, rows = (size_t)record->height * k;
+  if (row * rows > reference_bytes) {
+    free(reference);
+    reference = malloc(row * rows);
+    reference_bytes = reference ? row * rows : 0;
+    if (!reference) return ok;
+  }
+  if (!RenderImpl(record, k, transform, context, reference, row, NULL, true, false)) return ok;
+  ++g_motion.profile.compare_count;
+  for (size_t y = 0; y < rows; ++y) {
+    if (!memcmp(out + y * pitch, reference + y * row, row)) continue;
+    if (++g_motion.profile.compare_different <= 8) {
+      const uint32_t *a = (const uint32_t *)(out + y * pitch), *b = (const uint32_t *)(reference + y * row);
+      size_t x = 0;
+      while (a[x] == b[x]) ++x;
+      fprintf(stderr, "[motion_compare] frame %u k %u differs: first at row %zu column %zu "
+              "(parallel %08x, serial %08x), ws_shadow %d\n",
+              record->frame, k, y, x, a[x], b[x], record->ws_shadow);
+    }
+    break;
+  }
   return ok;
 }
 

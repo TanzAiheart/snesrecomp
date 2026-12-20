@@ -161,6 +161,7 @@ typedef struct SnesMotionRenderStats {
   unsigned phases;        /* k * k */
   unsigned renders;       /* distinct phases actually drawn */
   unsigned participants;  /* threads that drew them */
+  unsigned bands;         /* line bands each phase was split into */
   double plan_ms, render_ms, gather_ms;
 } SnesMotionRenderStats;
 
@@ -171,14 +172,26 @@ typedef struct SnesMotionRenderStats {
  * once. Returns false, leaving out untouched, for a refused record, a bad k
  * or out of memory.
  *
+ * Phases, and bands of lines within a phase, are drawn on the shared render
+ * workers; the call returns when all are done.
+ *
  * A record whose side tiles come from the global WS shadow (ws_shadow) can
  * only be drawn while it is still the latest record (the shadow describes
- * that field) and is then drawn on the calling thread; an older one is
- * refused. The shadow's provider is asked for the side tiles at the
- * transformed scroll, so a shifted camera shows a consistent side picture. */
+ * that field); an older one is refused. The shadow's provider is asked for
+ * the side tiles at the transformed scroll, so a shifted camera shows a
+ * consistent side picture. Such a record is drawn on the workers too, inside
+ * a WS shadow session (ws_shadow.h): the provider is then asked at most once
+ * per world tile per worker, under a lock, possibly on a worker thread. A
+ * session the shadow refuses (margin audit, VRAM margin filter) draws it on
+ * the calling thread, one phase after another. */
 bool SnesMotionRender(const SnesMotionRecord *record, unsigned k,
     const SnesMotionTransform *transform, void *context,
     uint8_t *out, size_t pitch, SnesMotionRenderStats *stats);
+
+/* Diagnostics and tests: draw every render on the calling thread, one whole
+ * phase after another, WS shadow records through the shared shadow, as
+ * SNESRECOMP_MOTION_SERIAL=1 does. The output is the same either way. */
+void SnesMotionSetSerial(bool serial);
 
 /* Opt-in diagnostics (SNESRECOMP_HOST_PROFILE): wall-time totals of the
  * recorder (per field) and of SnesMotionRender (per call). */
@@ -186,6 +199,11 @@ typedef struct SnesMotionProfile {
   unsigned record_count, render_count, render_phases, render_draws;
   double record_ms, record_max_ms, render_ms, render_max_ms;
   uint64_t vram_copies, line_count;
+  /* Renders of WS shadow records: in a session on the workers, and on the
+   * calling thread. */
+  unsigned render_ws_parallel, render_ws_serial;
+  /* SNESRECOMP_MOTION_COMPARE=1: renders also drawn serially and compared. */
+  unsigned compare_count, compare_different;
 } SnesMotionProfile;
 void SnesMotionGetProfile(SnesMotionProfile *out);
 

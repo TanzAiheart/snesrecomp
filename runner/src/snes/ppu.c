@@ -76,8 +76,13 @@ static _Thread_local unsigned s_detached_line_depth;
 #endif
 /* Detached lines normally skip the global WS shadow; a title that draws extra
  * rows of its own field from a detached copy (FFMQ's zoomed-out view) turns
- * it on around those lines (PpuSetDetachedWsShadow). Host thread only. */
-static bool s_detached_ws_shadow;
+ * it on around those lines (PpuSetDetachedWsShadow). Per thread: smooth
+ * motion turns it on for its render workers inside a WS shadow session. */
+#ifdef _MSC_VER
+static __declspec(thread) bool s_detached_ws_shadow;
+#else
+static _Thread_local bool s_detached_ws_shadow;
+#endif
 /* Host-only live-picture observer (PpuSetPictureLineObserver). */
 static PpuPictureLineObserver *s_picture_observer;
 static void *s_picture_observer_context;

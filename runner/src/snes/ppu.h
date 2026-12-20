@@ -645,7 +645,8 @@ void ppu_drawInspectionLine(Ppu* ppu, int line, bool pixels);
  * Invalid lines, NULL and the live machine's Ppu are ignored. This is picture
  * drawing only: it does not replay register writes or advance the console. */
 void PpuDrawDetachedLine(Ppu *ppu, int line);
-/* Let detached lines use the global WS shadow (world-keyed BG tiles) too. */
+/* Let detached lines use the global WS shadow (world-keyed BG tiles) too.
+ * Per calling thread; off on every thread until set. */
 void PpuSetDetachedWsShadow(bool on);
 bool PpuDetachedWsShadow(void);
 

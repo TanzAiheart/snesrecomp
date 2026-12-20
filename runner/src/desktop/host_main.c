@@ -2382,6 +2382,12 @@ static void MotionReport(bool profile) {
         "max_ms=%.3f phases=%u draws=%u%s", m.render_count, m.render_ms,
         m.render_count ? m.render_ms / m.render_count : 0, m.render_max_ms, m.render_phases,
         m.render_draws, g_motion_bench_k ? (g_motion_bench_diagonal ? " bench=diagonal" : " bench=horizontal") : "");
+    if (m.render_ws_parallel || m.render_ws_serial)
+      host_report_breadcrumb("video profile: stage=motion-render-ws parallel=%u serial=%u",
+          m.render_ws_parallel, m.render_ws_serial);
+    if (m.compare_count)
+      host_report_breadcrumb("video profile: stage=motion-compare renders=%u different=%u",
+          m.compare_count, m.compare_different);
   }
 }
 

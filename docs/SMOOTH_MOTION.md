@@ -319,7 +319,13 @@ steps, and the k phases together place the layer at 1/k-pixel precision.
 Phases whose rewritten registers and OAM come out identical are drawn once,
 so a uniform move costs at most 2 draws per axis, not k. Distinct phases are
 drawn in parallel on the shared render workers (`render_workers.h`), one
-private `Ppu` per worker; the call returns when all are done.
+private `Ppu` per worker; the call returns when all are done. With fewer
+distinct phases than about twice the workers (k = 1 is always one), each
+phase is split into bands of lines, up to 8, so a single picture is drawn by
+every worker too. A band starts from the record's captured host state: a
+line depends only on that state and its own register image, CGRAM, OAM and
+VRAM (the mosaic and brightness tables are caches each line rebuilds), so the
+bands are byte-identical to the lines drawn in order.
 
 The transform can rewrite anything in the register image: BG H/VOFS, the
 Mode 7 matrix, centre and scroll, INIDISP, COLDATA, window edges. With no
@@ -329,10 +335,32 @@ captured: that is the identity gate below.
 **Widescreen.** Records keep the widescreen side budget they were drawn
 with, so margins render as they did. Side tiles that come from the global
 WS shadow (world-keyed tiles a title's provider supplies) are asked for again
-at the transformed scroll, so a shifted camera shows consistent sides; that
-state is global and not thread-safe, so such a record is drawn on the calling
-thread, one phase after another, and only while it is still the newest
-record. An older `ws_shadow` record is refused. A widescreen line enhancer, a
+at the transformed scroll, so a shifted camera shows consistent sides. The
+shadow describes the newest field, so such a record is drawn only while it is
+still the newest record; an older `ws_shadow` record is refused.
+
+Such a record is drawn on the workers inside a *WS shadow session*
+(`WsShadowSessionBegin` in `ws_shadow.h`), which gives every worker the
+entries the calling thread would have got drawing the lines in order, while
+nothing shared is written during the draw:
+
+- the title's provider is asked at most once per world tile per worker, under
+  a lock (never concurrently, but possibly on a worker thread). A provider
+  must answer from state that does not change during the draw, as it already
+  had to for a draw that asks for one tile on several lines;
+- exact provider tiles go into the shadow's tile history when the draw ends
+  rather than while it runs; until then a worker reads such a cell as the
+  value that entry gives it, so the draw and the history come out as before;
+- margin statistics are counted per worker and added at the end;
+- the periodic fold's per-row period cache is per worker, seeded from the
+  shared one and not written back. It only caches what the live map shows, so
+  it can matter only if the map changed in VRAM after the field read it.
+
+The shadow refuses a session while its margin audit is on or a layer uses a
+VRAM margin filter (a title callback without the provider's contract); the
+record is then drawn on the calling thread, one phase after another, as
+before. The motion render turns the detached-line WS shadow switch
+(`PpuSetDetachedWsShadow`, now per thread) on for its own workers only. A widescreen line enhancer, a
 title's post-process of the live field (Breath of Fire's battle-side blur)
 and HD Mode 7 are not part of the record; a title that wants them on an
 in-between applies them to the output itself.
@@ -418,6 +446,14 @@ A title that shows HD Mode 7 during a fade keeps whole levels there.
   channel of the half step is the rounded mean of the two integer pictures.
   `half_brightness` and `half_fixed` are `[channels where the two integer
   pictures differ, of those exactly the mean, not]`.
+- `SNESRECOMP_MOTION_SERIAL=1` draws every motion render on the calling
+  thread, one whole phase after another, WS shadow records through the shared
+  shadow (the way before sessions and line bands). `SNESRECOMP_MOTION_COMPARE=1`
+  draws every render a second time that way and compares the two byte for
+  byte; with `SNESRECOMP_HOST_PROFILE=1` the exit report adds
+  `stage=motion-compare renders=.. different=..` and `stage=motion-render-ws
+  parallel=.. serial=..` (WS shadow records drawn in a session, and on the
+  calling thread).
 - `SNESRECOMP_MOTION_BENCH=<k>[d]` records every shown field and draws it again
   at scale k with a synthetic move (BG1-3 by 1/4, 1/2 and 3/4 px, sprites by
   5/8 px; `d` moves both axes), for its cost.
@@ -463,8 +499,9 @@ Without recording, the whole raster capture of a Breath of Fire field is
 The bench moves three layers by different amounts, so its diagonal case
 draws every phase; a camera pan that moves all layers alike needs 4 draws at
 any k. A 240 Hz present has 4.2 ms. On the 4:3 field every case fits with
-the workers; a widescreen record with WS shadow sides is drawn serially and
-fits only at k <= 2 for a one-axis move, and not at k = 4 diagonal.
+the workers; a widescreen record with WS shadow sides was then drawn serially
+and fitted only at k <= 2 for a one-axis move, and not at k = 4 diagonal (see
+the parallel WS shadow results below).
 
 **Probe.** A scratch copy of the pacing test's port (not committed) opts in,
 decouples presentation at 240 Hz and interpolates BG1's scroll between the
@@ -523,6 +560,61 @@ fractional brightness cost 0.25 to 0.37 ms median at 4:3 and 0.37 to 0.87 ms
 at 16:9 (p95 0.5 / 3.7 ms), in line with the plain k = 1 renders above: the table is rebuilt
 per line instead of per change, 32 entries.
 
+### Parallel WS shadow renders and line bands, 2026-12-19
+
+Release build (clang, Windows), headless, unpaced, 3,000 frames per run,
+Breath of Fire (`bof-wt/m10` tree) against the engine before this change
+(02634cf9) and after. 4:3 is `BOF_WS=0`; 16:9 and 32:9 are `BOF_WS=1` with
+`BOF_WS_ASPECT`. Sources: the boot and name entry, and five save states
+(towns, field, battles) with scripted walking.
+
+**Same output.** `SNESRECOMP_MOTION_GATE=1` and `=2` at 4:3, 16:9 and 32:9
+from each of the six sources: 54,000 fields, every one identical to the live
+field, identical through the levels hook, and every half step the exact
+rounded mean. `SNESRECOMP_MOTION_COMPARE=1` with the bench at k = 1, 2, 4, 2d
+and 4d, at 16:9 and 32:9, from the boot and three save states: 120,000
+renders (about 68,000 of them WS shadow records, every one drawn in a
+session), each byte-identical to the same render drawn the serial way. The
+unit test draws a widescreen field whose sides come from a provider with
+exact, override and miss answers, moved by 8 1/3 px, at k = 1, 2 and 4, on
+the workers and on the calling thread from the same shadow state: same
+pixels, same tile history, same margin statistics (it fails if the history
+entries are not made, or if a worker reads a queued cell from the history).
+
+**Guest state.** In every run above and below, the WRAM trace of every frame
+and the end-of-run dumps were identical to the engine before; with the
+feature off (18 runs: three aspects, six sources) the presented screenshot at
+frame 2,400 was identical too.
+
+**Cost** of one render, mean / max in ms, bench move, four participants (the
+render workers' default). Another process was using 25 to 40 % of the CPU
+during these runs, so the maxima are noisy; the runs before and after were
+interleaved, two at a time.
+
+| Run | before | after | after, `MOTION_SERIAL=1` |
+| --- | --- | --- | --- |
+| town, 16:9, k = 1 | 1.11 / 2.64 | 0.36 / 0.88 | 1.18 / 6.98 |
+| town, 16:9, k = 2 | 2.38 / 5.59 | 0.58 / 2.17 | 2.22 / 3.21 |
+| town, 16:9, k = 4 | 4.57 / 11.62 | 1.09 / 7.33 | 4.54 / 8.25 |
+| town, 16:9, k = 4 diagonal | 17.19 / 27.57 | 3.08 / 5.31 | 17.54 / 24.14 |
+| town, 32:9, k = 1 | 4.23 / 74.49 | 1.23 / 22.21 | 4.18 / 46.37 |
+| town, 32:9, k = 2 | 8.06 / 46.98 | 1.57 / 4.14 | 6.20 / 9.41 |
+| town, 32:9, k = 4 | 12.84 / 17.31 | 2.70 / 4.52 | 13.33 / 22.55 |
+| town, 32:9, k = 4 diagonal | 53.55 / 200.19 | 8.50 / 42.22 | 48.09 / 123.53 |
+| field, 16:9, k = 1 | 0.61 / 1.43 | 0.22 / 0.56 | 0.62 / 1.08 |
+| field, 32:9, k = 1 | 1.42 / 2.98 | 0.47 / 1.23 | 1.41 / 2.42 |
+| field, 32:9, k = 4 | 10.96 / 44.47 | 2.42 / 27.19 | 7.24 / 12.72 |
+| town, 4:3, k = 1 | 0.32 / 0.59 | 0.15 / 0.45 | - |
+| town, 4:3, k = 4 diagonal | 1.56 / 2.45 | 1.55 / 2.43 | - |
+
+("town" is the save state whose fields are all WS shadow records at 16:9 and
+32:9, "field" the one with 86 % of them.) A WS shadow record now costs about
+what a 4:3 one did per pixel: on average a third of before at k = 1, a fifth to a sixth
+at k = 4 diagonal. A 16:9 in-between fits a 240 Hz present (4.2 ms) at every
+k for a one-axis move and at k = 4 diagonal; at 32:9 it fits at k <= 4 for a
+one-axis move, not at k = 4 diagonal. At 4:3, k = 1 halves (line bands); with
+16 phases there was already one per worker.
+
 ### Limits and not verified
 
 - Only presentation through the desktop host is wired. Nothing was shown on a
@@ -533,8 +625,14 @@ per line instead of per change, 32 entries.
   with line 1's.
 - VRAM changes are found through the PPU's VRAM write counter; a writer that
   changes `ppu->vram` without counting would be missed within a field.
+- WS shadow sessions were measured on Breath of Fire only (one provider, with a
+  periodic fold layer on the world map). The VRAM-filter and audit paths still
+  draw serially, and were not timed.
 - Drawing a WS shadow record asks the title's provider again and so bumps the
-  shadow's own statistics and tile history (presentation state only).
+  shadow's own statistics and tile history (presentation state only). In a
+  session the provider is asked once per tile per worker rather than once per
+  line that shows the tile, so a provider with its own counters sees fewer
+  calls; its answers, the history and the statistics are the same.
 - E6 (a GPU compositor) is not part of this. E5 levels are not applied to
   HD Mode 7, which motion renders do not draw.
 - The cost of a COLDATA fraction (the affected lines drawn twice) was not
