@@ -4767,6 +4767,9 @@ static void ShaderAdd(const char *file) {
   if (g_shader_count >= kMaxShaderChoices || n < 6 || n > 60) return;
   if (n >= 7 && (!strcmp(file + n - 7, ".slangp") || !strcmp(file + n - 7, ".SLANGP"))) ext = 7;
   else if (strcmp(file + n - 6, ".glslp") != 0 && strcmp(file + n - 6, ".GLSLP") != 0) return;
+  /* The same preset found beside the exe and in the working folder. */
+  for (int j = 1; j < g_shader_count; j++)
+    if (!strcmp(g_shader_paths[j] + 15, file)) return;
   int i = g_shader_count++;
   snprintf(g_shader_paths[i], sizeof(g_shader_paths[i]), "assets/shaders/%s", file);
   size_t k = 0;
@@ -4778,30 +4781,53 @@ static void ShaderAdd(const char *file) {
   g_shader_labels[i] = g_shader_label_buf[i];
 }
 
-static void ShaderScan(void) {
-  g_shader_count = 0;
-  snprintf(g_shader_label_buf[0], sizeof(g_shader_label_buf[0]), "NONE");
-  g_shader_paths[0][0] = 0;
-  g_shader_labels[0] = g_shader_label_buf[0];
-  g_shader_count = 1;
+/* Every preset in `dir` ("" = the working folder, else a path ending in a
+ * separator). */
+static void ShaderScanDir(const char *dir) {
+  char path[1024];
 #ifdef _WIN32
   WIN32_FIND_DATAA fd;
   static const char *const kPatterns[] = {"assets\\shaders\\*.glslp", "assets\\shaders\\*.slangp"};
   for (size_t pi = 0; pi < sizeof(kPatterns) / sizeof(kPatterns[0]); pi++) {
-    HANDLE h = FindFirstFileA(kPatterns[pi], &fd);
+    snprintf(path, sizeof(path), "%s%s", dir, kPatterns[pi]);
+    HANDLE h = FindFirstFileA(path, &fd);
     if (h == INVALID_HANDLE_VALUE) continue;
     do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ShaderAdd(fd.cFileName); }
     while (FindNextFileA(h, &fd));
     FindClose(h);
   }
 #else
-  DIR *d = opendir("assets/shaders");
+  snprintf(path, sizeof(path), "%sassets/shaders", dir);
+  DIR *d = opendir(path);
   if (d) {
     struct dirent *e;
     while ((e = readdir(d)) != NULL) ShaderAdd(e->d_name);
     closedir(d);
   }
 #endif
+}
+
+static void ShaderScan(void) {
+  g_shader_count = 0;
+  snprintf(g_shader_label_buf[0], sizeof(g_shader_label_buf[0]), "NONE");
+  g_shader_paths[0][0] = 0;
+  g_shader_labels[0] = g_shader_label_buf[0];
+  g_shader_count = 1;
+  ShaderScanDir("");
+  /* --data-dir moves the working folder away from the exe; the presets ship
+   * beside the exe, which is also where the GLSL and slang loaders look
+   * for an "assets/shaders/" path (glsl_shader.c, slang_shader.c). */
+#if SNESRECOMP_SDL3
+  const char *base = SDL_GetBasePath();
+#else
+  char *base = SDL_GetBasePath();
+#endif
+  if (base) {
+    ShaderScanDir(base);
+#if !SNESRECOMP_SDL3
+    SDL_free(base);
+#endif
+  }
   /* Sort the presets (not NONE) by label. */
   for (int a = 1; a < g_shader_count; a++)
     for (int b = a + 1; b < g_shader_count; b++)
