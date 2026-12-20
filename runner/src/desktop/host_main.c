@@ -4901,23 +4901,66 @@ static int SetShaderGet(void *ud) {
   }
   return 0;
 }
+/* g_config.shader = `path` (kept alive by the caller), then the presenter
+ * rebuilt. Build the preset now, while a menu is up, so its compile and
+ * first draw land here rather than on whichever frame of play next
+ * reconfigured the presenter (a turbo toggle, a VSync change); the menu's
+ * own frames then show it. Under a split preview only the live side changes
+ * (opengl.c hands the outgoing chain to the baseline). 1 when the running
+ * presenter applies it, 0 when only OpenGL could (chosen at start-up). */
+static int PresenterApplyShader(const char *path) {
+  g_config.shader = path && path[0] ? path : NULL;
+  if (g_config.output_method == kOutputMethod_OpenGL) {
+    if (g_renderer_funcs.Reconfigure) g_renderer_funcs.Reconfigure();
+    return 1;
+  }
+  return g_config.shader ? 0 : 1;
+}
+
 static void SetShaderSet(void *ud, int v) {
   (void)ud;
   if (v < 0 || v >= g_shader_count) v = 0;
-  g_config.shader = v ? g_shader_paths[v] : NULL;
   g_config_dirty = true;
-  /* Build the preset now, while the menu is up, so its compile and first
-   * draw land here rather than on whichever frame of play next reconfigured
-   * the presenter (a turbo toggle, a VSync change). The menu's own frames
-   * then preview it. */
-  if (g_config.output_method == kOutputMethod_OpenGL && g_renderer_funcs.Reconfigure)
-    g_renderer_funcs.Reconfigure();
   /* The presenter is chosen at start-up; only OpenGL runs shaders. */
-  if (v && g_config.output_method != kOutputMethod_OpenGL)
+  if (!PresenterApplyShader(v ? g_shader_paths[v] : NULL))
     snes_osd_push(!g_config.renderer[0] || !strcmp(g_config.renderer, "auto")
                       ? "Shader: restart the game to apply"
                       : "Shaders need the OpenGL renderer", 4000);
 }
+
+/* Presenter setters for titles (docs/TITLE_UI_HOOKS.md, "Presenter
+ * settings"): the host keeps its own copy of the path. Two buffers, so the
+ * one g_config.shader points at is never rewritten in place. */
+static char g_title_shader[2][1024];
+static int g_title_shader_slot;
+int snesrecomp_desktop_set_shader(const char *preset, unsigned flags) {
+  if (preset && !preset[0]) preset = NULL;
+  if (preset && strlen(preset) >= sizeof(g_title_shader[0])) return -1;
+  const char *cur = g_config.shader ? g_config.shader : "";
+  const char *path = g_config.shader;
+  if (strcmp(cur, preset ? preset : "") != 0) {
+    path = NULL;
+    if (preset) {
+      g_title_shader_slot ^= 1;
+      snprintf(g_title_shader[g_title_shader_slot], sizeof(g_title_shader[0]), "%s", preset);
+      path = g_title_shader[g_title_shader_slot];
+    }
+  }
+  if (flags & kSnesDesktopSet_Save) g_config_dirty = true;
+  return PresenterApplyShader(path);
+}
+const char *snesrecomp_desktop_shader(void) {
+  return g_config.shader && g_config.shader[0] ? g_config.shader : NULL;
+}
+int snesrecomp_desktop_set_smoothing(int linear, unsigned flags) {
+  g_config.linear_filtering = linear != 0;
+  if (flags & kSnesDesktopSet_Save) g_config_dirty = true;
+  /* The OpenGL presenter reads it every frame (and the split preview's
+   * baseline keeps its own); the SDL presenters set it on their texture. */
+  if (g_renderer_funcs.Reconfigure) g_renderer_funcs.Reconfigure();
+  return 1;
+}
+int snesrecomp_desktop_smoothing(void) { return g_config.linear_filtering ? 1 : 0; }
 static int SetVolumeGet(void *ud) { (void)ud; return g_config.volume; }
 static void SetVolumeSet(void *ud, int v) {
   (void)ud;

@@ -728,6 +728,17 @@ static void CaptureBackBuffer(int width, int height, uint32_t frame) {
   HeadlessCapture_Present(NULL, 0, 0, 0, 0, 0, 0, 0, frame);
 }
 
+/* The plain program's wrap mode on the picture texture (g_texture; the HD
+ * images keep their own): GL's default (REPEAT), which is what it samples
+ * before any preset ran. A GLSL preset sets its own on the same texture
+ * (CLAMP_TO_BORDER by default), and it stayed: after a preset was dropped,
+ * or beside a preset baseline in the split preview, the linear-filtered
+ * plain picture then read the border along its edges instead. */
+static void SetPlainWrap(void) {
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+}
+
 /* ---- split preview: baseline left, live right (present_preview.h) ----
  *
  * The live path has already drawn the whole picture, exactly as without a
@@ -783,6 +794,7 @@ static void DrawPreviewBaseline(const GlTextureWithSize *image, bool enhanced,
         const int filter = g_base.linear ? GL_LINEAR : GL_NEAREST;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+        if (!enhanced) SetPlainWrap();
         glEnable(GL_SCISSOR_TEST);
         glScissor(clip[0], clip[1], clip[2], clip[3]);
         glBindVertexArray(g_VAO);
@@ -886,6 +898,7 @@ static void OpenGLRenderer_EndDraw(void) {
     int filter = g_config.linear_filtering ? GL_LINEAR : GL_NEAREST;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    if (!enhanced) SetPlainWrap();
     glBindVertexArray(g_VAO);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   } else {

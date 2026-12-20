@@ -1,4 +1,4 @@
-# Title UI hooks: pointer, synthesized input, state loads, colour filter, panels, split preview
+# Title UI hooks: pointer, synthesized input, state loads, colour filter, panels, split preview, presenter settings
 
 Small, opt-in desktop-host facilities for a title that adds its own
 interface on top of the game (mouse in menus, accessibility filters, its own
@@ -573,6 +573,9 @@ divider between. The baseline is the shader preset (none, `.glslp` or
 `.slangp`) and linear filtering. Presentation only, like the panels: no
 guest state, savestate, replay or netplay state sees it.
 
+A title's own panel drives it like this, changing the settings through the
+[presenter setters](#presenter-settings):
+
 ```c
 /* when the menu opens, before any row changes a setting: */
 snesrecomp_desktop_set_preview(&(SnesPresentPreview){ .baseline = 1 });
@@ -600,6 +603,12 @@ How the OpenGL presenter (`desktop/opengl.c`) does it:
   destroying it, and changing back to the baseline's preset hands it back,
   so a menu never compiles a preset twice. Only `NULL` and the presenter's
   `Destroy` free it.
+- The plain program sets the picture texture's wrap mode itself (GL's
+  default, repeat) before it draws. A GLSL preset sets its own on the same
+  texture, and it used to stay: a linear-filtered plain picture after a
+  preset was dropped, or beside a GLSL baseline, read the border along its
+  top edge and one texel per row on the quad's diagonal (1,674 pixels,
+  at most 19 levels, on the 960x720 check below).
 - `EndDraw` draws the live path exactly as without a preview, then the
   baseline over the part left of the split only: the plain program under a
   scissor, a GLSL preset with its last pass scissored
@@ -631,3 +640,56 @@ run of the live settings alone; with the shader changed and changed back,
 or unchanged, the picture differs from the plain present only in the
 divider's 2x720 pixels. With the preview off the GL screenshot is
 identical to the engine before this feature for none, GLSL and slang.
+
+## Presenter settings
+
+```c
+#include "host_main.h"
+enum { kSnesDesktopSet_Save = 1u };
+int snesrecomp_desktop_set_shader(const char *preset, unsigned flags);   /* NULL or "": none */
+const char *snesrecomp_desktop_shader(void);                             /* NULL: none */
+int snesrecomp_desktop_set_smoothing(int linear, unsigned flags);
+int snesrecomp_desktop_smoothing(void);
+```
+
+For a title's own display rows: change the preset or the linear filtering
+("smoothing") of the picture now. The host updates `g_config` and rebuilds
+the presenter at once (a preset is compiled in this call, as the host's own
+SHADER row does), so a title no longer writes `g_config` and calls
+`snesrecomp_set_vsync(snesrecomp_get_vsync())` to force a rebuild.
+
+- The preset path is copied (relative paths resolve as in `config.ini`,
+  beside the exe first). `set_shader` returns 1 when the running presenter
+  applies it, 0 when it was stored but only the OpenGL presenter can run it
+  (the SDL presenters run no shader; it applies at the next start on
+  OpenGL), and -1 for a path of 1024 bytes or more (nothing changed).
+  `set_smoothing` returns 1; the SDL presenters set it on their texture.
+- `kSnesDesktopSet_Save` marks the configuration for writing, as the host's
+  own rows do: written when the settings menu closes after a change, and at
+  exit. Without it nothing asks for a write, so a value tried in a preview
+  and put back costs no write; a write that happens for another reason
+  still writes the value in effect.
+- Under a [split preview](#split-preview) only the live side changes: the
+  baseline keeps the preset and filtering it was taken with (the OpenGL
+  presenter hands the outgoing chain to the baseline, and back when the
+  preset returns to the baseline's).
+- Main thread, like every presenter call.
+
+```c
+static void shader_row_set(void *ud, int v) {
+  snesrecomp_desktop_set_shader(v ? kPresets[v] : NULL, kSnesDesktopSet_Save);
+}
+static void cancel(void) {   /* put back what the page opened with */
+  snesrecomp_desktop_set_shader(s_before_shader, 0);
+  snesrecomp_desktop_set_smoothing(s_before_linear, 0);
+}
+```
+
+Verified 2026-12-19 on Breath of Fire, real OpenGL (NVIDIA, 960x720
+window, hidden desktop) with a transparent test panel: baseline taken, then
+`set_shader("crt-soft.glslp")` (or `set_shader(NULL)` and
+`set_smoothing(1)` from a `crt-soft` start) and the split turned on: every
+column left of the divider equals a run with the baseline settings alone,
+every column right of it a run with the new settings alone. Without
+`kSnesDesktopSet_Save`, `config.ini` kept the values the run started with.
+

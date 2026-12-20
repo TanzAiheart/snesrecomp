@@ -554,6 +554,28 @@ int snesrecomp_desktop_pointer_mode(void);
  * does nothing there). docs/TITLE_UI_HOOKS.md, "Split preview". */
 int snesrecomp_desktop_set_preview(const SnesPresentPreview *preview);
 
+/* Presenter settings for a title's own rows, applied at once: the host's
+ * g_config is updated and the presenter rebuilt (a preset is compiled now),
+ * the way the host's own SHADER row does it. Under a split preview only the
+ * live side changes; the baseline keeps what it was taken with. Without
+ * kSnesDesktopSet_Save nothing asks for config.ini to be written (a later
+ * write for another reason still writes the live value); with it the value
+ * is written as the host's own rows are (when the menu closes, at exit).
+ * Main thread. docs/TITLE_UI_HOOKS.md, "Presenter settings". */
+enum { kSnesDesktopSet_Save = 1u };
+/* A .glslp or .slangp path (relative paths as in config.ini), or NULL / ""
+ * for none; the host copies it. Returns 1 when the running presenter applies
+ * it, 0 when it was stored but needs the OpenGL presenter (the SDL ones run
+ * no shader; it applies at the next start on OpenGL), -1 when refused (a
+ * path of 1024 bytes or more; nothing changed). */
+int snesrecomp_desktop_set_shader(const char *preset, unsigned flags);
+/* The preset in effect, NULL for none. Valid until the next change. */
+const char *snesrecomp_desktop_shader(void);
+/* Linear filtering ("smoothing") of the picture: 0 nearest, nonzero linear.
+ * Returns 1. */
+int snesrecomp_desktop_set_smoothing(int linear, unsigned flags);
+int snesrecomp_desktop_smoothing(void);
+
 #ifdef __cplusplus
 }
 #endif
