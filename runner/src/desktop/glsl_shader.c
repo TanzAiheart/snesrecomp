@@ -231,6 +231,17 @@ static bool GlslPass_Compile(GlslPass *p, uint type, const uint8 *data, size_t s
   GLint compile_status = 0;
   size_t skip = 0;
 
+#if SNESRECOMP_GLSL_ES
+  /* GLSL ES 3.00 (Android, and desktop tests of the mobile presenter). The
+   * shader's own #version line names a desktop dialect: replace it. A default
+   * precision lets shaders that never handle GL_ES compile; their own
+   * precision statements still win. */
+  static const char kEsVersion[] = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+  if (size >= 8 && memcmp(data, "#version", 8) == 0)
+    while (skip < size && data[skip++] != '\n') {}
+  strings[0] = kEsVersion;
+  lengths[0] = sizeof(kEsVersion) - 1;
+#else
   if (size < 8 || memcmp(data, "#version", 8) != 0) {
     strings[0] = "#version 330\n";
     lengths[0] = sizeof("#version 330\n") - 1;
@@ -239,6 +250,7 @@ static bool GlslPass_Compile(GlslPass *p, uint type, const uint8 *data, size_t s
     strings[0] = (char*)data;
     lengths[0] = (int)skip;
   }
+#endif
   strings[1] = (type == GL_VERTEX_SHADER) ? (char*)kVertexPrefix : kFragmentPrefix;
   lengths[1] = (type == GL_VERTEX_SHADER) ? sizeof(kVertexPrefix) - 1 : sizeof(kFragmentPrefix) - 1;
   strings[2] = (GLchar *)data + skip;

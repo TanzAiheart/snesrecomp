@@ -86,6 +86,9 @@
 #include "host_paths.h"
 #include "host_args.h"
 #include "headless_capture.h"
+#if SNESRECOMP_GLES_PRESENTER
+#include "gles_present.h"
+#endif
 #if SNESRECOMP_STANDARD_REVIEW
 #include "recomp_diagnostics/review_server.h"
 static void StandardReviewPresented(void);
@@ -3667,6 +3670,83 @@ static const struct RendererFuncs kSdlRendererFuncs = {
   &SdlRenderer_Reconfigure,
 };
 
+#if SNESRECOMP_GLES_PRESENTER
+/* OpenGL ES 3 presenter (gles_present.c): the SDL renderer's job plus GLSL
+ * shader presets. Android uses it by default; desktop builds that compile it
+ * use it only when SNESRECOMP_GLES_PRESENT=1, to test it. */
+static uint8 *g_gles_frame;
+static size_t g_gles_frame_cap;
+static int g_gles_w, g_gles_h;
+static SnesDisplayViewport g_gles_viewport;
+
+static bool GlesRenderer_Init(SDL_Window *window) {
+  if (!snesrecomp_gles_init(window, VSyncInterval())) return false;
+  if (g_config.shader && g_config.shader[0])
+    snesrecomp_gles_set_default_shader(g_config.shader);
+  return true;
+}
+static void GlesRenderer_Destroy(void) {
+  snesrecomp_gles_destroy();
+  free(g_gles_frame); g_gles_frame = NULL; g_gles_frame_cap = 0;
+}
+static void GlesRenderer_GetOutputSize(int *width, int *height) {
+  snesrecomp_gles_output_size(width, height);
+}
+static void GlesRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pitch) {
+  size_t need = (size_t)width * height * 4;
+  if (need > g_gles_frame_cap) {
+    free(g_gles_frame);
+    g_gles_frame = malloc(need);
+    g_gles_frame_cap = g_gles_frame ? need : 0;
+  }
+  if (!g_gles_frame) { *pixels = NULL; return; }
+  g_gles_w = width; g_gles_h = height;
+  int output_width = 0, output_height = 0;
+  GlesRenderer_GetOutputSize(&output_width, &output_height);
+  SnesDisplayViewport viewport;
+  SnesDisplayAspect_ComputeViewport(width / g_present_horizontal_scale, height, output_width, output_height,
+                                    SnesDisplayAspect_Clamp(g_config.display_aspect),
+                                    g_config.ignore_aspect_ratio, false, &viewport);
+  if (g_game->compute_viewport)
+    g_game->compute_viewport(width / g_present_horizontal_scale, height,
+                              output_width, output_height, &viewport);
+  if (g_config.integer_scaling)
+    SnesDisplayAspect_ApplyIntegerScaling(width / g_present_horizontal_scale,
+        height, SnesDisplayAspect_Clamp(g_config.display_aspect), &viewport);
+  g_gles_viewport = viewport;
+  *pixels = g_gles_frame;
+  *pitch = width * 4;
+}
+static void GlesRenderer_EndDraw(void) {
+  if (!g_gles_frame) return;
+  HostProfileToken phase = ProfileStart();
+  snesrecomp_gles_present(g_gles_frame, g_gles_w * 4, g_gles_w, g_gles_h,
+      g_gles_viewport.x, g_gles_viewport.y, g_gles_viewport.width, g_gles_viewport.height,
+      HeadlessCapture_FrameWanted(g_present_frame) ? g_present_frame : 0);
+  ProfileEnd(SNES_HOST_SWAP, phase);
+}
+static void GlesRenderer_Reconfigure(void) { SDL_GL_SetSwapInterval(VSyncInterval()); }
+
+static const struct RendererFuncs kGlesRendererFuncs = {
+  &GlesRenderer_Init,
+  &GlesRenderer_Destroy,
+  &GlesRenderer_GetOutputSize,
+  &GlesRenderer_BeginDraw,
+  &GlesRenderer_EndDraw,
+  &GlesRenderer_Reconfigure,
+};
+
+static bool UseGlesPresenter(void) {
+#if defined(__ANDROID__)
+  const char *e = HostGetenv("GLES_PRESENT");
+  return !(e && e[0] == '0');
+#else
+  const char *e = HostGetenv("GLES_PRESENT");
+  return e && e[0] == '1';
+#endif
+}
+#endif
+
 void MkDir(const char *s) {
 #if defined(_WIN32)
   _mkdir(s);
@@ -5334,10 +5414,27 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
   } else
 #endif
   {
-    /* Android: always SDL_Renderer (GLES-backed); the desktop-GL presenter
-     * is not compiled there. */
+    /* Android: SDL_Renderer (GLES-backed), or the GLES 3 presenter, which
+     * also runs GLSL shader presets. */
     g_renderer_funcs = kSdlRendererFuncs;
   }
+#if SNESRECOMP_GLES_PRESENTER
+  bool gles_presenter = UseGlesPresenter();
+  if (gles_presenter) {
+#if defined(__ANDROID__) || SNESRECOMP_SDL_GLES2_ONLY
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#endif
+    g_win_flags |= SDL_WINDOW_OPENGL;
+    g_config.output_method = kOutputMethod_SDL;
+    g_renderer_funcs = kGlesRendererFuncs;
+  }
+#endif
 
   /* Load the SNES ROM. argv[0] is the resolved path. */
   uint8 *kRom = NULL;
@@ -5484,6 +5581,17 @@ error_reading:;
                          window_width, window_height, g_win_flags);
 
   if (!g_renderer_funcs.Initialize(window)) {
+#if SNESRECOMP_GLES_PRESENTER
+    if (gles_presenter) {
+      /* No GLES 3 context on this device: draw with the SDL renderer
+       * (no shaders) rather than fail. */
+      host_report_breadcrumb("GLES 3 presenter unavailable; SDL renderer");
+      snesrecomp_gles_destroy();
+      gles_presenter = false;
+      g_renderer_funcs = kSdlRendererFuncs;
+      if (g_renderer_funcs.Initialize(window)) goto renderer_ready;
+    }
+#endif
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
     if (!capture_mode && g_config.output_method == kOutputMethod_OpenGL) {
       host_report_breadcrumb("desktop GL unavailable; native SDL presentation");
@@ -5503,6 +5611,9 @@ error_reading:;
     return 1;
     }
   }
+#if SNESRECOMP_GLES_PRESENTER
+renderer_ready:
+#endif
   host_report_breadcrumb("renderer initialized: %s",
       g_config.output_method == kOutputMethod_OpenGL ? "opengl" :
       g_config.output_method == kOutputMethod_SDLSoftware ? "sdl-software" : "sdl");

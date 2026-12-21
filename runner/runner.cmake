@@ -1167,8 +1167,26 @@ function(snesrecomp_target_desktop_host target)
         target_sources(${target} PRIVATE
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
+        # GLES 3 presenter with GLSL shader presets. gles_shim stands in for
+        # the desktop GL loader header, so it must come first on the path.
+        target_include_directories(${target} BEFORE PRIVATE
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/gles_shim)
+        snesrecomp_target_glsl_shader(${target})
+        target_sources(${target} PRIVATE
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/gles_present.c)
+        target_compile_definitions(${target} PRIVATE
+            SNESRECOMP_GLES_PRESENTER=1 SNESRECOMP_GLSL_ES=1)
+        target_link_libraries(${target} PRIVATE GLESv3)
     elseif(NOT SNESRECOMP_SDL_GLES2_ONLY)
         snesrecomp_target_opengl(${target})
+        # Desktop test build of the mobile presenter (SNESRECOMP_GLES_PRESENT=1
+        # at run time): same code on a GL 3.3 context, shaders as GLSL ES.
+        if(SNESRECOMP_TEST_GLES_PRESENTER)
+            target_sources(${target} PRIVATE
+                ${SNESRECOMP_RUNNER_ROOT}/src/desktop/gles_present.c)
+            target_compile_definitions(${target} PRIVATE
+                SNESRECOMP_GLES_PRESENTER=1 SNESRECOMP_GLSL_ES=1)
+        endif()
     endif()
     # Run-ahead and rewind are the host's (snes_runahead.c, snes_rewind.c,
     # on the runtime's own snapshot API) and need no extra library. The
