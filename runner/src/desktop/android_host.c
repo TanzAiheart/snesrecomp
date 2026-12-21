@@ -4,14 +4,73 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "common_rtl.h"
+#include "host_main.h"
+#include "android_diag_append.h"
 #include "../execution_mode.h"
 #include "desktop/config.h"
 static _Atomic uint32_t buttons;
-static _Atomic int pause_request = -1, quit_request, slot_request = -1, aspect_request = -1, filter_request = -1;
-static _Atomic int integer_request = -1, volume_request = -1, reset_request, reload_sram_request;
+static _Atomic int pause_request = -1, quit_request, aspect_request = -1, filter_request = -1;
+static _Atomic int integer_request = -1, volume_request = -1, reset_request;
+/* Sequenced save requests + completion status (android_save_queue.h).
+ * The mutex owns the queue; the status atomics let the UI thread poll
+ * completion without locking. Status fields are stored before the
+ * sequence, which is the publication point. */
+static pthread_mutex_t save_queue_mutex = PTHREAD_MUTEX_INITIALIZER;
+static AndroidSaveQueue save_queue = { .next_sequence = 1 };
+static _Atomic int save_status_sequence, save_status_op, save_status_result;
+static _Atomic int save_status_slot = -1, save_status_pending;
+static _Atomic int sram_flush_result; /* kAndroidSaveResult_* */
+static int enqueue_save_request(int op, int slot) {
+  pthread_mutex_lock(&save_queue_mutex);
+  int sequence = android_save_queue_push(&save_queue, op, slot);
+  atomic_store(&save_status_pending, save_queue.count);
+  pthread_mutex_unlock(&save_queue_mutex);
+  if (!sequence)
+    fprintf(stderr, "[saves] Android save queue full; request dropped\n");
+  return sequence;
+}
+static void publish_save_status(const AndroidSaveRequest *request, bool ok) {
+  atomic_store(&save_status_op, request->op);
+  atomic_store(&save_status_result,
+               ok ? kAndroidSaveResult_Ok : kAndroidSaveResult_Failed);
+  atomic_store(&save_status_slot, request->slot);
+  atomic_store(&save_status_sequence, request->sequence);
+}
+int snesrecomp_android_save_status_sequence(void) {
+  return atomic_load(&save_status_sequence);
+}
+int snesrecomp_android_save_status_op(void) {
+  return atomic_load(&save_status_op);
+}
+int snesrecomp_android_save_status_result(void) {
+  return atomic_load(&save_status_result);
+}
+int snesrecomp_android_save_status_slot(void) {
+  return atomic_load(&save_status_slot);
+}
+int snesrecomp_android_save_status_pending(void) {
+  return atomic_load(&save_status_pending);
+}
+int snesrecomp_android_save_status(int *op, int *result, int *slot,
+                                   int *pending) {
+  for (;;) {
+    int sequence = atomic_load(&save_status_sequence);
+    int op_value = atomic_load(&save_status_op);
+    int result_value = atomic_load(&save_status_result);
+    int slot_value = atomic_load(&save_status_slot);
+    if (atomic_load(&save_status_sequence) == sequence) {
+      if (op) *op = op_value;
+      if (result) *result = result_value;
+      if (slot) *slot = slot_value;
+      if (pending) *pending = atomic_load(&save_status_pending);
+      return sequence;
+    }
+  }
+}
 static _Atomic int screen_percent = 100, speed_multiplier = 1;
 void snesrecomp_android_input(uint32_t value) { atomic_store(&buttons,value & 0xfff); }
 void snesrecomp_android_pause(int value) {
@@ -20,10 +79,24 @@ void snesrecomp_android_pause(int value) {
 void snesrecomp_android_quit(void) {
   atomic_store(&buttons,0); atomic_store(&quit_request,1);
 }
-void snesrecomp_android_slot(int save) { snesrecomp_android_slot_index(save,0); }
-void snesrecomp_android_slot_index(int save,int slot) {
-  if(slot<0) slot=0; if(slot>9) slot=9;
-  atomic_store(&slot_request,(save?100:0)+slot);
+/* Exit sequencing for the Java drawer: 0 = no quit, 1 = quit consumed
+ * on the emulation thread (queued saves + pause SRAM flush already
+ * ran earlier in the same commands pass), 2 = host loop exited and
+ * the final SRAM write completed. Java polls this before finishing
+ * the activity, so finishAffinity can never tear the SDL thread down
+ * ahead of the flush. */
+static _Atomic int quit_state;
+static _Atomic int reset_count;
+int snesrecomp_android_quit_state(void) { return atomic_load(&quit_state); }
+void snesrecomp_android_note_exit_flushed(void) {
+  atomic_store(&quit_state,2);
+}
+int snesrecomp_android_slot(int save) {
+  return snesrecomp_android_slot_index(save,0);
+}
+int snesrecomp_android_slot_index(int save,int slot) {
+  return enqueue_save_request(
+      save ? kAndroidSaveOp_Save : kAndroidSaveOp_Load, slot);
 }
 void snesrecomp_android_integer_scaling(int on) { atomic_store(&integer_request,!!on); }
 void snesrecomp_android_screen_percent(int percent) {
@@ -41,10 +114,112 @@ void snesrecomp_android_speed(int multiplier) {
 }
 int snesrecomp_android_speed_value(void) { return atomic_load(&speed_multiplier); }
 void snesrecomp_android_reset(void) { atomic_store(&reset_request,1); }
-void snesrecomp_android_reload_sram(void) { atomic_store(&reload_sram_request,1); }
+int snesrecomp_android_reload_sram(void) {
+  return enqueue_save_request(kAndroidSaveOp_ReloadSram, -1);
+}
 void snesrecomp_android_aspect(int aspect) { atomic_store(&aspect_request, aspect); }
 void snesrecomp_android_filter(int filter) { atomic_store(&filter_request, filter); }
 uint32_t snesrecomp_android_buttons(void) { return atomic_load(&buttons); }
+
+/* ── Screenshot capture ────────────────────────────────────────────────
+ * Request/copy run on the UI/JNI thread, capture/store on the emulation
+ * thread; the mutex owns the pixel buffer and dimensions, the atomic
+ * state lets the host poll for pending without locking every frame.
+ * Invariant: width/height/buffer are set only while state is ready. */
+static pthread_mutex_t screenshot_mutex = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic int screenshot_state; /* 0 none 1 pending 2 ready 3 failed */
+static uint8_t *screenshot_pixels;    /* packed RGBA8888, mutex-owned */
+static int screenshot_width, screenshot_height;
+static _Atomic int screenshot_last_width, screenshot_last_height;
+static _Atomic int screenshot_last_result; /* 0 none yet 1 ok 2 failed */
+
+void snesrecomp_android_request_screenshot(void) {
+  pthread_mutex_lock(&screenshot_mutex);
+  free(screenshot_pixels);
+  screenshot_pixels = NULL;
+  screenshot_width = screenshot_height = 0;
+  atomic_store(&screenshot_state, 1);
+  pthread_mutex_unlock(&screenshot_mutex);
+}
+int snesrecomp_android_screenshot_state(void) {
+  return atomic_load(&screenshot_state);
+}
+int snesrecomp_android_screenshot_width(void) {
+  pthread_mutex_lock(&screenshot_mutex);
+  int width = screenshot_width;
+  pthread_mutex_unlock(&screenshot_mutex);
+  return width;
+}
+int snesrecomp_android_screenshot_height(void) {
+  pthread_mutex_lock(&screenshot_mutex);
+  int height = screenshot_height;
+  pthread_mutex_unlock(&screenshot_mutex);
+  return height;
+}
+int snesrecomp_android_screenshot_copy(uint8_t *dst, int dst_size) {
+  pthread_mutex_lock(&screenshot_mutex);
+  int bytes = -1;
+  if (atomic_load(&screenshot_state) == 2 && dst && screenshot_pixels &&
+      screenshot_width > 0 && screenshot_height > 0) {
+    int needed = screenshot_width * screenshot_height * 4;
+    if (dst_size >= needed) {
+      memcpy(dst, screenshot_pixels, (size_t)needed);
+      bytes = needed;
+      free(screenshot_pixels);
+      screenshot_pixels = NULL;
+      screenshot_width = screenshot_height = 0;
+      atomic_store(&screenshot_state, 0);
+    }
+  }
+  pthread_mutex_unlock(&screenshot_mutex);
+  return bytes;
+}
+void snesrecomp_android_screenshot_store(const uint8_t *rgba, int pitch,
+                                        int width, int height) {
+  pthread_mutex_lock(&screenshot_mutex);
+  if (atomic_load(&screenshot_state) != 1) {
+    pthread_mutex_unlock(&screenshot_mutex);
+    return;
+  }
+  uint8_t *pixels = NULL;
+  if (rgba && width > 0 && height > 0 && pitch >= width * 4 &&
+      (int64_t)width * height <= 64 * 1024 * 1024)
+    pixels = malloc((size_t)width * (size_t)height * 4);
+  if (!pixels) {
+    atomic_store(&screenshot_last_width, width > 0 ? width : 0);
+    atomic_store(&screenshot_last_height, height > 0 ? height : 0);
+    atomic_store(&screenshot_last_result, 2);
+    atomic_store(&screenshot_state, 3);
+    pthread_mutex_unlock(&screenshot_mutex);
+    return;
+  }
+  for (int y = 0; y < height; y++) {
+    uint8_t *row = pixels + (size_t)y * (size_t)width * 4;
+    memcpy(row, rgba + (size_t)y * (size_t)pitch, (size_t)width * 4);
+    /* The present rect is opaque; a zero alpha byte from the renderer
+     * would make the saved image transparent in Java. */
+    for (int x = 0; x < width; x++) row[x * 4 + 3] = 255;
+  }
+  free(screenshot_pixels);
+  screenshot_pixels = pixels;
+  screenshot_width = width;
+  screenshot_height = height;
+  atomic_store(&screenshot_last_width, width);
+  atomic_store(&screenshot_last_height, height);
+  atomic_store(&screenshot_last_result, 1);
+  atomic_store(&screenshot_state, 2);
+  pthread_mutex_unlock(&screenshot_mutex);
+}
+void snesrecomp_android_screenshot_store_failed(int width, int height) {
+  pthread_mutex_lock(&screenshot_mutex);
+  if (atomic_load(&screenshot_state) == 1) {
+    atomic_store(&screenshot_last_width, width > 0 ? width : 0);
+    atomic_store(&screenshot_last_height, height > 0 ? height : 0);
+    atomic_store(&screenshot_last_result, 2);
+    atomic_store(&screenshot_state, 3);
+  }
+  pthread_mutex_unlock(&screenshot_mutex);
+}
 
 /* ── Present filter / GLSL shader requests ─────────────────────────────
  * UI-thread requests queue under a mutex; the emulation thread consumes
@@ -69,7 +244,7 @@ static int shader_requested_sharp_named; /* emu thread */
 static char shader_requested_name[256] =
     "Sharp Shimmerless (clean-room default)"; /* emu thread */
 
-static char diag_shader_snapshot[8192];
+static char diag_shader_snapshot[16384];
 static struct {
   char id[64], label[128];
   float default_value, min_value, max_value, step, value;
@@ -162,7 +337,7 @@ bool snesrecomp_android_glsl_should_attempt(void) {
 }
 
 void snesrecomp_android_refresh_shader_diagnostics(void) {
-  char buf[8192];
+  static char buf[16384];
   android_glsl_diagnostics(buf, sizeof buf);
   int count = android_glsl_param_count();
   if (count > kAndroidGlslMaxParams) count = kAndroidGlslMaxParams;
@@ -289,9 +464,20 @@ int snesrecomp_android_commands(bool *running,uint8_t *paused) {
   if(pause>=0) *paused=(uint8_t)pause;
   /* Android may kill a backgrounded app without warning, and the host only
    * writes the battery save on a clean exit, so write it whenever the
-   * activity leaves the foreground. */
-  if(pause==1) RtlWriteSram();
-  if(atomic_load(&quit_request)) { *running=false; return 0; }
+   * activity leaves the foreground — unless an SRAM import is queued:
+   * save.srm already holds the imported image while live SRAM is still
+   * pre-import, and flushing would overwrite the import before the
+   * reload below reads it. */
+  pthread_mutex_lock(&save_queue_mutex);
+  bool reload_pending = android_save_queue_has_reload(&save_queue);
+  pthread_mutex_unlock(&save_queue_mutex);
+  if(android_save_should_flush_sram(pause,reload_pending)) {
+    int flushed = RtlWriteSram();
+    atomic_store(&sram_flush_result,
+                 flushed ? kAndroidSaveResult_Ok : kAndroidSaveResult_Failed);
+    if(!flushed)
+      fprintf(stderr, "[saves] pause SRAM flush FAILED\n");
+  }
   int aspect=atomic_exchange(&aspect_request,-1);
   if(aspect>=0) g_config.display_aspect=(uint8)SnesDisplayAspect_Clamp(aspect);
   int filter=atomic_exchange(&filter_request,-1);
@@ -302,13 +488,45 @@ int snesrecomp_android_commands(bool *running,uint8_t *paused) {
   if(integer>=0) g_config.integer_scaling=integer!=0;
   int volume=atomic_exchange(&volume_request,-1);
   if(volume>=0) g_config.volume=volume;
-  int slot=atomic_exchange(&slot_request,-1);
-  if(slot>=0) RtlSaveLoad(slot>=100 ? kSaveLoad_Save : kSaveLoad_Load,slot%100);
+  /* Drain every queued save request in request order: a save followed
+   * immediately by a load (or an import) runs both, sequenced, and
+   * each publishes its own completion status. */
+  bool timeline_changed=false;
+  for(;;) {
+    AndroidSaveRequest request;
+    pthread_mutex_lock(&save_queue_mutex);
+    bool have = android_save_queue_pop(&save_queue,&request);
+    atomic_store(&save_status_pending, save_queue.count);
+    pthread_mutex_unlock(&save_queue_mutex);
+    if(!have) break;
+    bool ok=false;
+    if(request.op==kAndroidSaveOp_Save) {
+      ok = RtlSaveLoad(kSaveLoad_Save,request.slot);
+    } else if(request.op==kAndroidSaveOp_Load) {
+      ok = RtlSaveLoad(kSaveLoad_Load,request.slot);
+      if(ok) timeline_changed=true;
+    } else if(request.op==kAndroidSaveOp_ReloadSram) {
+      ok = RtlReadSram() != 0;
+      if(ok) { RtlReset(1); timeline_changed=true; }
+      else fprintf(stderr, "[saves] SRAM reload FAILED; not resetting\n");
+    }
+    publish_save_status(&request,ok);
+  }
   int reset=atomic_exchange(&reset_request,0);
-  if(reset) RtlReset(1);
-  int reload=atomic_exchange(&reload_sram_request,0);
-  if(reload) { RtlReadSram(); RtlReset(1); }
-  return (slot>=0&&slot<100)||reset||reload;
+  if(reset) {
+    /* Console reset: SRAM preserved (mode 1), APU FF clock re-inits
+     * inside RtlReset and the host re-applies the drawer speed
+     * factor next frame, so FF/settings/shader survive the reset. */
+    RtlReset(1); timeline_changed=true;
+    atomic_fetch_add(&reset_count,1);
+  }
+  /* Quit last: queued saves/imports land before the exit SRAM flush,
+   * which then writes post-import live SRAM, never the pre-import one. */
+  if(atomic_load(&quit_request)) {
+    *running=false;
+    if(atomic_load(&quit_state)<1) atomic_store(&quit_state,1);
+  }
+  return timeline_changed;
 }
 
 /* ── Present diagnostics ─────────────────────────────────────────────── */
@@ -324,6 +542,38 @@ static double diag_window_start; static long diag_window_count;
 static double diag_now(void){
   struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts);
   return ts.tv_sec + ts.tv_nsec/1e9;
+}
+/* FF pacing counters: emulation thread notes, UI thread reads the
+ * atomics for diagnostics. Emulated and skipped share one 1s window,
+ * rolled over by note_emulated_frame (skips only happen while frames
+ * are being emulated, so the window cannot stall with pending skips). */
+static _Atomic long diag_emulated_total, diag_skipped_total;
+static _Atomic int diag_emulated_fps_x10, diag_skipped_per_sec_x10;
+static _Atomic int diag_vsync_interval = 2; /* 2 = not applied yet */
+static double diag_emu_window_start;
+static long diag_emu_window_count, diag_skipped_window_count;
+void snesrecomp_android_note_emulated_frame(void){
+  atomic_fetch_add(&diag_emulated_total,1);
+  double now=diag_now();
+  if(diag_emu_window_start==0){diag_emu_window_start=now;
+    diag_emu_window_count=0;diag_skipped_window_count=0;}
+  diag_emu_window_count++;
+  double elapsed=now-diag_emu_window_start;
+  if(elapsed>=1.0){
+    atomic_store(&diag_emulated_fps_x10,
+        (int)(diag_emu_window_count/elapsed*10+0.5));
+    atomic_store(&diag_skipped_per_sec_x10,
+        (int)(diag_skipped_window_count/elapsed*10+0.5));
+    diag_emu_window_start=now;
+    diag_emu_window_count=0;diag_skipped_window_count=0;
+  }
+}
+void snesrecomp_android_note_skipped_present(void){
+  atomic_fetch_add(&diag_skipped_total,1);
+  diag_skipped_window_count++;
+}
+void snesrecomp_android_note_vsync_interval(int interval){
+  atomic_store(&diag_vsync_interval,interval);
 }
 void snesrecomp_android_note_present(int output_w,int output_h,
     int present_x,int present_y,int present_w,int present_h,
@@ -352,21 +602,79 @@ void snesrecomp_android_note_present(int output_w,int output_h,
   }
   atomic_store(&diag_valid,1);
 }
+static const char *save_op_name(int op){
+  return op==kAndroidSaveOp_Save ? "save" :
+         op==kAndroidSaveOp_Load ? "load" :
+         op==kAndroidSaveOp_ReloadSram ? "reload-sram" : "none";
+}
+static const char *save_result_name(int result){
+  return result==kAndroidSaveResult_Ok ? "ok" :
+         result==kAndroidSaveResult_Failed ? "FAILED" : "none yet";
+}
 static int append_runtime_diagnostics(char *buf,int buf_size,int used){
   if(used<0) used=0;
-  if(used>=buf_size) return buf_size-1;
-  int wrote=snprintf(buf+used,(size_t)(buf_size-used),
+  if(used>=buf_size-1) return android_diag_mark_truncated(buf,buf_size);
+  int vsync=atomic_load(&diag_vsync_interval);
+  const char *vsync_state =
+    vsync==0 ? "off (immediate)" :
+    vsync==1 ? "on (wait for panel)" :
+    vsync==-1 ? "adaptive" : "not applied yet";
+  int shot_state=atomic_load(&screenshot_state);
+  const char *shot_state_name =
+    shot_state==1 ? "pending" :
+    shot_state==2 ? "ready" :
+    shot_state==3 ? "failed" : "none";
+  int shot_result=atomic_load(&screenshot_last_result);
+  const char *shot_result_name =
+    shot_result==1 ? "ok" : shot_result==2 ? "failed" : "none yet";
+  used=android_diag_appendf(buf,buf_size,used,
     "native speed multiplier: %dx\n"
+    "vsync interval: %d (%s)\n"
+    "display refresh (last noted): %.2f Hz\n"
+    "emulated fps / effective Hz (1s window): %.1f  emulated total: %ld\n"
+    "FF skipped presents: %.1f/s (1s window)  total: %ld\n"
+    "screenshot: state %s  last size: %dx%d  last result: %s\n"
     "native audio volume: %d%%\n"
-    "dispatch fallback count: %u\n",
-    atomic_load(&speed_multiplier), g_config.volume,
-    snesrecomp_execution_fallback_count());
-  if(wrote>0) used+=wrote;
-  return used<buf_size?used:buf_size-1;
+    "dispatch fallback count: %u\n"
+    "saves: last op %s slot %d result %s seq %d pending %d; "
+    "pause SRAM flush %s\n",
+    atomic_load(&speed_multiplier),
+    vsync, vsync_state,
+    atomic_load(&diag_refresh_x100)/100.0,
+    atomic_load(&diag_emulated_fps_x10)/10.0,
+    atomic_load(&diag_emulated_total),
+    atomic_load(&diag_skipped_per_sec_x10)/10.0,
+    atomic_load(&diag_skipped_total),
+    shot_state_name,
+    atomic_load(&screenshot_last_width),
+    atomic_load(&screenshot_last_height),
+    shot_result_name,
+    g_config.volume,
+    snesrecomp_execution_fallback_count(),
+    save_op_name(atomic_load(&save_status_op)),
+    atomic_load(&save_status_slot),
+    save_result_name(atomic_load(&save_status_result)),
+    atomic_load(&save_status_sequence),
+    atomic_load(&save_status_pending),
+    save_result_name(atomic_load(&sram_flush_result)));
+  used=android_diag_appendf(buf,buf_size,used,
+    "system: console resets this session: %d  quit state: %d "
+    "(0 none, 1 consumed+flushed, 2 exit SRAM written)\n",
+    atomic_load(&reset_count), atomic_load(&quit_state));
+  /* Audio section still pending: a full buffer here means it is
+   * being cut, even on an exact fit. */
+  if(used>=buf_size-1) return android_diag_mark_truncated(buf,buf_size);
+  {
+    int wrote=snesrecomp_host_audio_diagnostics(buf+used,buf_size-used);
+    if(wrote>0) used+=wrote;
+    if(used>=buf_size-1)
+      return android_diag_mark_truncated(buf,buf_size);
+  }
+  return used;
 }
 static int append_shader_diagnostics(char *buf,int buf_size,int used){
   if(used<0) used=0;
-  if(used>=buf_size) return buf_size-1;
+  if(used>=buf_size-1) return android_diag_mark_truncated(buf,buf_size);
   int kind=atomic_load(&shader_kind_state);
   const char *kind_name =
     kind==kAndroidShaderSharp ? "sharp-cleanroom" :
@@ -379,7 +687,7 @@ static int append_shader_diagnostics(char *buf,int buf_size,int used){
         : (kind==kAndroidShaderBundledPreset||
            kind==kAndroidShaderUserPreset) ? "GLSL preset (see below)"
         : atomic_load(&present_filter_state) ? "linear" : "nearest";
-  int wrote=snprintf(buf+used,(size_t)(buf_size-used),
+  used=android_diag_appendf(buf,buf_size,used,
     "present filter: %s  shader kind: %s\n"
     "effective present path: %s\n"
     "sharp prescale cap: %d (0=unset)  sharpness param: %s\n",
@@ -388,20 +696,18 @@ static int append_shader_diagnostics(char *buf,int buf_size,int used){
     atomic_load(&sharp_prescale_max_state),
     atomic_load(&sharpness_sent_state)
         ?"sent (ignored by clean-room prescale)":"not sent");
-  if(wrote>0) used+=wrote;
-  if(used>=buf_size) return buf_size-1;
   pthread_mutex_lock(&shader_mutex);
-  wrote=snprintf(buf+used,(size_t)(buf_size-used),"%s",
+  used=android_diag_append(buf,buf_size,used,
                  diag_shader_snapshot[0]?diag_shader_snapshot
                      :"shader state: no preset requested yet\n");
   pthread_mutex_unlock(&shader_mutex);
-  if(wrote>0) used+=wrote;
-  return used<buf_size?used:buf_size-1;
+  return used;
 }
 int snesrecomp_android_diagnostics(char *buf,int buf_size){
   if(!buf||buf_size<=0) return 0;
   if(!atomic_load(&diag_valid)){
-    int used=snprintf(buf,buf_size,"native present: no frame presented yet\n");
+    int used=android_diag_appendf(buf,buf_size,0,
+        "native present: no frame presented yet\n");
     used=append_shader_diagnostics(buf,buf_size,used);
     return append_runtime_diagnostics(buf,buf_size,used);
   }
@@ -415,7 +721,7 @@ int snesrecomp_android_diagnostics(char *buf,int buf_size){
   double present_aspect = ph>0 ? (double)pw/ph : 0;
   double scale_x = sw>0 ? (double)pw/sw : 0;
   double scale_y = sh>0 ? (double)ph/sh : 0;
-  int used=snprintf(buf,buf_size,
+  int used=android_diag_appendf(buf,buf_size,0,
     "renderer: %s (SDL GLES present path)\n"
     "SDL render output (viewport): %dx%d\n"
     "present rect (dst): x=%d y=%d w=%d h=%d\n"

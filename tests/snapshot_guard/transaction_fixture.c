@@ -1,4 +1,11 @@
 #include <limits.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+#include <recomp_persistence/atomic_file.h>
+#include <sys/stat.h>
 #include <assert.h>
 #include <stddef.h>
 #include "common_rtl.h"

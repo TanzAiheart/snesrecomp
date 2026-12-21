@@ -192,5 +192,35 @@ int main(void) {
     FILE *file=fopen("valid.sav","wb"); assert(file);
     assert(fwrite(snapshot,1,size,file)==size && !fclose(file));
     assert(RtlLoadSnapshot("valid.sav"));
+    /* File save publishes atomically (guarded and unguarded alike):
+     * overwriting an existing file replaces it whole, and a blocked
+     * destination reports failure without destroying anything. */
+    ram[70]=21; host_extra=17;
+    assert(RtlSaveSnapshot("valid.sav"));
+    ram[70]=22; assert(RtlLoadSnapshot("valid.sav")); assert(ram[70]==21);
+    assert(mkdir("blocked.sav",0755)==0);
+    assert(!RtlSaveSnapshot("blocked.sav"));
+    struct stat blocked_stat; assert(stat("blocked.sav",&blocked_stat)==0);
+    assert(S_ISDIR(blocked_stat.st_mode)); assert(rmdir("blocked.sav")==0);
+    g_rtl_game_info=&game; /* unguarded */
+    ram[70]=23; assert(RtlSaveSnapshot("unguarded.sav"));
+    ram[70]=24; assert(RtlLoadSnapshot("unguarded.sav")); assert(ram[70]==23);
+    /* Corrupt unguarded files are rejected before live writes: a
+     * truncated image and a foreign version both leave WRAM alone. */
+    file=fopen("unguarded.sav","rb"); assert(file);
+    assert(fseek(file,0,SEEK_END)==0); long unguarded_size=ftell(file);
+    assert(unguarded_size>16 && fseek(file,0,SEEK_SET)==0);
+    assert(fread(snapshot,1,(size_t)unguarded_size,file)==(size_t)unguarded_size);
+    assert(!fclose(file));
+    ram[70]=25;
+    file=fopen("truncated2.sav","wb"); assert(file);
+    assert(fwrite(snapshot,1,(size_t)unguarded_size/2,file)==(size_t)unguarded_size/2);
+    assert(!fclose(file));
+    assert(!RtlLoadSnapshot("truncated2.sav")); assert(ram[70]==25);
+    snapshot[4]=99; snapshot[5]=0; snapshot[6]=0; snapshot[7]=0;
+    file=fopen("version.sav","wb"); assert(file);
+    assert(fwrite(snapshot,1,(size_t)unguarded_size,file)==(size_t)unguarded_size);
+    assert(!fclose(file));
+    assert(!RtlLoadSnapshot("version.sav")); assert(ram[70]==25);
     free(snapshot); return 0;
 }

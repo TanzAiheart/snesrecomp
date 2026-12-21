@@ -14,11 +14,13 @@ endif()
 add_executable(savestate_menu_test
   ../savestate_menu_test.c
   "${REPO}/runner/src/snes_savestate_menu.c"
-  "${REPO}/runner/src/snes_overlay_draw.c")
+  "${REPO}/runner/src/snes_overlay_draw.c"
+  "${REPO}/external/shared-cores/recomp-persistence-core/src/atomic_file.c")
 target_compile_features(savestate_menu_test PRIVATE c_std_11)
 target_compile_definitions(savestate_menu_test PRIVATE
   SDL_MAIN_HANDLED SNESRECOMP_SDL3=${SDL_VERSION})
 target_include_directories(savestate_menu_test PRIVATE
-  "${REPO}/runner/src" "${REPO}/recompiler/runtime")
+  "${REPO}/runner/src" "${REPO}/recompiler/runtime"
+  "${REPO}/external/shared-cores/recomp-persistence-core/include")
 target_link_libraries(savestate_menu_test PRIVATE ${SDL_TARGET})
 add_test(NAME savestate_menu COMMAND savestate_menu_test)

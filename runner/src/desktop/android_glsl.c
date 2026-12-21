@@ -13,6 +13,7 @@
  * because GLES2 would otherwise sample them as incomplete (black).
  */
 #include "android_glsl.h"
+#include "android_diag_append.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -1725,14 +1726,8 @@ int android_glsl_diagnostics(char *buf, int buf_size) {
   if (!buf || buf_size <= 0) return 0;
   int used = 0;
 #define DIAG_APPEND(...)                                                  \
-  do {                                                                    \
-    if (used < buf_size - 1) {                                            \
-      int wrote = snprintf(buf + used, (size_t)(buf_size - used),        \
-                           __VA_ARGS__);                                  \
-      if (wrote > 0) used += wrote;                                       \
-      if (used >= buf_size) used = buf_size - 1;                          \
-    }                                                                     \
-  } while (0)
+  do { used = android_diag_appendf(buf, buf_size, used, __VA_ARGS__); } \
+  while (0)
 
   DIAG_APPEND("shader selection: %s (kind %s)\n",
               g_requested_name[0] ? g_requested_name : "(none)",

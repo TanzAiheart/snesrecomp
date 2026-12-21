@@ -8,9 +8,11 @@
 #include <recomp_persistence/atomic_file.h>
 #include "save_state_slots.h"
 #include "apu_frame_clock.h"
+#include "apu_ff_clock.h"
 #include "audio_capture_cursor.h"
 #include "common_cpu_infra.h"
 #include "snes/interp_bridge.h"
+#include <errno.h>
 #include <setjmp.h>
 #include <time.h>
 #include <stdlib.h>
@@ -20,6 +22,7 @@
 #include <direct.h>
 #include <io.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -292,10 +295,13 @@ void rtl_apu_restore_pacing(uint64_t frame_start_master, uint8_t frame_time_vali
   g_apu_frame_time_valid = frame_time_valid != 0;
 }
 
-/* Fast-forward advances the real SPC/DSP state faster than the host device can
- * play it. Delivery keeps only the newest PCM that fits the target cushion
- * while it lasts, so buffered audio never becomes A/V latency after it ends. */
-static bool g_audio_fast_forward;
+/* Fast-forward audio. With a known factor (Android 2x/3x) the SPC/DSP
+ * timeline is decoupled from the CPU clock (apu_ff_clock.h): the sequencer
+ * runs in real time, so music/sound play at normal tempo and pitch while
+ * the CPU runs fast. Legacy uncapped turbo has no factor; delivery then
+ * keeps only the newest PCM that fits the target cushion, as before. */
+static bool g_audio_fast_forward; /* legacy uncapped-turbo drop mode */
+static RtlApuFfClock s_apu_ff_clock = {1000, 0, 0, false, 0};
 static void (*g_audio_producer_wait)(void);
 static _Thread_local bool g_audio_producer_wait_active;
 static void rtl_sync_apu_frame_boundary(void);
@@ -370,7 +376,10 @@ static uint64_t rtl_apu_access_master(void) {
   /* A refresh point from the instruction's start up to its access stalls
    * the access; the clock pays for it at the next charge. */
   m += snes_refresh_stall(g_snes, start, lead);
-  return m;
+  /* Normal-tempo fast-forward: the SPC sees the virtual master clock,
+   * advancing at 1/factor of the CPU clock. At 1x with no accumulated
+   * lag this is the identity mapping. */
+  return rtl_apu_ff_virtual_master(&s_apu_ff_clock, m);
 }
 static uint64_t rtl_apu_half_ticks(void) {
   const uint64_t m = rtl_apu_access_master();
@@ -686,6 +695,7 @@ void rtl_reset_host_pacing(void) {
   // g_cpu); anchor the sync pointer to its current value so the first post-reset
   // catch-up sees a zero delta rather than the whole run's accumulated cycles.
   g_apu_last_sync_master = g_cpu.master_cycles;
+  rtl_apu_ff_clock_init(&s_apu_ff_clock);
   snes_mod_audio_stop_all();
 
   /* The DRAM refresh tax carries a SUB-SCANLINE remainder across frames, and
@@ -715,6 +725,7 @@ uint64_t RtlStateGeneration(void) { return s_state_generation; }
 static void rtl_reset_audio_state(void) {
   RtlApuLock();
   g_audio_fast_forward = false;
+  rtl_apu_ff_clock_init(&s_apu_ff_clock);
   rtl_reset_audio_delivery();
   if (g_spc_player) g_spc_player->initialize(g_spc_player);
   RtlApuUnlock();
@@ -1237,48 +1248,75 @@ static const uint8 *rtl_split_msu1_trailer(const void *data, size_t *size, size_
 
 static size_t rtl_save_snapshot_memory(void *data, size_t capacity, bool with_msu1);
 
-bool RtlSaveSnapshot(const char *filename) {
-  if (g_rtl_game_info && g_rtl_game_info->snapshot_allowed &&
-      !g_rtl_game_info->snapshot_allowed()) return false;
-  /* Guarded games use the same envelope and validation for files and memory.
-   * Count first: game extensions may contain a runtime-sized actor roster. */
-  if (g_rtl_game_info && g_rtl_game_info->snapshot_guard_identity &&
-      g_rtl_game_info->snapshot_guard_identity()) {
-    size_t capacity=rtl_save_snapshot_memory(NULL,0,true);
-    if (!capacity) return false;
-    void *bytes=malloc(capacity);
-    if (!bytes) return false;
-    size_t size=rtl_save_snapshot_memory(bytes,capacity,true);
-    bool ok=false;
-    if (size) {
-      FILE *out=fopen(filename,"wb");
-      if (out) { ok=fwrite(bytes,1,size,out)==size; if(fclose(out)!=0)ok=false; }
-    }
-    free(bytes);
-    return ok;
-  }
-  FILE *f = fopen(filename, "wb");
-  if (!f) {
-    printf("Failed fopen for save: %s\n", filename);
+/* fsync the directory holding `path` so a rename into it survives a
+ * power loss, where the platform supports it. The atomic store already
+ * fsyncs the staging file before renaming; without the directory sync
+ * the new name itself may still roll back. Filesystems that cannot sync
+ * a directory (EINVAL/ENOTSUP/EOPNOTSUPP) count as "not available" and
+ * do not fail an otherwise published file. */
+static bool rtl_sync_parent_dir(const char *path) {
+#ifdef _WIN32
+  (void)path;
+  return true; /* MoveFileEx WRITE_THROUGH covers the rename there. */
+#else
+  const char *slash = strrchr(path, '/');
+  size_t n = !slash ? 1 : slash == path ? 1 : (size_t)(slash - path);
+  char *dir = malloc(n + 1);
+  if (!dir) return false;
+  if (!slash) dir[0] = '.';
+  else if (slash == path) dir[0] = '/';
+  else memcpy(dir, path, n);
+  dir[n] = 0;
+  int fd = open(dir, O_RDONLY);
+  free(dir);
+  if (fd < 0) return false;
+  bool ok = fsync(fd) == 0;
+  if (!ok && (errno == EINVAL || errno == ENOTSUP || errno == EOPNOTSUPP))
+    ok = true;
+  if (close(fd) != 0 && ok && errno != EINVAL) ok = false;
+  return ok;
+#endif
+}
+
+/* Publish a complete in-memory image over `path`: exclusive staging
+ * file in the same directory, fsync, atomic rename, directory fsync.
+ * A failure at any point leaves the previous destination untouched. */
+static bool rtl_publish_file(const char *path, const void *bytes, size_t size) {
+  if (!path || !*path || (!bytes && size)) return false;
+  if (!recomp_atomic_file_store(path, bytes, size)) return false;
+  if (!rtl_sync_parent_dir(path)) {
+    fprintf(stderr, "[saves] published %s but directory sync failed\n", path);
     return false;
   }
-  uint32 hdr[2] = { RTL_SAV_MAGIC, RTL_SAV_VERSION };
-  bool header_ok = fwrite(hdr, sizeof(hdr), 1, f) == 1;
-  RtlApuLock();
-  FileSli fs = { { &file_sli_func }, f, true, !header_ok };
-  if (header_ok) {
-    snes_saveload_set_version(RTL_SAV_VERSION);
-    snes_saveload(g_snes, &fs.base);
+  return true;
+}
+
+bool RtlSaveSnapshot(const char *filename) {
+  if (!filename || !*filename) return false;
+  if (g_rtl_game_info && g_rtl_game_info->snapshot_allowed &&
+      !g_rtl_game_info->snapshot_allowed()) return false;
+  /* Guarded and unguarded states share one publication path: serialize
+   * the complete image in memory (guard envelope + CRC included when
+   * the title provides an identity), then publish it atomically. The
+   * destination is never truncated in place, so a crash or a failed
+   * write keeps the previous state loadable. Count first: game
+   * extensions may contain a runtime-sized actor roster, and a title
+   * chunk whose size changes between the count and capture passes is
+   * recounted a bounded number of times instead of failing. */
+  for (int attempt = 0; attempt < 3; attempt++) {
+    size_t capacity = rtl_save_snapshot_memory(NULL, 0, true);
+    if (!capacity || capacity > RTL_SAV_MAX_SIZE) return false;
+    void *bytes = malloc(capacity);
+    if (!bytes) return false;
+    size_t size = rtl_save_snapshot_memory(bytes, capacity, true);
+    if (!size) { free(bytes); continue; }
+    bool ok = rtl_publish_file(filename, bytes, size);
+    free(bytes);
+    if (!ok) printf("Save write error: %s\n", filename);
+    return ok;
   }
-  /* v5: game-specific chunk (task-slot resume contexts etc.). Streamed
-   * through the same FileSli so the format stays one linear blob. */
-  if (g_rtl_game_info && g_rtl_game_info->state_save_extra)
-    g_rtl_game_info->state_save_extra(&fs.base);
-  if (header_ok) rtl_write_msu1_trailer(&fs.base);
-  RtlApuUnlock();
-  if (fs.error) printf("Save write error: %s\n", filename);
-  bool close_ok = fclose(f) == 0;
-  return !fs.error && close_ok;
+  printf("Save write error: %s (snapshot size unstable)\n", filename);
+  return false;
 }
 
 static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_file);
@@ -1936,8 +1974,9 @@ void RtlAudioRewindProducer(uint32_t cursor) {
   RtlApuUnlock();
 }
 
-void RtlSaveLoad(int cmd, int slot) {
+bool RtlSaveLoad(int cmd, int slot) {
   char name[RTL_SAVE_PATH_MAX];
+  if (cmd != kSaveLoad_Save && cmd != kSaveLoad_Load) return false;
   RtlEnsureSaveDir();
   RtlSaveSlotPath(slot, name, sizeof(name));
   if (!name[0]) {
@@ -1945,7 +1984,7 @@ void RtlSaveLoad(int cmd, int slot) {
       cmd == kSaveLoad_Save ? "Saving" : "Loading", slot);
     host_report_breadcrumb("savestate %s FAILED: path too long",
       cmd == kSaveLoad_Save ? "save" : "load");
-    return;
+    return false;
   }
   printf("*** %s slot %d: %s\n",
     cmd == kSaveLoad_Save ? "Saving" : "Loading", slot, name);
@@ -1954,10 +1993,15 @@ void RtlSaveLoad(int cmd, int slot) {
    * needs to distinguish them without the user remembering. */
   host_report_breadcrumb("savestate %s: %s",
       cmd == kSaveLoad_Save ? "save" : "load", name);
-  if (cmd == kSaveLoad_Save)
-    RtlSaveSnapshot(name);
-  else
-    RtlLoadSnapshot(name);
+  bool ok = cmd == kSaveLoad_Save ? RtlSaveSnapshot(name)
+                                  : RtlLoadSnapshot(name);
+  if (!ok) {
+    fprintf(stderr, "*** %s slot %d FAILED: %s\n",
+      cmd == kSaveLoad_Save ? "Saving" : "Loading", slot, name);
+    host_report_breadcrumb("savestate %s FAILED: %s",
+        cmd == kSaveLoad_Save ? "save" : "load", name);
+  }
+  return ok;
 }
 
 
@@ -2794,6 +2838,7 @@ void RtlAudioSetProducerWait(void (*wait_for_consumer)(void)) {
 
 void RtlAudioWaitForConsumer(void) {
   if (!g_audio_producer_wait || g_audio_fast_forward ||
+      rtl_apu_ff_active(&s_apu_ff_clock) ||
       g_rtl_speculative_frame || g_audio_producer_wait_active)
     return;
   /* A host may inspect its FIFO using RtlApuLock/Unlock in the callback.
@@ -2807,6 +2852,22 @@ void RtlAudioSetFastForward(bool active) {
   if (active == g_audio_fast_forward) return;
   RtlApuLock();
   g_audio_fast_forward = active;
+  RtlApuUnlock();
+}
+
+/* Known-factor fast-forward (Android drawer 1x/2x/3x): decouple the
+ * SPC/DSP timeline so audio plays at normal tempo/pitch. Factor 1
+ * restores 1:1 advance (accumulated lag is kept, so there is no
+ * catch-up burst). Only the master-clock APU model can decouple; the
+ * frame-quantized model keeps the legacy drop behaviour. */
+void RtlAudioSetFastForwardFactor(double factor) {
+  RtlApuLock();
+  if (rtl_apu_master_clock()) {
+    rtl_apu_ff_set_factor(&s_apu_ff_clock, g_cpu.master_cycles, factor);
+    g_audio_fast_forward = false;
+  } else {
+    g_audio_fast_forward = factor > 1.0;
+  }
   RtlApuUnlock();
 }
 
@@ -2934,9 +2995,10 @@ uint32_t RtlAudioQueuedNatives(void) {
   return queued;
 }
 
-/* Move the queued natives into the bridge. During fast-forward only the
- * newest natives that fit the startup cushion enter it, so turbo plays
- * current audio and leaves no stale latency behind when it ends. */
+/* Move the queued natives into the bridge. Decoupled fast-forward
+ * produces PCM in real time, so everything is pushed. Only legacy
+ * uncapped turbo keeps just the newest natives that fit the startup
+ * cushion, so it leaves no stale latency behind when it ends. */
 static void rtl_audio_drain_natives(Dsp *dsp) {
   uint32_t available = dsp_available(dsp);
   if (!available) return;
@@ -3014,13 +3076,22 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity) {
   const uint64_t recoveries = s_audio_bridge_recoveries;
   const uint64_t ff_drops = s_audio_bridge_fast_forward_drops;
   const double rate = s_render_output_rate;
+  const double ff_factor = rtl_apu_ff_factor(&s_apu_ff_clock);
+  const bool ff_decoupled = rtl_apu_ff_active(&s_apu_ff_clock);
+  const bool ff_legacy = g_audio_fast_forward;
+  const double ff_lag_ms = (double)rtl_apu_ff_lag_master(
+      &s_apu_ff_clock, g_cpu.master_cycles) * 1000.0 /
+      (double)RTL_MASTER_PER_SEC;
+  const uint64_t ff_resyncs = s_apu_ff_clock.resyncs;
   RtlApuUnlock();
   return snprintf(out, capacity,
       "{\"open\":%s,\"core\":\"recomp-audio-core\",\"profile\":\"gba\","
       "\"source_hz\":%.0f,\"output_hz\":%.0f,\"target_ms\":%.3f,\"fill_ms\":%.3f,"
       "\"correction\":%.6f,\"pushed_frames\":%llu,\"pulled_frames\":%llu,"
       "\"underrun_events\":%llu,\"overflow_drops\":%llu,\"stretch_events\":%llu,"
-      "\"stretch_frames\":%llu,\"fast_forward_drops\":%llu,\"recoveries\":%llu}",
+      "\"stretch_frames\":%llu,\"fast_forward_drops\":%llu,\"recoveries\":%llu,"
+      "\"ff_audio_mode\":\"%s\",\"ff_factor\":%.3f,\"apu_lag_ms\":%.3f,"
+      "\"ff_resyncs\":%llu}",
       open ? "true" : "false", RTL_AUDIO_NATIVE_RATE, rate, RTL_AUDIO_TARGET_MS, fill,
       stats.last_correction,
       (unsigned long long)(past.pushed_frames + stats.pushed_frames),
@@ -3029,7 +3100,10 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity) {
       (unsigned long long)(past.overflow_drops + stats.overflow_drops),
       (unsigned long long)(past.stretch_events + stats.stretch_events),
       (unsigned long long)(past.stretch_frames + stats.stretch_frames),
-      (unsigned long long)ff_drops, (unsigned long long)recoveries);
+      (unsigned long long)ff_drops, (unsigned long long)recoveries,
+      ff_decoupled ? "apu-decoupled-normal-tempo"
+                   : ff_legacy ? "legacy-turbo-drop" : "normal",
+      ff_factor, ff_lag_ms, (unsigned long long)ff_resyncs);
 }
 
 /* Battery-backed SRAM + savestate slots live under RtlSaveRoot() (default
@@ -3189,6 +3263,30 @@ void RtlSramFilePath(char *buf, size_t buflen) {
                   buf, buflen, "Battery save");
 }
 
+/* Read a whole file into a fresh buffer. Returns NULL when the file is
+ * missing/unreadable or larger than `cap`; *size_out is set only on
+ * success. A zero-byte file yields a non-NULL buffer with size 0. */
+static uint8 *rtl_read_whole_file(const char *path, size_t cap,
+                                  size_t *size_out) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  if (fseek(f, 0, SEEK_END)) { fclose(f); return NULL; }
+  long end = ftell(f);
+  if (end < 0 || (uint64_t)end > cap || fseek(f, 0, SEEK_SET)) {
+    fclose(f);
+    return NULL;
+  }
+  uint8 *bytes = malloc(end ? (size_t)end : 1);
+  if (!bytes) { fclose(f); return NULL; }
+  bool ok = fread(bytes, 1, (size_t)end, f) == (size_t)end;
+  /* The file must not have grown past the measured size either. */
+  if (ok && fgetc(f) != EOF) ok = false;
+  if (fclose(f) != 0) ok = false;
+  if (!ok) { free(bytes); return NULL; }
+  *size_out = (size_t)end;
+  return bytes;
+}
+
 void RtlMigrateLegacySram(const char *legacy_title) {
   /* Only migrate into the main offline root — never into a netplay sandbox. */
   if (!legacy_title || !*legacy_title) return;
@@ -3198,84 +3296,130 @@ void RtlMigrateLegacySram(const char *legacy_title) {
   if (!cur_path[0]) return;
   FILE *cur = fopen(cur_path, "rb");
   if (cur) { fclose(cur); return; }   /* already on the generic name */
+  /* A surviving .bak is a recovery candidate for RtlReadSram; do not
+   * shadow it with a legacy file. */
+  char bak_path[RTL_SAVE_PATH_MAX];
+  if (save_path_built(snprintf(bak_path, sizeof(bak_path), "%s.bak", cur_path),
+                      bak_path, sizeof(bak_path), "Battery save backup")) {
+    FILE *bak = fopen(bak_path, "rb");
+    if (bak) { fclose(bak); return; }
+  }
   char legacy[RTL_SAVE_PATH_MAX];
   if (!save_path_built(snprintf(legacy, sizeof(legacy), "saves/%s.srm", legacy_title),
                        legacy, sizeof(legacy), "Legacy battery save")) return;
   if (strcmp(legacy, cur_path) == 0) return;
-  FILE *in = fopen(legacy, "rb");
-  if (!in) return;
+  size_t size = 0;
+  uint8 *bytes = rtl_read_whole_file(legacy, RTL_SAV_MAX_SIZE, &size);
+  if (!bytes) return;
   RtlEnsureSaveDir();
-  FILE *out = fopen(cur_path, "wb");
-  if (!out) { fclose(in); return; }
-  char buf[4096];
-  size_t n;
-  while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
-    fwrite(buf, 1, n, out);
-  fclose(in);
-  fclose(out);
-  fprintf(stderr, "[saves] migrated legacy %s -> %s\n", legacy, cur_path);
+  bool ok = rtl_publish_file(cur_path, bytes, size);
+  free(bytes);
+  if (ok)
+    fprintf(stderr, "[saves] migrated legacy %s -> %s\n", legacy, cur_path);
 }
 
-void RtlReadSram(void) {
+/* Load one exact-size SRAM image from `path` into a fresh buffer, or
+ * NULL when missing/short/oversized/unreadable. Live SRAM is only ever
+ * overwritten from a complete, exact-size image. */
+static uint8 *rtl_read_sram_image(const char *path, size_t expected) {
+  size_t size = 0;
+  uint8 *bytes = rtl_read_whole_file(path, expected, &size);
+  if (!bytes) return NULL;
+  if (size != expected) { free(bytes); return NULL; }
+  return bytes;
+}
+
+int RtlReadSram(void) {
   if (!g_sram || g_sram_size <= 0)
-    return;
+    return 0;
   char path[RTL_SAVE_PATH_MAX];
-  RtlMigrateLegacySram(g_rtl_game_info->title);
+  if (g_rtl_game_info && g_rtl_game_info->title)
+    RtlMigrateLegacySram(g_rtl_game_info->title);
   RtlSramFilePath(path, sizeof(path));
   if (!path[0]) {
     fprintf(stderr, "[saves] Battery save read FAILED\n");
-    return;
+    return 0;
   }
-  FILE *f = fopen(path, "rb");
-  if (f) {
-    if (fread(g_sram, 1, g_sram_size, f) != g_sram_size)
-      fprintf(stderr, "Error reading %s\n", path);
-    fclose(f);
+  uint8 *bytes = rtl_read_sram_image(path, (size_t)g_sram_size);
+  if (bytes) {
+    memcpy(g_sram, bytes, (size_t)g_sram_size);
+    free(bytes);
+    return 1;
   }
+  /* Main image missing or invalid (short, oversized, unreadable):
+   * recover the one-revision backup instead of booting on a partial
+   * overwrite. The backup is republished as the main file without
+   * touching the .bak itself, so a crash mid-recovery still leaves a
+   * valid copy. */
+  char bak[RTL_SAVE_PATH_MAX];
+  if (!save_path_built(snprintf(bak, sizeof(bak), "%s.bak", path),
+                       bak, sizeof(bak), "Battery save backup"))
+    return 0;
+  bytes = rtl_read_sram_image(bak, (size_t)g_sram_size);
+  if (!bytes) {
+    fprintf(stderr, "[saves] no valid battery save at %s (or %s)\n",
+            path, bak);
+    return 0;
+  }
+  memcpy(g_sram, bytes, (size_t)g_sram_size);
+  fprintf(stderr, "[saves] recovered battery save from %s\n", bak);
+  RtlEnsureSaveDir();
+  if (!rtl_publish_file(path, bytes, (size_t)g_sram_size))
+    fprintf(stderr, "[saves] recovered in memory; republishing %s failed\n",
+            path);
+  free(bytes);
+  return 1;
 }
 
 int RtlWriteSramImage(const char *path, const uint8 *bytes, size_t size) {
   if (!path || !*path || (!bytes && size))
     return 0;
   size_t length = strlen(path);
-  if (length > SIZE_MAX / 2 - 5)
+  if (length > SIZE_MAX - 5)
     return 0;
-  char *bak = malloc((length + 5) * 2);
+  char *bak = malloc(length + 5);
   if (!bak)
     return 0;
-  char *tmp = bak + length + 5;
   memcpy(bak, path, length); memcpy(bak + length, ".bak", 5);
-  memcpy(tmp, path, length); memcpy(tmp + length, ".tmp", 5);
-  /* The shared backend owns unique temporary creation, durable writes and
-   * staging publication. SNES keeps its one-revision backup/rollback policy. */
-  if (!recomp_atomic_file_store(tmp, bytes, size)) {
-    fprintf(stderr, "Unable to write %s\n", tmp);
-    free(bak);
-    return 0;
-  }
-  /* Keep exactly one previous revision. A missing current file (first save
-   * in this namespace) is not an error. */
-  remove(bak);
-  FILE *cur = fopen(path, "rb");
-  if (cur) {
-    fclose(cur);
-    if (rename(path, bak) != 0) {
-      fprintf(stderr, "Unable to rotate %s to %s\n", path, bak);
-      remove(tmp);
+  /* Keep exactly one previous revision WITHOUT a crash window: copy
+   * the current main image to .bak (atomically published over any old
+   * backup) while the main file stays in place, then publish the new
+   * image over the main file the same way. At every instant at least
+   * one of main/.bak holds a complete previous-or-new image; the old
+   * rotate-by-rename left a window with no main file at all. A missing
+   * current file (first save, or a .bak-only recovery state) keeps
+   * whatever .bak exists. If the current file exists but cannot be
+   * read whole, abort rather than destroy the only copy. */
+  size_t current_size = 0;
+  uint8 *current = rtl_read_whole_file(path, RTL_SAV_MAX_SIZE,
+                                       &current_size);
+  if (!current) {
+    FILE *probe = fopen(path, "rb");
+    if (probe) {
+      fclose(probe);
+      fprintf(stderr, "Unable to back up %s; keeping it\n", path);
+      free(bak);
+      return 0;
+    }
+    if (errno != ENOENT) {
+      fprintf(stderr, "Unable to inspect %s; keeping it\n", path);
+      free(bak);
+      return 0;
+    }
+  } else {
+    bool backed_up = rtl_publish_file(bak, current, current_size);
+    free(current);
+    if (!backed_up) {
+      fprintf(stderr, "Unable to write %s; keeping %s\n", bak, path);
       free(bak);
       return 0;
     }
   }
-  if (rename(tmp, path) != 0) {
+  bool ok = rtl_publish_file(path, bytes, size);
+  if (!ok)
     fprintf(stderr, "Unable to publish %s\n", path);
-    /* Put the previous revision back so the namespace still has a file. */
-    rename(bak, path);
-    remove(tmp);
-    free(bak);
-    return 0;
-  }
   free(bak);
-  return 1;
+  return ok ? 1 : 0;
 }
 
 int RtlTryWriteSram(void) {

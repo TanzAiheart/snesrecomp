@@ -35,9 +35,11 @@
 #include "netplay/snes_netplay.h"
 
 #include "common_rtl.h"
+#include <recomp_persistence/atomic_file.h>
 #include "desktop/sdl_compat.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -242,20 +244,21 @@ static int read_thumb(int slot, uint32_t *out)
 static void write_thumb(int slot, const uint32_t *src)
 {
     char path[RTL_SAVE_PATH_MAX];
-    FILE *f;
-    uint32_t hdr[3];
-
     if (!thumb_path(slot, path, sizeof(path)))
         return;
-    f = fopen(path, "wb");
-    if (!f)
-        return;
-    hdr[0] = SSM_THUMB_MAGIC;
-    hdr[1] = (uint32_t)SSM_THUMB_W;
-    hdr[2] = (uint32_t)SSM_THUMB_H;
-    fwrite(hdr, sizeof(uint32_t), 3, f);
-    fwrite(src, sizeof(uint32_t), (size_t)SSM_THUMB_W * SSM_THUMB_H, f);
-    fclose(f);
+    /* Publish atomically like the state itself: a crash mid-write must
+     * not leave a truncated sidecar (read_thumb would reject it, but
+     * the previous thumbnail is worth keeping). */
+    size_t pixels = (size_t)SSM_THUMB_W * SSM_THUMB_H;
+    size_t bytes = sizeof(uint32_t) * (3 + pixels);
+    uint32_t *image = malloc(bytes);
+    if (!image) return;
+    image[0] = SSM_THUMB_MAGIC;
+    image[1] = (uint32_t)SSM_THUMB_W;
+    image[2] = (uint32_t)SSM_THUMB_H;
+    memcpy(image + 3, src, pixels * sizeof(uint32_t));
+    recomp_atomic_file_store(path, image, bytes);
+    free(image);
 }
 
 /* Rescan every slot's sidecar. Only on open and after a save, not per frame:

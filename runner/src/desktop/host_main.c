@@ -50,6 +50,7 @@
 #include "host_pad_binding.h"
 #ifdef __ANDROID__
 #include "android_host.h"
+#include "android_ff_pacing.h"
 #endif
 #include "runner_input.h"
 
@@ -336,8 +337,10 @@ double snesrecomp_host_present_alpha(void) { return g_present_alpha; }
 static bool g_reset_clock;
 static double g_simulation_hz = SNES_HOST_NTSC_HZ;
 /* Android fast-forward (settings drawer): pace the guest at a multiple of
- * its field rate. Presentation still presents each simulated frame; the
- * pacing clock simply makes frames due sooner. 1x everywhere else. */
+ * its field rate; the pacing clock simply makes frames due sooner.
+ * Presentation is throttled separately to the panel refresh rate (see
+ * android_ff_pacing.h), so presents may skip simulated frames while
+ * emulation never does. 1x everywhere else. */
 static double EffectiveSimulationHz(void) {
 #ifdef __ANDROID__
   return g_simulation_hz * snesrecomp_android_speed_value();
@@ -661,6 +664,19 @@ static double WantedPresentationHz(double refresh) {
 }
 static bool PresentationDecoupled(void) { return WantedPresentationHz(0) > 0; }
 
+/* Android drawer fast-forward above 1x. Like turbo, it must not wait on
+ * the panel swap: on a 60 Hz panel a vsync-blocked present would cap
+ * emulation at the refresh rate no matter the multiplier. Presents are
+ * instead throttled in software to the refresh rate (android_ff_pacing.h)
+ * while emulation runs every frame. */
+static bool AndroidFastForward(void) {
+#ifdef __ANDROID__
+  return snesrecomp_android_speed_value() > 1;
+#else
+  return false;
+#endif
+}
+
 /* The swap interval this host wants: 0 immediate, 1 wait for the panel, -1
  * late-swap-tearing ("adaptive" in the launcher -- sync above the refresh,
  * immediate below, so a dropped frame tears instead of halving the rate).
@@ -670,7 +686,8 @@ static bool PresentationDecoupled(void) { return WantedPresentationHz(0) > 0; }
  * on both clocks can otherwise stretch a game frame across two refreshes.
  * Keep the saved Off/On/Adaptive choice for a matching display. */
 static int VSyncInterval(void) {
-  if (PresentationDecoupled() || g_config.disable_frame_delay || g_turbo) return 0;
+  if (PresentationDecoupled() || g_config.disable_frame_delay || g_turbo ||
+      AndroidFastForward()) return 0;
   double refresh = DisplayRefresh();
   if (refresh > 0 && fabs(refresh - g_simulation_hz) > 1.5) return 0;
   switch (g_config.vsync) {
@@ -793,24 +810,36 @@ int snesrecomp_get_vsync(void)
     return (int)g_config.vsync;
 }
 
-/* Follow display changes as well as turbo without replacing the saved setting.
- * Reconfigure only when the effective interval changes. */
+/* Follow display changes as well as turbo and the Android fast-forward
+ * speed without replacing the saved setting. Reconfigure when the
+ * effective interval changes, and also on a turbo/speed change even if
+ * the interval happens to stay the same, so the renderer is re-applied
+ * the moment fast-forward starts or ends. */
 static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
-    double *last_turbo_present, int *last_interval, double *next_check)
+    double *last_turbo_present, int *last_interval, double *next_check,
+    int *last_speed)
 {
     if (capture_mode) return;
     bool cur = g_turbo != 0;
     bool turbo_changed = cur != *last_turbo;
+#ifdef __ANDROID__
+    int speed = snesrecomp_android_speed_value();
+#else
+    int speed = 1;
+#endif
+    bool speed_changed = speed != *last_speed;
     double now = MonotonicSeconds();
-    if (!turbo_changed && now < *next_check)
+    if (!turbo_changed && !speed_changed && now < *next_check)
         return;
     *next_check = now + 0.25;
     if (turbo_changed) {
         *last_turbo = cur;
         *last_turbo_present = 0.0;
     }
+    if (speed_changed)
+        *last_speed = speed;
     int interval = VSyncInterval();
-    if (!turbo_changed && interval == *last_interval)
+    if (!turbo_changed && !speed_changed && interval == *last_interval)
         return;
     *last_interval = interval;
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
@@ -3187,6 +3216,12 @@ static bool RunRewindRequest(bool *running) {
 
 static SDL_mutex *g_audio_mutex;
 static SDL_AudioDeviceID g_audio_device;
+/* Diagnostics snapshot of the opened device (see
+ * snesrecomp_host_audio_diagnostics). Written at open/pause/close on
+ * the host thread, read from the Android UI thread via JNI. */
+static volatile int g_audio_diag_open, g_audio_diag_rate;
+static volatile int g_audio_diag_channels, g_audio_diag_buffer_frames;
+static volatile int g_audio_diag_paused = 1;
 /* Only the thread executing guest work may wait for the audio consumer. */
 static _Thread_local bool g_audio_producer_active;
 static _Thread_local unsigned g_apu_lock_depth;
@@ -3304,6 +3339,7 @@ static void SDLCALL AudioCallback(void *userdata, Uint8 *stream, int len) {
 #endif
 
 static void SetAudioPaused(bool paused) {
+  g_audio_diag_paused = paused ? 1 : 0;
 #if SNESRECOMP_SDL3
   if (g_audio_stream) {
     if (paused) SDL_PauseAudioStreamDevice(g_audio_stream);
@@ -3312,6 +3348,22 @@ static void SetAudioPaused(bool paused) {
 #else
   if (g_audio_device) SDL_PauseAudioDevice(g_audio_device, paused);
 #endif
+}
+
+int snesrecomp_host_audio_diagnostics(char *buf, int buf_size) {
+  if (!buf || buf_size <= 0) return 0;
+  char delivery[512];
+  int delivery_len = RtlAudioDeliveryStatsJson(delivery, sizeof delivery);
+  int used = snprintf(buf, (size_t)buf_size,
+      "audio device: %s  rate: %d Hz  channels: %d  buffer: %d frames\n"
+      "audio stream paused: %s  mixer gain: %d/128  config volume: %d%%\n"
+      "audio delivery: %s\n",
+      g_audio_diag_open ? "open" : "not open", g_audio_diag_rate,
+      g_audio_diag_channels, g_audio_diag_buffer_frames,
+      g_audio_diag_paused ? "on" : "off", g_sdl_audio_mixer_volume,
+      g_config.volume,
+      delivery_len > 0 ? delivery : "unavailable");
+  return used < buf_size ? used : buf_size - 1;
 }
 
 /* ── SDL_Renderer presenter ───────────────────────────────────────────────── */
@@ -3403,6 +3455,9 @@ static bool SdlRenderer_Init(SDL_Window *window) {
            DisplayRefresh(), g_simulation_hz);
   }
   g_renderer = renderer;
+#ifdef __ANDROID__
+  snesrecomp_android_note_vsync_interval(VSyncInterval());
+#endif
 
   g_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                                 g_snes_width, g_snes_height);
@@ -3710,6 +3765,45 @@ static bool AndroidGlslTryPresent(void) {
     g_config.video_filter = kSnesVideoFilter_SharpShimmerless;
   return ok;
 }
+/* Screenshot capture: read back only the present rect, after the frame
+ * is drawn (GLSL preset or normal blit) and before SDL_RenderPresent
+ * swaps it away. The Java overlay is a separate view, never part of
+ * this surface, so it cannot appear. While paused the paused loop
+ * presents the same frame every iteration, so a request made while
+ * paused captures that exact frame on the next present. */
+static void AndroidScreenshotCaptureIfRequested(void) {
+  if (snesrecomp_android_screenshot_state() != 1) return;
+  const int width = g_sdl_present_rect.w, height = g_sdl_present_rect.h;
+  if (!g_renderer || width <= 0 || height <= 0 ||
+      (int64_t)width * height > 16 * 1024 * 1024) {
+    snesrecomp_android_screenshot_store_failed(width, height);
+    return;
+  }
+#if SNESRECOMP_SDL3
+  SDL_Surface *native = SDL_RenderReadPixels(g_renderer, &g_sdl_present_rect);
+  SDL_Surface *rgba = native
+      ? SDL_ConvertSurface(native, SDL_PIXELFORMAT_RGBA32) : NULL;
+  if (native) SDL_DestroySurface(native);
+  if (!rgba || !rgba->pixels || rgba->w != width || rgba->h != height) {
+    if (rgba) SDL_DestroySurface(rgba);
+    snesrecomp_android_screenshot_store_failed(width, height);
+    return;
+  }
+  snesrecomp_android_screenshot_store(rgba->pixels, rgba->pitch, width, height);
+  SDL_DestroySurface(rgba);
+#else
+  uint8_t *pixels = malloc((size_t)width * (size_t)height * 4);
+  if (!pixels ||
+      SDL_RenderReadPixels(g_renderer, &g_sdl_present_rect,
+                           SDL_PIXELFORMAT_RGBA32, pixels, width * 4) != 0) {
+    free(pixels);
+    snesrecomp_android_screenshot_store_failed(width, height);
+    return;
+  }
+  snesrecomp_android_screenshot_store(pixels, width * 4, width, height);
+  free(pixels);
+#endif
+}
 #endif
 static void SdlRenderer_EndDraw(void) {
   HostProfileToken phase=ProfileStart();
@@ -3725,6 +3819,7 @@ static void SdlRenderer_EndDraw(void) {
     ProfileEnd(SNES_HOST_BLIT,phase);
     if (HeadlessCapture_FrameWanted(g_present_frame))
       CaptureSdlFrame(g_present_frame);
+    AndroidScreenshotCaptureIfRequested();
     phase=ProfileStart();SDL_RenderPresent(g_renderer);ProfileEnd(SNES_HOST_SWAP,phase);
     snesrecomp_android_refresh_shader_diagnostics();
     return;
@@ -3799,6 +3894,9 @@ static void SdlRenderer_EndDraw(void) {
   ProfileEnd(SNES_HOST_BLIT,phase);
   if (HeadlessCapture_FrameWanted(g_present_frame))
     CaptureSdlFrame(g_present_frame);
+#ifdef __ANDROID__
+  AndroidScreenshotCaptureIfRequested();
+#endif
   phase=ProfileStart();SDL_RenderPresent(g_renderer);ProfileEnd(SNES_HOST_SWAP,phase);
 #ifdef __ANDROID__
   snesrecomp_android_refresh_shader_diagnostics();
@@ -3809,8 +3907,13 @@ static void SdlRenderer_EndDraw(void) {
  * settings a live renderer holds need re-applying. */
 static void SdlRenderer_Reconfigure(void) {
   if (!g_renderer) return;
-  if (g_config.output_method != kOutputMethod_SDLSoftware)
-    snesrecomp_sdl_set_render_vsync(g_renderer, VSyncInterval());
+  if (g_config.output_method != kOutputMethod_SDLSoftware) {
+    int interval = VSyncInterval();
+    snesrecomp_sdl_set_render_vsync(g_renderer, interval);
+#ifdef __ANDROID__
+    snesrecomp_android_note_vsync_interval(interval);
+#endif
+  }
   if (g_texture)
     snesrecomp_sdl_set_texture_linear(g_texture, g_config.linear_filtering);
 }
@@ -5773,6 +5876,14 @@ error_reading:;
       printf("Failed to open audio device: %s\n", SDL_GetError());
       return 1;
     }
+    g_audio_diag_open = 1;
+    g_audio_diag_rate = have.freq;
+    g_audio_diag_channels = have.channels;
+#if SNESRECOMP_SDL3
+    g_audio_diag_buffer_frames = g_config.audio_samples;
+#else
+    g_audio_diag_buffer_frames = have.samples;
+#endif
     RtlAudioSetProducerWait(HostWaitForAudioProducer);
     /* The SPC's native rate is 32040 Hz (1.024 MHz / 32), not 32000.
      * recomp-audio-core converts onto the device rate and cannot infer it. */
@@ -5893,7 +6004,11 @@ error_reading:;
   bool last_turbo = false;
   double last_turbo_present = 0.0;
   int last_vsync_interval = -2;
+  int last_vsync_speed = 1;
   double next_vsync_check = 0.0;
+#ifdef __ANDROID__
+  double android_ff_next_present = 0.0; /* FF present schedule, 0 = unset */
+#endif
 
   /* Rewind ring: reads the env overrides and reserves slot headers; the
    * buffer itself is allocated lazily on the first capture. */
@@ -6116,7 +6231,7 @@ error_reading:;
       SetAudioPaused(audiopaused);
     }
     SyncPresentationVSync(capture_mode, &last_turbo, &last_turbo_present,
-        &last_vsync_interval, &next_vsync_check);
+        &last_vsync_interval, &next_vsync_check, &last_vsync_speed);
 
     if (lua_bridge_paused()) {
       snes_host_clock_reset(&video_clock, MonotonicSeconds(), EffectiveSimulationHz(), presentation_hz);
@@ -6443,7 +6558,7 @@ error_reading:;
       inputs |= HeadlessCapture_InputWord(frameCtr + 1);
     }
     SyncPresentationVSync(capture_mode, &last_turbo, &last_turbo_present,
-        &last_vsync_interval, &next_vsync_check);
+        &last_vsync_interval, &next_vsync_check, &last_vsync_speed);
     if (g_script_quit) {
       running = false;
       exit_reason = g_script_failed ? "script until timed out" : "script quit";
@@ -6467,9 +6582,30 @@ error_reading:;
     }
     HostRamWatch(frameCtr);
     if (game->before_run_frame) game->before_run_frame();
-    /* Turbo keeps only the newest PCM that fits the delivery cushion, so its
-     * backlog never becomes latency once it ends. */
-    RtlAudioSetFastForward((g_turbo || EffectiveSimulationHz() > g_simulation_hz) && !prepare_frame && !capture_mode);
+    /* Android fast-forward has a known factor: decouple the SPC/DSP
+     * timeline so audio plays at normal tempo/pitch. Desktop turbo is
+     * uncapped, so it keeps only the newest PCM that fits the delivery
+     * cushion and leaves no backlog latency once it ends. */
+#ifdef __ANDROID__
+    if (!prepare_frame && !capture_mode)
+      RtlAudioSetFastForwardFactor((double)snesrecomp_android_speed_value());
+    else
+      RtlAudioSetFastForwardFactor(1.0);
+#else
+    /* Dev/test hook: SNESRECOMP_FF_FACTOR=3 exercises the decoupled
+     * normal-tempo APU timeline on desktop routes. */
+    {
+      static double env_factor = -1.0;
+      if (env_factor < 0.0) {
+        const char *e = getenv("SNESRECOMP_FF_FACTOR");
+        env_factor = e ? atof(e) : 0.0;
+      }
+      if (env_factor > 1.0 && !prepare_frame)
+        RtlAudioSetFastForwardFactor(env_factor);
+      else
+        RtlAudioSetFastForward(g_turbo && !prepare_frame && !capture_mode);
+    }
+#endif
     g_audio_producer_active = paced_realtime && g_audio_device != 0;
     /* Run-ahead owns the whole frame when it is on: it advances the guest
      * once and speculates N further, so calling RtlRunFrame as well would
@@ -6491,6 +6627,9 @@ error_reading:;
     ProfileEnd(kProfileGuest, profile_start);
     frameCtr++;
     g_present_frame = frameCtr;
+#ifdef __ANDROID__
+    if (!prepare_frame) snesrecomp_android_note_emulated_frame();
+#endif
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
     if (capture_mode && g_config.output_method == kOutputMethod_OpenGL)
       snesrecomp_opengl_capture_frame(frameCtr);
@@ -6571,9 +6710,33 @@ error_reading:;
     }
     else
       snes_host_clock_reset(&video_clock, MonotonicSeconds(), EffectiveSimulationHz(), presentation_hz);
-    if (!g_snes->disableRender &&
+    bool want_present = !g_snes->disableRender &&
         (!paced_custom || snes_host_clock_presentation_due(&video_clock, MonotonicSeconds()) ||
-         (run_frames && frameCtr >= run_frames))) {
+         (run_frames && frameCtr >= run_frames));
+#ifdef __ANDROID__
+    /* Fast-forward present throttling: the frame above was emulated and
+     * rasterised regardless; only Draw/present is capped at the panel
+     * refresh rate, so a heavy present path cannot throttle emulation
+     * below the requested multiplier. 1x is always due (unchanged);
+     * paused presents take the paused loop above, and decoupled /
+     * capture / prepare-frame presentation is left exactly as it was. */
+    if (want_present && !prepare_frame && !capture_mode && !paced_custom &&
+        !(run_frames && frameCtr >= run_frames)) {
+      static double cached_refresh = 60.0, next_refresh_check = 0.0;
+      double present_now = MonotonicSeconds();
+      if (present_now >= next_refresh_check) {
+        cached_refresh = DisplayRefresh();
+        next_refresh_check = present_now + 0.25;
+      }
+      if (!snesrecomp_android_ff_present_due(present_now,
+              &android_ff_next_present, cached_refresh, g_simulation_hz,
+              snesrecomp_android_speed_value())) {
+        want_present = false;
+        snesrecomp_android_note_skipped_present();
+      }
+    }
+#endif
+    if (want_present) {
       double presented_at = MonotonicSeconds();
       g_present_alpha = paced_custom && presentation_hz != g_simulation_hz
           ? snes_host_clock_alpha(&video_clock, presented_at) : 1;
@@ -6722,6 +6885,11 @@ error_reading:;
   if (game->on_shutdown) game->on_shutdown();
   if (!g_netplay_session && (!game->sram_write_allowed || game->sram_write_allowed()))
     RtlWriteSram();
+#ifdef __ANDROID__
+  /* Drawer Exit polls this: the activity may finish only once the
+   * final SRAM write above has completed. */
+  snesrecomp_android_note_exit_flushed();
+#endif
   fprintf(stderr, "{\"snesrecomp_frame_outputs\":{\"enhanced_fields_produced\":%llu,"
       "\"enhanced_compositions\":%llu,"
       "\"game_compositions\":%llu,\"ppu_compositions\":%llu,"
@@ -6769,6 +6937,8 @@ error_reading:;
 #else
   SDL_CloseAudioDevice(g_audio_device);
 #endif
+  g_audio_diag_open = 0;
+  g_audio_device = 0;
   SDL_DestroyMutex(g_audio_mutex);
   g_audio_mutex = NULL;
 #if SNESRECOMP_SDL3

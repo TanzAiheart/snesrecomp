@@ -375,6 +375,11 @@ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **ar
  * accepted the rumble; zero strengths stop the motors. */
 int snesrecomp_host_rumble(uint16_t low, uint16_t high, uint32_t duration_ms);
 const char *snesrecomp_host_rumble_backend_name(void);
+/* Audio device/delivery snapshot for title diagnostics (Android
+ * Diagnostics file): open state, device rate/channels/buffer, stream
+ * paused, mixer gain, and the recomp-audio-core delivery counters
+ * (underruns, overflow, fast-forward drops). Returns bytes written. */
+int snesrecomp_host_audio_diagnostics(char *buf, int buf_size);
 /* For title setting save hooks; respects an explicitly selected config file. */
 const char *snesrecomp_desktop_config_path(void);
 

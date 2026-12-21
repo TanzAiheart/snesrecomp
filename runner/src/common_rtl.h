@@ -285,7 +285,11 @@ enum {
   kSaveLoad_Load = 2,
 };
 
-void RtlSaveLoad(int cmd, int slot);
+/* Save or load one slot (0..11 numbered, SNES_SAVESTATE_QUICK_SLOT for
+ * Quick). Returns true only when the state file was durably published
+ * (save) or fully validated and applied (load); callers that report to
+ * the player must use this instead of assuming success. */
+bool RtlSaveLoad(int cmd, int slot);
 void RtlApuLock();
 void RtlApuUnlock();
 /* Host audio delivery: drains the DSP's native 32040 Hz FIFO into the
@@ -311,6 +315,11 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity);
  * keeps only the newest PCM that fits its cushion, so turbo leaves no stale
  * latency behind. */
 void RtlAudioSetFastForward(bool active);
+/* Known-factor fast-forward (e.g. Android 2x/3x): decouple the SPC/DSP
+ * timeline from the CPU clock so music/sound play at normal tempo and
+ * pitch while the CPU runs fast. Factor 1 restores 1:1 advance with no
+ * catch-up burst. Master-clock APU model only; otherwise legacy drop. */
+void RtlAudioSetFastForwardFactor(double factor);
 /* Optional host backpressure. Register during host initialization (NULL disables).
  * From the producer thread, call RtlAudioWaitForConsumer after releasing the
  * outermost APU mutex. The callback must bound its wait, bypass inactive devices,
@@ -323,7 +332,12 @@ void RtlNetplayAudioReset(void);
 bool RtlUploadSpcImageFromDp(CpuState *cpu);
 bool RtlUploadSpcImageFromDpLive(CpuState *cpu);
 bool RtlRunFrame(uint32 inputs);
-void RtlReadSram();
+/* Load the battery file into SRAM. Only an exact-size image is applied
+ * (a short or oversized file never partially overwrites live SRAM);
+ * when save.srm is missing or invalid, a valid save.srm.bak is recovered
+ * and republished as save.srm. Returns 1 when an image was applied,
+ * 0 when no valid image exists (live SRAM untouched). */
+int RtlReadSram(void);
 /* Returns 1 when the battery file was durably replaced, 0 on any failure
  * (the previous file is left in place). */
 int RtlWriteSram(void);
