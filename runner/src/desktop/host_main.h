@@ -373,6 +373,19 @@ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **ar
 /* Game-event rumble backend for title adapters: seat 0's pad motors
  * via SDL (gamepad or raw joystick). Returns nonzero when a pad
  * accepted the rumble; zero strengths stop the motors. */
+/* Final-input-word observer (session recorders): invoked on the
+ * emulation thread once per real simulated frame with the frame number
+ * the frame is about to become (1-based, matching headless input
+ * scripts) and the exact canonical input word handed to RtlRunFrame
+ * (seat layout: bit0 B,1 Y,2 Select,3 Start,4 Up,5 Down,6 Left,
+ * 7 Right,8 A,9 X,10 L,11 R, then further seats). Prepare/speculative
+ * (run-ahead) and netplay-replay frames do not call it, so a recorded
+ * word stream replays frame-exactly through --input-script. NULL
+ * clears it; with no observer the host behaviour is unchanged. */
+typedef void (*SnesHostInputObserver)(uint32_t frame, uint32_t word,
+                                      void *ctx);
+void snesrecomp_host_set_input_observer(SnesHostInputObserver observer,
+                                        void *ctx);
 int snesrecomp_host_rumble(uint16_t low, uint16_t high, uint32_t duration_ms);
 const char *snesrecomp_host_rumble_backend_name(void);
 /* Audio device/delivery snapshot for title diagnostics (Android

@@ -1571,6 +1571,14 @@ static GamepadInfo *GetGamepadInfo(SDL_JoystickID id) {
  * phone motor on Android when no pad is present. Zero strengths stop
  * the motors. Callable from the emulation or UI thread; SDL rumble
  * calls are thread-safe in both SDL2 and SDL3. */
+static SnesHostInputObserver g_host_input_observer;
+static void *g_host_input_observer_ctx;
+void snesrecomp_host_set_input_observer(SnesHostInputObserver observer,
+                                        void *ctx) {
+  g_host_input_observer = observer;
+  g_host_input_observer_ctx = ctx;
+}
+
 int snesrecomp_host_rumble(uint16_t low, uint16_t high, uint32_t duration_ms) {
   GamepadInfo *seat = &g_gamepad[0];
   if (seat->joystick_id == (SDL_JoystickID)-1) return 0;
@@ -6616,6 +6624,12 @@ error_reading:;
     bool runahead_captured = false;
     {
       const uint32 word = lua_bridge_frame_start(inputs | GetActiveControllers() | debug_server_get_controller_active_mask());
+      /* Session-recorder tap: the final word for the real frame about
+       * to run (frameCtr+1, the headless-script numbering). Prepare
+       * frames are presentation-only and never recorded. */
+      if (!prepare_frame && g_host_input_observer)
+        g_host_input_observer(frameCtr + 1, word,
+                              g_host_input_observer_ctx);
       if (prepare_frame || g_turbo || !snes_runahead_run_frame(word))
         RtlRunFrame(word);
       else

@@ -661,6 +661,19 @@ void cpu_select_interpreted_program(void);
 
 uint8 cpu_dispatch_inline_arg_bytes(uint32 pc24);
 
+/* Dispatch-miss observer (session recorders / diagnostics): invoked on
+ * the emulation thread for every indirect dispatch with no exact AOT
+ * body (the same events SNESRECOMP_DISPATCH_MISS_LOG prints), with the
+ * target/source pc24, live M/X index ((m<<1)|x), the last compiled
+ * function name (may be NULL) and the guest frame counter. Registering
+ * NULL clears it. The callback must be cheap and must not dispatch. */
+typedef void (*CpuDispatchMissObserver)(uint32 pc24, uint32 source_pc24,
+                                        unsigned mx_idx,
+                                        const char *last_func,
+                                        uint32 frame, void *ctx);
+void cpu_set_dispatch_miss_observer(CpuDispatchMissObserver observer,
+                                    void *ctx);
+
 /* Dispatch on a popped trampoline target. A known row with no exact live M/X
  * body executes through LLE; only an address with no row is a continuation
  * miss.

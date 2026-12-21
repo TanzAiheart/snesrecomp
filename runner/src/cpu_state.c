@@ -925,6 +925,13 @@ static uint64_t g_dispatch_found1;   /* dispatches that hit an exact AOT body */
 static uint64_t g_dispatch_found0;   /* dispatches with no AOT body (interp)  */
 
 extern int snes_frame_counter;  /* common_rtl.c — game frame number */
+static CpuDispatchMissObserver g_dispatch_miss_observer;
+static void *g_dispatch_miss_observer_ctx;
+void cpu_set_dispatch_miss_observer(CpuDispatchMissObserver observer,
+                                    void *ctx) {
+    g_dispatch_miss_observer = observer;
+    g_dispatch_miss_observer_ctx = ctx;
+}
 extern const char *g_last_recomp_func;
 
 static void _dispatch_log_record(uint32 pc24, uint32 source_pc24,
@@ -948,6 +955,11 @@ static void _dispatch_log_record(uint32 pc24, uint32 source_pc24,
     (void)via_mirror;
 #endif
     if (found) g_dispatch_found1++; else g_dispatch_found0++;
+    if (!found && g_dispatch_miss_observer)
+        g_dispatch_miss_observer(pc24, source_pc24, mx_idx,
+                                g_last_recomp_func,
+                                (uint32_t)snes_frame_counter,
+                                g_dispatch_miss_observer_ctx);
     if (!found) {
         /* Dev diagnostic: name each dispatch miss as it happens, so a
          * whole-run miss count of 1 is attributable to a frame/target/
