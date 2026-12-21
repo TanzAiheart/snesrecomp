@@ -9,7 +9,7 @@
 
 #define W SNES_SETTINGS_W
 #define H SNES_SETTINGS_H
-#define MAX_ITEMS 128
+#define MAX_ITEMS 512
 #define TITLE_H 40
 #define ROW_H 22
 #define LIST_Y 46
@@ -41,6 +41,7 @@ static int s_count;
 /* The shown page's items, as indices into s_items. s_sel, s_scroll and
  * s_confirm are positions in this view. */
 static int s_view[MAX_ITEMS];
+static int s_dropped; /* rows refused since the last clear; warned once */
 static int s_view_count;
 static int s_page, s_next_page = 1;
 /* Pages opened from the main list: what to restore when each is left. */
@@ -66,13 +67,20 @@ static void build_view(void) {
 }
 
 int snes_settings_menu_add(const SnesSettingItem *item) {
-  if (!item || s_count >= MAX_ITEMS) return 0;
+  if (!item) return 0;
+  if (s_count >= MAX_ITEMS) {
+    /* Never silently: a dropped row hides the host's own SYSTEM section. */
+    if (!s_dropped++)
+      fprintf(stderr, "[settings_menu] more than %d rows; dropping \"%s\" and later rows\n",
+              MAX_ITEMS, item->label ? item->label : "");
+    return 0;
+  }
   s_items[s_count++] = *item;
   if (item->page == s_page) s_view[s_view_count++] = s_count - 1;
   return 1;
 }
 void snes_settings_menu_clear(void) {
-  s_count = 0; s_sel = -1; s_scroll = 0;
+  s_count = 0; s_sel = -1; s_scroll = 0; s_dropped = 0;
   s_page = 0; s_depth = 0; s_next_page = 1; s_view_count = 0;
 }
 int snes_settings_menu_count(void) { return s_count; }
