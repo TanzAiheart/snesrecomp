@@ -948,6 +948,19 @@ static void _dispatch_log_record(uint32 pc24, uint32 source_pc24,
     (void)via_mirror;
 #endif
     if (found) g_dispatch_found1++; else g_dispatch_found0++;
+    if (!found) {
+        /* Dev diagnostic: name each dispatch miss as it happens, so a
+         * whole-run miss count of 1 is attributable to a frame/target/
+         * caller without a debugger. Env-gated, off by default. */
+        static int miss_log = -1;
+        if (miss_log < 0) miss_log = getenv("SNESRECOMP_DISPATCH_MISS_LOG") != NULL;
+        if (miss_log)
+            fprintf(stderr,
+                    "[dispatch-miss] frame=%d pc=%06X source=%06X mx=M%dX%d last=%s\n",
+                    snes_frame_counter, pc24, source_pc24,
+                    (mx_idx >> 1) & 1, mx_idx & 1,
+                    g_last_recomp_func ? g_last_recomp_func : "(none)");
+    }
 }
 
 unsigned cpu_dispatch_log_count(void) {
