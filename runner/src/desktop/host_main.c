@@ -3659,9 +3659,9 @@ static uint16_t PollTitleActions(void) {
   GamepadInfo *seat = &g_gamepad[0];
   uint32_t buttons = 0;
   int16_t axes[6] = {0};
-  const bool assigned = ConfigHasPlayerSource(0)
-      ? g_config.player_src[0] == 2 : g_config.enable_gamepad[0];
-  if (assigned) SeatPadRead(seat, &buttons, axes);
+  /* The pad driving player 1 (seat 0 feeds g_pad_buttons whatever
+   * SourceP1 says), so its extra buttons are seen too. */
+  SeatPadRead(seat, &buttons, axes);
   const uint8_t *keys = snesrecomp_sdl_get_keyboard_state();
   uint16_t actions = 0;
   for (int i = 0; i < g_game->input_action_count && i < SNES_INPUT_ACTION_COUNT; ++i) {
@@ -3698,9 +3698,9 @@ static void StateMenuPadPoll(void) {
   GamepadInfo *seat = &g_gamepad[0];
   uint32_t buttons = 0;
   int16_t axes[6] = {0};
-  const bool assigned = ConfigHasPlayerSource(0)
-      ? g_config.player_src[0] == 2 : g_config.enable_gamepad[0];
-  if (assigned) SeatPadRead(seat, &buttons, axes);
+  /* The pad driving player 1 (seat 0 feeds g_pad_buttons whatever
+   * SourceP1 says), so its extra buttons are seen too. */
+  SeatPadRead(seat, &buttons, axes);
   const bool down = SnesHostPadBindingDown(g_config.state_menu_pad_binding, buttons, axes);
   /* Returning from capture with the chosen chord held must not open a menu.
    * Re-arm only after neutral input, including after a device reassignment. */
