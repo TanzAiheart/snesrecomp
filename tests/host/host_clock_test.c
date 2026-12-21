@@ -438,6 +438,160 @@ int main(void) {
     for (int i = 1; i <= 25; ++i) assert(snes_host_lock_monitor_note(&m, 1.0 + i * 0.004, period));
   }
 
+  /* Capped turbo keeps a frame's overrun. Each wait overshoots its deadline
+   * by 0.3 ms (timer granularity) and each frame takes 0.5 ms of work plus
+   * the occasional turbo present; at 16x (1.04 ms a frame) the old policy
+   * dropped that overshoot every frame and ran at ~12x. */
+  {
+    for (unsigned k = 2; k <= 16; k *= 2) {
+      double hz = snes_host_turbo_hz(SNES_HOST_NTSC_HZ, k);
+      for (int keep = 0; keep < 2; ++keep) {
+        SnesHostClock c;
+        snes_host_clock_reset(&c, 0, hz, 60);
+        double now = 0;
+        const int frames = 4000;
+        for (int i = 0; i < frames; ++i) {
+          if (!snes_host_clock_simulation_due(&c, now)) now = c.next_simulation + 0.0003;
+          double started = now;
+          now += 0.0005 + (i % 20 == 0 ? 0.001 : 0);   /* work; a present at ~50 fps */
+          if (keep) snes_host_clock_turbo_done(&c, now, 1);
+          else snes_host_clock_simulation_done_from_start(&c, started, now, false, 1);
+        }
+        double rate = frames / now / SNES_HOST_NTSC_HZ;
+        printf("turbo %2ux %s: %.2fx\n", k, keep ? "keeps debt" : "drops debt", rate);
+        if (keep) assert(fabs(rate / k - 1) < 0.01);
+      }
+    }
+    /* A long stall owes at most SNES_HOST_TURBO_DEBT_PERIODS frames (plus the
+     * one due now). */
+    double hz = snes_host_turbo_hz(SNES_HOST_NTSC_HZ, 16);
+    SnesHostClock c;
+    snes_host_clock_reset(&c, 0, hz, 60);
+    snes_host_clock_turbo_done(&c, 1.0, 1);           /* a 1 s hitch */
+    int burst = 0;
+    double now = 1.0;
+    while (snes_host_clock_simulation_due(&c, now)) {
+      snes_host_clock_turbo_done(&c, now, 1);
+      ++burst;
+    }
+    assert(burst >= SNES_HOST_TURBO_DEBT_PERIODS && burst <= SNES_HOST_TURBO_DEBT_PERIODS + 1);
+  }
+
+  /* Presents at two lock periods each (each frame just misses its refresh)
+   * release the lock; one per period holds, a noisy mix holds, lag frames
+   * with their periods counted hold. */
+  {
+    const double period = 1.0 / 60;
+    SnesHostLockMonitor m;
+    snes_host_lock_monitor_reset(&m);
+    int failed_at = -1;
+    for (int i = 0; i <= 120; ++i)
+      if (!snes_host_lock_monitor_note(&m, i * 2 * period, period)) { failed_at = i; break; }
+    assert(failed_at >= 30 && failed_at <= 32 && snes_host_lock_monitor_slow(&m));
+    snes_host_lock_monitor_reset(&m);
+    double t = 0;
+    for (int i = 0; i <= 600; ++i) {
+      t += (rnd() < 0.25 ? 2 : 1) * period + rnd() * 1e-4;   /* 25% misses */
+      assert(snes_host_lock_monitor_note(&m, t, period));
+    }
+    assert(!snes_host_lock_monitor_slow(&m));
+    snes_host_lock_monitor_reset(&m);
+    for (int i = 0; i <= 300; ++i)                     /* a 30 fps game, periods = 2 */
+      assert(snes_host_lock_monitor_note(&m, i * 2 * period, 2 * period));
+    /* 120 Hz locked at N = 2: expected 2 refreshes, presents at 2 hold. */
+    snes_host_lock_monitor_reset(&m);
+    for (int i = 0; i <= 300; ++i)
+      assert(snes_host_lock_monitor_note(&m, i * 2.0 / 120, 2.0 / 120));
+  }
+
+  /* Back-off: 10, 20, 40 ... 240 while each retry fails quickly; a retry
+   * that held for a minute starts again at 10. */
+  {
+    double b = snes_host_pacing_backoff(0, INFINITY);
+    assert(b == SNES_HOST_PACING_RETRY_MIN);
+    b = snes_host_pacing_backoff(b, 1);  assert(b == 20);
+    b = snes_host_pacing_backoff(b, 1);  assert(b == 40);
+    for (int i = 0; i < 10; ++i) b = snes_host_pacing_backoff(b, 1);
+    assert(b == SNES_HOST_PACING_RETRY_MAX);
+    assert(snes_host_pacing_backoff(b, 61) == SNES_HOST_PACING_RETRY_MIN);
+  }
+
+  /* The near-rate vsync path: only displays within 1.5 Hz of the game. */
+  {
+    assert(snes_host_vsync_near_rate(60.0, SNES_HOST_NTSC_HZ));
+    assert(snes_host_vsync_near_rate(59.94, SNES_HOST_NTSC_HZ));
+    assert(snes_host_vsync_near_rate(61.0, SNES_HOST_NTSC_HZ));
+    assert(!snes_host_vsync_near_rate(75.0, SNES_HOST_NTSC_HZ));
+    assert(!snes_host_vsync_near_rate(120.0, SNES_HOST_NTSC_HZ));
+    assert(!snes_host_vsync_near_rate(144.0, SNES_HOST_NTSC_HZ));
+    assert(!snes_host_vsync_near_rate(0, SNES_HOST_NTSC_HZ));
+  }
+
+  /* Vsync fallback on a 60 Hz display. */
+  {
+    const double refresh = 1.0 / 60;
+    SnesHostVsyncFallback f;
+    /* One refresh per present, with jitter: never engages. */
+    snes_host_vsync_fallback_reset(&f);
+    double t = 0;
+    for (int i = 0; i < 36000; ++i) {                 /* ten minutes */
+      t += refresh + (rnd() - 0.5) * 2e-3;
+      assert(!snes_host_vsync_fallback_update(&f, t));
+      assert(!snes_host_vsync_fallback_note(&f, t, refresh));
+    }
+    /* A noisy mix (a third of the frames miss): never engages either. */
+    snes_host_vsync_fallback_reset(&f);
+    t = 0;
+    for (int i = 0; i < 36000; ++i) {
+      t += (rnd() < 1.0 / 3 ? 2 : 1) * refresh;
+      assert(!snes_host_vsync_fallback_note(&f, t, refresh));
+    }
+    /* A 30 fps game whose frames span two guest periods: not slow. */
+    snes_host_vsync_fallback_reset(&f);
+    for (int i = 0; i < 3000; ++i)
+      assert(!snes_host_vsync_fallback_note(&f, i * 2 * refresh, 2 * refresh));
+    /* Every present at two refreshes: engages within ~half a second of
+     * half speed, holds vsync off for the back-off, then retries. The
+     * machine stays slow: holds grow 10, 20, 40 s, so over ten minutes it
+     * retries a handful of times rather than oscillating. */
+    snes_host_vsync_fallback_reset(&f);
+    t = 0;
+    int engaged_at = -1, retries = 0, slow_presents = 0;
+    bool was_off = false;
+    while (t < 600) {
+      bool off = snes_host_vsync_fallback_update(&f, t);
+      if (was_off && !off) ++retries;
+      was_off = off;
+      if (off) { t += 0.017; continue; }          /* timer-paced, vsync off */
+      t += 2 * refresh;                           /* vsync on: two refreshes */
+      ++slow_presents;
+      if (snes_host_vsync_fallback_note(&f, t, refresh) && engaged_at < 0)
+        engaged_at = slow_presents;
+    }
+    printf("vsync fallback: engaged after %d slow presents; %u fallbacks, "
+           "%d retries, %d slow presents in 600 s, last hold %.0f s\n",
+           engaged_at, f.fallbacks, retries, slow_presents, f.backoff);
+    assert(engaged_at >= 30 && engaged_at <= 32);
+    assert(f.fallbacks <= 7 && slow_presents < 7 * 32);   /* holds 10..240 s */
+    assert(f.backoff >= 160);
+    /* The slow stretch ends (the machine catches up) while vsync is off:
+     * the next retry holds, and a later slow stretch starts again at 10 s. */
+    while (snes_host_vsync_fallback_update(&f, t)) t += 0.017;
+    for (int i = 0; i < 6000; ++i) {              /* 100 s at one refresh */
+      t += refresh;
+      assert(!snes_host_vsync_fallback_note(&f, t, refresh));
+    }
+    for (int i = 0; i < 40 && !f.until; ++i) {
+      t += 2 * refresh;
+      snes_host_vsync_fallback_note(&f, t, refresh);
+    }
+    assert(f.until > 0 && f.backoff == SNES_HOST_PACING_RETRY_MIN);
+    /* Engaging from the lock: no-op while already engaged. */
+    unsigned n = f.fallbacks;
+    snes_host_vsync_fallback_engage(&f, t);
+    assert(f.fallbacks == n);
+  }
+
   puts("host_clock: all checks passed");
   return 0;
 }

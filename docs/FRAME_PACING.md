@@ -55,7 +55,12 @@ This is the "sync to exact content framerate" option found in emulators.
   85% of the period, the lock is dropped for 10 s and the log says so. A
   presenter that reports a different swap interval than asked for is dropped
   for 30 s. SDL's Vulkan renderer accepts only 0 and 1, and SDL2 has no
-  interval above 1.
+  interval above 1. The lock is also dropped when 30 presents in a row each
+  take 1.5 lock periods or more: every frame missed its refresh and the game
+  was running at half speed. That release retries after 10 s, then 20, 40 ...
+  up to 240 s while each retry fails within a minute (see the next section).
+  The interval each present is held to is scaled by the frame's guest periods
+  (`RtlLastFramePeriods()`), so a game that lags at 30 fps is not "slow".
 - **Audio.** The guest still produces 534 SPC samples per frame, so audio
   production follows the game rate. The host tells the audio consumer
   (`RtlAudioSetPaceScale`) to drain at the same scale. The pitch shifts by the
@@ -69,6 +74,31 @@ This is the "sync to exact content framerate" option found in emulators.
   opt in to presenting once per refresh instead, with its in-between pictures
   timed for the refresh they are seen on: see
   [SMOOTH_MOTION.md](SMOOTH_MOTION.md).
+
+## Half speed on a 60 Hz display
+
+On a display within 1.5 Hz of the game's rate the saved VSync choice is kept
+(`snes_host_vsync_near_rate()`). With VSync on, a frame that takes just over
+one refresh (a slow machine, a heavy shader) waits for the next one, every
+frame does the same, and the game runs at exactly half speed. Turbo turns
+vsync off, which is why the game then looked right (a Breath of Fire report,
+2026-12).
+
+The host now watches the present cadence on that path
+(`SnesHostVsyncFallback` in `host_clock.h`). After 30 presents in a row that
+each took 1.5 refreshes or more (scaled by the frame's guest periods), vsync
+is turned off and the timer paces the game, as on any other display; the log
+says `frame pacing: presents take two refreshes each`. Vsync comes back after
+10 s. If it falls back again within a minute of coming back the hold doubles,
+up to 240 s, so a machine that cannot make the refresh pays about half a
+second of half speed per hold rather than oscillating; a retry that holds for
+a minute starts the back-off over. An occasional missed refresh never makes a
+run of 30. Displays not near 60 Hz (75, 120, 144 Hz) already run with vsync
+off and are not affected. A refresh lock released the same way also engages
+this fallback, so the timer path does not repeat the half-speed second.
+
+Only unit-tested (`tests/host/host_clock_test.c`): the development machine
+has a 75 Hz display, and presents on the hidden test desktop do not block.
 
 ## Variable refresh (G-Sync, FreeSync, "adaptive sync")
 
@@ -139,7 +169,11 @@ at 50 fps and the audio producer never waiting. That stays the default.
 the same pacing clock runs at k times the guest's own rate (2 = 120.2 Hz,
 4 = 240.4 Hz for NTSC). Everything else stays on the Turbo path (no run-ahead,
 no producer wait, at most 50 presents a second, vsync and refresh lock off).
-A slow frame drops its debt as in normal play, so there is no catch-up burst.
+A late frame keeps what it owes, up to four turbo periods
+(`snes_host_clock_turbo_done()`): at 16x a frame is due every 1.04 ms, and
+dropping each frame's timer overshoot and the turbo present's cost (the
+normal-play policy, used here until 2026-12-21) made 16x run slow. A longer
+hitch still costs at most a four-frame catch-up.
 `0`, the default, and any other value mean "as fast as possible". A title can
 change it for the session with `snesrecomp_desktop_set_turbo_speed(k)` (it
 returns 0 and changes nothing for an invalid k) and read it with
@@ -152,6 +186,14 @@ Measured headless on the frame-pacing test port, 600 Turbo frames
 (2026-12-19): uncapped 0.25 s, `TurboSpeed = 2` 4.985 s (120.4 fps),
 `TurboSpeed = 4` 2.493 s (240.7 fps), and 3 set through the API 3.324 s
 (180.5 fps). The low-WRAM trace was identical in all of them.
+
+With the debt kept (2026-12-21, same port, a real OpenGL window on a hidden
+desktop at 74.97 Hz, rate from the present log, frames 300 on): 16x went
+from 948 fps (15.78x, two runs) to 961.7 fps (16.00x, two runs); 8x and 2x
+were already on target (480.8 and 120.2 fps) and stay there. The shortfall
+grows with the timer's overshoot and the present's cost, so a machine with
+a coarser timer or a slower present loses more than this one did. An
+unpaced 5,000-frame run with Turbo toggled had a byte-identical state trace.
 
 A title that needs to react to Turbo (to play its music at 1x from a private
 SPC core while the game runs fast, say) sets

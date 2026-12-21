@@ -70,6 +70,14 @@ bool   snes_host_turbo_speed_valid(unsigned multiplier);
 /* The rate held turbo is paced at: simulation_hz * multiplier, or 0 for
  * "as fast as possible" (multiplier 0, 1, out of range, or a bad rate). */
 double snes_host_turbo_hz(double simulation_hz, unsigned multiplier);
+/* Held-turbo frame completion. At 16x a frame is due every 1.04 ms, so the
+ * timer's wake-up overshoot and the turbo present are a large share of each
+ * period; dropping them (the ordinary policy) ran 16x at about 12x. Capped
+ * turbo keeps what a late frame owes, up to SNES_HOST_TURBO_DEBT_PERIODS
+ * turbo periods: no long catch-up burst after a pause or a hitch. */
+#define SNES_HOST_TURBO_DEBT_PERIODS 4
+void   snes_host_clock_turbo_done(SnesHostClock *c, double now,
+                                  double elapsed_periods);
 
 /* ---- Refresh lock ([Graphics] FramePacing = lock) ------------------------
  *
@@ -99,15 +107,68 @@ unsigned snes_host_refresh_lock(double refresh_hz, double simulation_hz,
  * display returns about once per expected period; if the mean interval runs
  * well short of that, the driver is not waiting and the lock is not real. */
 typedef struct SnesHostLockMonitor {
-  double last, mean;
+  double last, mean;   /* last present; mean interval, s */
+  double ratio;        /* mean of interval / expected */
   unsigned samples;
+  unsigned slow_run;   /* consecutive intervals at SLOW_RATIO or more */
 } SnesHostLockMonitor;
+/* An interval this many expected periods or more is a missed refresh: the
+ * frame waited for the next one. SLOW_RUN of them in a row means presents
+ * have settled at two refreshes each and the game runs at half speed; an
+ * occasional miss (a noisy machine) never makes a run that long. */
+#define SNES_HOST_PACING_SLOW_RATIO 1.5
+#define SNES_HOST_PACING_SLOW_RUN 30
 void snes_host_lock_monitor_reset(SnesHostLockMonitor *m);
-/* Note one completed present. Returns false once the lock has evidently
- * failed (30+ presents with a mean interval under 85% of expected). A gap
- * of more than four periods (a pause, a menu) restarts the measurement. */
+/* Note one completed present; `expected_period` is what this interval
+ * should be (the caller scales it by the frame's guest periods, so a lag
+ * frame is not "slow"). Returns false once the lock has evidently failed:
+ * 30+ presents with a mean ratio under 0.85 (presents do not block), or a
+ * slow run (snes_host_lock_monitor_slow). A gap of more than four periods
+ * (a pause, a menu) restarts the measurement. */
 bool snes_host_lock_monitor_note(SnesHostLockMonitor *m, double now,
                                  double expected_period);
+/* True once SNES_HOST_PACING_SLOW_RUN presents in a row missed a refresh. */
+bool snes_host_lock_monitor_slow(const SnesHostLockMonitor *m);
+
+/* Retry back-off after a pacing fallback: the first hold is RETRY_MIN
+ * seconds; a fallback within STABLE seconds of the last retry doubles it,
+ * up to RETRY_MAX, so a machine that cannot make the refresh pays one short
+ * slow stretch per hold instead of oscillating. `held_for` is how long the
+ * mode held since the last retry (a large value: it held, start over). */
+#define SNES_HOST_PACING_RETRY_MIN 10.0
+#define SNES_HOST_PACING_RETRY_MAX 240.0
+#define SNES_HOST_PACING_STABLE 60.0
+double snes_host_pacing_backoff(double previous, double held_for);
+
+/* ---- Vsync on a display near the game's rate -----------------------------
+ *
+ * Vsync On (or Adaptive, which the presenter turns into On where the driver
+ * lacks it) is kept only for a display within SNES_HOST_VSYNC_NEAR_HZ of the
+ * game's rate. If a frame then takes just over one refresh, every present
+ * waits for the next one and the game runs at exactly half speed. The
+ * fallback watches the present cadence and turns vsync off (the timer paces,
+ * as on any other display) once presents settle at about two refreshes,
+ * holding it off for a back-off period before trying again. */
+#define SNES_HOST_VSYNC_NEAR_HZ 1.5
+bool snes_host_vsync_near_rate(double refresh_hz, double simulation_hz);
+
+typedef struct SnesHostVsyncFallback {
+  SnesHostLockMonitor monitor;
+  double until;        /* vsync off until then; 0: not in force */
+  double backoff;      /* length of the last hold, s */
+  double retried_at;   /* when vsync was last given back, 0 never */
+  unsigned fallbacks;
+} SnesHostVsyncFallback;
+void snes_host_vsync_fallback_reset(SnesHostVsyncFallback *f);
+/* Is the fallback in force at `now`? Gives vsync back once the hold ends. */
+bool snes_host_vsync_fallback_update(SnesHostVsyncFallback *f, double now);
+/* Note one present made with vsync in force; `expected_period` as for the
+ * lock monitor (refresh period times the frame's guest periods). Returns
+ * true when this present engages the fallback. */
+bool snes_host_vsync_fallback_note(SnesHostVsyncFallback *f, double now,
+                                   double expected_period);
+/* Engage now on outside evidence (a refresh lock released as slow). */
+void snes_host_vsync_fallback_engage(SnesHostVsyncFallback *f, double now);
 
 /* ---- Vsync-aligned decoupled presentation (presentation_vsync hook) -------
  *

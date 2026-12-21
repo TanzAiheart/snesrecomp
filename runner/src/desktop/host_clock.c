@@ -88,6 +88,14 @@ double snes_host_turbo_hz(double simulation_hz, unsigned multiplier) {
   return simulation_hz * multiplier;
 }
 
+void snes_host_clock_turbo_done(SnesHostClock *c, double now,
+                                double elapsed_periods) {
+  double deadline = c->next_simulation + elapsed_periods / c->simulation_hz;
+  double floor_at = now - SNES_HOST_TURBO_DEBT_PERIODS / c->simulation_hz;
+  c->next_simulation = fmax(deadline, floor_at);
+  ++c->simulation_frames;
+}
+
 unsigned snes_host_refresh_lock(double refresh_hz, double simulation_hz,
                                 double tolerance, unsigned max_refreshes) {
   if (!isfinite(refresh_hz) || !isfinite(simulation_hz) || !isfinite(tolerance) ||
@@ -109,14 +117,64 @@ bool snes_host_lock_monitor_note(SnesHostLockMonitor *m, double now,
   if (m->last > 0) {
     double interval = now - m->last;
     if (interval < 0 || interval > 4 * expected_period) {
-      m->samples = 0;                 /* a pause or menu, not a cadence */
+      m->samples = m->slow_run = 0;   /* a pause or menu, not a cadence */
     } else {
+      double ratio = interval / expected_period;
       m->mean = m->samples ? m->mean + 0.1 * (interval - m->mean) : interval;
+      m->ratio = m->samples ? m->ratio + 0.1 * (ratio - m->ratio) : ratio;
+      m->slow_run = ratio >= SNES_HOST_PACING_SLOW_RATIO ? m->slow_run + 1 : 0;
       ++m->samples;
     }
   }
   m->last = now;
-  return m->samples < 30 || m->mean >= 0.85 * expected_period;
+  if (snes_host_lock_monitor_slow(m)) return false;
+  return m->samples < 30 || m->ratio >= 0.85;
+}
+
+bool snes_host_lock_monitor_slow(const SnesHostLockMonitor *m) {
+  return m->slow_run >= SNES_HOST_PACING_SLOW_RUN;
+}
+
+double snes_host_pacing_backoff(double previous, double held_for) {
+  if (!(previous > 0) || !(held_for < SNES_HOST_PACING_STABLE))
+    return SNES_HOST_PACING_RETRY_MIN;
+  return fmin(previous * 2, SNES_HOST_PACING_RETRY_MAX);
+}
+
+bool snes_host_vsync_near_rate(double refresh_hz, double simulation_hz) {
+  return isfinite(refresh_hz) && isfinite(simulation_hz) && refresh_hz > 0 &&
+         fabs(refresh_hz - simulation_hz) <= SNES_HOST_VSYNC_NEAR_HZ;
+}
+
+void snes_host_vsync_fallback_reset(SnesHostVsyncFallback *f) {
+  *f = (SnesHostVsyncFallback){0};
+}
+
+bool snes_host_vsync_fallback_update(SnesHostVsyncFallback *f, double now) {
+  if (f->until > 0 && now >= f->until) {
+    f->until = 0;
+    f->retried_at = now;
+    snes_host_lock_monitor_reset(&f->monitor);
+  }
+  return f->until > 0;
+}
+
+void snes_host_vsync_fallback_engage(SnesHostVsyncFallback *f, double now) {
+  if (f->until > 0) return;
+  f->backoff = snes_host_pacing_backoff(
+      f->backoff, f->retried_at > 0 ? now - f->retried_at : INFINITY);
+  f->until = now + f->backoff;
+  ++f->fallbacks;
+  snes_host_lock_monitor_reset(&f->monitor);
+}
+
+bool snes_host_vsync_fallback_note(SnesHostVsyncFallback *f, double now,
+                                   double expected_period) {
+  if (f->until > 0) return false;
+  snes_host_lock_monitor_note(&f->monitor, now, expected_period);
+  if (!snes_host_lock_monitor_slow(&f->monitor)) return false;
+  snes_host_vsync_fallback_engage(f, now);
+  return true;
 }
 
 /* ---- Vsync-aligned presentation: the vblank estimator ------------------- */

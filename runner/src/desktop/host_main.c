@@ -830,6 +830,13 @@ static double DisplayRefreshPrecise(void) {
 static double g_lock_hz;
 static double g_lock_refused_until;
 static SnesHostLockMonitor g_lock_monitor;
+/* A lock released because each frame took two refreshes retries on a
+ * growing back-off (snes_host_pacing_backoff); g_lock_since is when the
+ * lock last came into force. */
+static double g_lock_slow_backoff, g_lock_since;
+/* Vsync on a near-60 Hz display, turned off while presents settle at two
+ * refreshes each (docs/FRAME_PACING.md, "Half speed on a 60 Hz display"). */
+static SnesHostVsyncFallback g_vsync_fallback;
 /* --unpaced: this run only, never written to config.ini. Pacing is host
  * presentation; the guest runs the same frames either way.
  * g_present_unseen: a scripted run on the dummy or offscreen video driver, not
@@ -899,6 +906,7 @@ static void SetFramePacingLock(unsigned refreshes, double hz, const char *why) {
   RtlAudioSetPaceScale(refreshes ? hz / g_simulation_hz : 1.0);
   ApplyPresentHardSync();
   g_reset_clock = true;
+  if (refreshes) g_lock_since = MonotonicSeconds();
   if (refreshes)
     host_report_breadcrumb("frame pacing: locked, %u refresh%s per frame, game at %.4f Hz (%+.3f%%)",
         refreshes, refreshes == 1 ? "" : "es", hz, (hz / g_simulation_hz - 1) * 100);
@@ -946,7 +954,9 @@ static void UpdateFramePacingLock(double now) {
  * elsewhere and must not also wait on the driver. A lockstep game also uses
  * its own timer when the display does not match the simulation rate: waiting
  * on both clocks can otherwise stretch a game frame across two refreshes.
- * Keep the saved Off/On/Adaptive choice for a matching display.
+ * Keep the saved Off/On/Adaptive choice for a matching display, unless
+ * presents settled at two refreshes each (g_vsync_fallback): then the timer
+ * paces for a while instead of the game running at half speed.
  * A refresh lock (FramePacing = lock) asks for its N refreshes per frame.
  * Vsync-aligned decoupled presentation presents once per refresh. */
 static int VSyncInterval(void) {
@@ -954,7 +964,8 @@ static int VSyncInterval(void) {
   if (PresentationDecoupled() || g_config.disable_frame_delay || g_turbo || g_unpaced) return 0;
   if (g_lock_refreshes) return (int)g_lock_refreshes;
   double refresh = DisplayRefresh();
-  if (refresh > 0 && fabs(refresh - g_simulation_hz) > 1.5) return 0;
+  if (refresh > 0 && !snes_host_vsync_near_rate(refresh, g_simulation_hz)) return 0;
+  if (g_vsync_fallback.until > 0) return 0;
   switch (g_config.vsync) {
     case kSnesVSync_Off:      return 0;
     case kSnesVSync_Adaptive: return -1;
@@ -1098,6 +1109,8 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
         *last_turbo = cur;
         *last_turbo_present = 0.0;
     }
+    if (g_vsync_fallback.until > 0 && !snes_host_vsync_fallback_update(&g_vsync_fallback, now))
+        host_report_breadcrumb("frame pacing: vsync back on after %.0f s off", g_vsync_fallback.backoff);
     UpdateFramePacingLock(now);
     ApplyPresentHardSync();
     {
@@ -1155,10 +1168,39 @@ static void NoteTurboChange(const SnesDesktopHostGame *game) {
   if (game->turbo_changed) game->turbo_changed(on ? 1 : 0);
 }
 
-/* Called after each completed real-time present while locked. */
-static void NoteFramePacingPresent(double now) {
-    if (!g_lock_refreshes) return;
-    if (!snes_host_lock_monitor_note(&g_lock_monitor, now, 1.0 / g_lock_hz)) {
+/* Called after each completed real-time present. `periods` is how many
+ * guest frame periods the presented frame spanned: a lag frame is expected
+ * to take that many refreshes. */
+static void NoteFramePacingPresent(double now, double periods) {
+    if (!(periods >= 1)) periods = 1;
+    if (!g_lock_refreshes) {
+        /* Vsync on a near-60 Hz display (the saved On/Adaptive choice). */
+        if (PresentationAligned() || VSyncInterval() == 0) return;
+        double refresh = DisplayRefreshPrecise();
+        double period = refresh > 1 ? 1.0 / refresh : 1.0 / g_simulation_hz;
+        if (snes_host_vsync_fallback_note(&g_vsync_fallback, now, period * periods))
+            host_report_breadcrumb("frame pacing: presents take two refreshes each "
+                                   "(mean %.2f ms, want %.2f ms); vsync off for %.0f s",
+                                   g_vsync_fallback.monitor.mean * 1000, period * 1000,
+                                   g_vsync_fallback.backoff);
+        return;
+    }
+    if (!snes_host_lock_monitor_note(&g_lock_monitor, now, periods / g_lock_hz)) {
+        if (snes_host_lock_monitor_slow(&g_lock_monitor)) {
+            /* Each frame missed its refresh: the game ran at half speed. */
+            g_lock_slow_backoff = snes_host_pacing_backoff(g_lock_slow_backoff,
+                                                           now - g_lock_since);
+            host_report_breadcrumb("frame pacing: presents take two lock periods each "
+                                   "(mean %.2f ms, want %.2f ms); timer pacing for %.0f s",
+                                   g_lock_monitor.mean * 1000, 1000.0 / g_lock_hz,
+                                   g_lock_slow_backoff);
+            g_lock_refused_until = now + g_lock_slow_backoff;
+            /* Same evidence for the plain vsync the timer would fall to. */
+            if (snes_host_vsync_near_rate(DisplayRefresh(), g_simulation_hz))
+                snes_host_vsync_fallback_engage(&g_vsync_fallback, now);
+            SetFramePacingLock(0, 0, "frames missed their refresh");
+            return;
+        }
         host_report_breadcrumb("frame pacing: presents are not waiting for the display "
                                "(mean %.2f ms, want %.2f ms); timer pacing for 10 s",
                                g_lock_monitor.mean * 1000, 1000.0 / g_lock_hz);
@@ -8954,10 +8996,10 @@ error_reading:;
                    game->guest_stall() != 0;
     RtlAudioSetFastForward(stalled);
     if (paced_turbo) {
-      /* Capped turbo drops a slow frame's debt: never a catch-up burst. */
-      snes_host_clock_simulation_done_from_start(&video_clock, guest_start,
-                                      MonotonicSeconds(), false,
-                                      RtlLastFramePeriods());
+      /* Capped turbo keeps a few turbo periods of debt, so timer overshoot
+       * and the turbo present do not shave the rate; no long burst. */
+      snes_host_clock_turbo_done(&video_clock, MonotonicSeconds(),
+                                 RtlLastFramePeriods());
     } else if (paced_realtime && !stalled) {
       bool keep_debt = game->keep_pacing_debt && game->keep_pacing_debt();
       snes_host_clock_simulation_done_from_start(&video_clock, guest_start,
@@ -8982,7 +9024,7 @@ error_reading:;
       ++presentations;
       NotePresentTiming(presented_at, MonotonicSeconds(), false, false, false);
       snes_host_clock_presentation_done(&video_clock, presented_at);
-      if (paced_realtime) NoteFramePacingPresent(MonotonicSeconds());
+      if (paced_realtime) NoteFramePacingPresent(MonotonicSeconds(), RtlLastFramePeriods());
     }
     if (review_refresh) { review_refresh = 0; g_paused = true; }
     if (run_frames && frameCtr >= run_frames) {
