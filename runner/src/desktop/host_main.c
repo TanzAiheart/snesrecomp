@@ -8958,8 +8958,17 @@ error_reading:;
 
     if (frameCtr == 1)
       host_report_breadcrumb("first frame simulated");
-    else if (frameCtr % 3600 == 0)   /* ~once a minute at 60 fps */
-      host_report_breadcrumb("heartbeat: frame=%u", frameCtr);
+    else if (frameCtr % 3600 == 0) { /* ~once a minute at 60 fps */
+      /* Output underruns are always counted (audio_trace counters), so a
+       * session log shows whether music skips were real starvation. */
+      static uint64_t last_underruns;
+      AudioTraceStats audio;
+      audio_trace_get_stats(&audio);
+      host_report_breadcrumb("heartbeat: frame=%u underruns=%llu (+%llu)", frameCtr,
+                             (unsigned long long)audio.output_underflows,
+                             (unsigned long long)(audio.output_underflows - last_underruns));
+      last_underruns = audio.output_underflows;
+    }
     if (g_turbo) {
       double now = MonotonicSeconds();
       if (last_turbo_present <= 0.0 || (now - last_turbo_present) >= (1.0 / 50.0)) {
