@@ -217,6 +217,13 @@ echo "=== Widescreen: the middle of a wide line is the 4:3 line ==="
     -lm -o "$OUT/ppu_center_check_test"
 "$OUT/ppu_center_check_test"
 
+echo "=== Widescreen: rooms that share a map sheet ==="
+"$CC" -std=c11 -Wall -Wextra -O1 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ws_region_test.c" "$ROOT/runner/src/snes/ws_region.c" \
+    -o "$OUT/ws_region_test"
+"$OUT/ws_region_test"
+
 echo "=== PPU modes 4-6 fall back to the compatibility renderer ==="
 "$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_hires_mode_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_hires_mode_test"
 "$OUT/ppu_hires_mode_test"
