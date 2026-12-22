@@ -171,7 +171,7 @@ def test_no_hirom_alias_entries_limits_bodies_to_the_authored_bank(hirom):
         # contracts are still shared with the alias
         assert (0x40, 0x1000, 1, 1, 1, 1) in loaded[0xC0].exit_mx_at_per_variant
         manifest, _, _, _ = build_manifest_native(
-            rom_path=image, cfg_dir=cfg, max_insns=64)
+            rom_path=image, cfg_dir=cfg, all_cfg_roots=True, max_insns=64)
         assert banks(manifest) == expected
 
 
