@@ -301,10 +301,10 @@ void RtlSetAudioOutputRate(int freq);
 /* The device rate set above (32040 until a host sets one). */
 double RtlAudioOutputRate(void);
 /* The host paces the guest at `scale` times its nominal frame rate (a display
- * refresh lock: 60.000 / 60.0988 = 0.99836). The delivery bridge takes natives
- * at that rate, so its fill servo keeps its full range for clock drift. A
- * change restarts delivery behind a fresh cushion. 1.0 (the default) changes
- * nothing; values are clamped to 0.25..4. */
+ * refresh lock: 60.000 / 60.0988 = 0.99836). The delivery bridge's fill servo
+ * absorbs a small change without a break in the sound; one past 0.25% rebuilds
+ * the bridge for the new rate, behind a fresh cushion. 1.0 (the default)
+ * changes nothing; values are clamped to 0.25..4. */
 void RtlAudioSetPaceScale(double scale);
 /* Restart delivery behind a fresh startup cushion (pause/menu/state change). */
 void RtlAudioResetDelivery(void);

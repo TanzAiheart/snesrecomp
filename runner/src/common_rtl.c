@@ -3104,6 +3104,10 @@ void RtlAudioSetFastForward(bool active) {
  * restarts it behind a full cushion, instead of playing each new frame as it
  * arrives and starving again between frames. */
 #define RTL_AUDIO_DRAINED_MS 12.0
+/* A pace change up to this share is left to the bridge's fill servo (+/-0.5%):
+ * a 60.000 Hz refresh lock is -0.16%, and rebuilding for it would cost a
+ * silent cushion every time the lock engages or lets go. */
+#define RTL_AUDIO_PACE_SLACK 0.0025
 
 static recomp_audio *s_audio_bridge;
 static double s_audio_bridge_rate;
@@ -3150,7 +3154,7 @@ void RtlAudioResetDelivery(void) {
 
 static bool rtl_audio_bridge_ready(void) {
   if (s_audio_bridge && s_audio_bridge_rate == s_render_output_rate &&
-      s_audio_bridge_pace == s_render_pace_scale)
+      fabs(s_render_pace_scale / s_audio_bridge_pace - 1.0) <= RTL_AUDIO_PACE_SLACK)
     return true;
   if (s_audio_bridge) {
     rtl_audio_bridge_accumulate();
@@ -3199,7 +3203,8 @@ double RtlAudioOutputRate(void) {
 
 /* The rate the guest is produced at, as a share of nominal, for a host that
  * deliberately paces it off its nominal rate (a display refresh lock). Under
- * the APU lock; a change rebuilds the bridge on the next render. */
+ * the APU lock; a change past RTL_AUDIO_PACE_SLACK rebuilds the bridge on the
+ * next render. */
 void RtlAudioSetPaceScale(double scale) {
   if (isnan(scale)) scale = 1.0;
   else if (scale < 0.25) scale = 0.25;

@@ -91,6 +91,35 @@ static void rates_and_reset(void) {
     assert(settled(block) && stats().output_underflows==underflows);
   }
 }
+/* Render `blocks` blocks while the guest runs at `pace` times nominal. */
+static void paced(double pace,int blocks,bool audible) {
+  static double owed;
+  for(int i=0;i<blocks;++i) {
+    owed+=534*pace;
+    const unsigned count=(unsigned)owed;owed-=count;
+    produce(count);render(534);
+    if(audible) assert(settled(534));
+  }
+}
+static void refresh_lock_pace(void) {
+  start(32040);
+  paced(1.0,300,false);
+  const uint64_t underflows=stats().output_underflows;
+  /* A 60.000 Hz lock engages and lets go: never a silent block. */
+  for(int i=0;i<4;++i) {
+    RtlAudioSetPaceScale(60.0/60.0988);paced(60.0/60.0988,1800,true);
+    RtlAudioSetPaceScale(1.0);paced(1.0,300,true);
+  }
+  assert(stats().output_underflows==underflows);
+  /* A 75 Hz lock is far outside the servo: rebuilt once, then steady. */
+  RtlAudioSetPaceScale(75.0/60.0988);
+  paced(75.0/60.0988,10,false);paced(75.0/60.0988,3600,true);
+  assert(stats().output_underflows==underflows);
+  const uint32_t queued=queued_natives();
+  assert(queued>1000 && queued<4096);
+  RtlAudioSetPaceScale(1.0);
+  assert(apu_lock_depth==0);
+}
 static void starvation_recovery(void) {
   start(32040);
   for(int i=0;i<10;++i) { produce(534);render(534); }
@@ -144,8 +173,8 @@ static void delivery_report(void) {
   assert(strstr(json,"\"core\":\"recomp-audio-core\"") && strstr(json,"\"open\":true"));
 }
 int main(void) {
-  rates_and_reset();starvation_recovery();turbo_keeps_latency_bounded();
+  rates_and_reset();refresh_lock_pace();starvation_recovery();turbo_keeps_latency_bounded();
   console_reset_audio();delivery_report();
-  puts("audio delivery: recomp-audio-core priming, rates, reset, starvation recovery, turbo latency, producer isolation and console reset passed");
+  puts("audio delivery: recomp-audio-core priming, rates, reset, refresh-lock pace, starvation recovery, turbo latency, producer isolation and console reset passed");
   return 0;
 }
