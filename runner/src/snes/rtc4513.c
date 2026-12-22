@@ -387,6 +387,10 @@ void rtc4513_restore(Rtc4513 *r, const uint8_t in[RTC4513_BLOB_SIZE], int64_t no
   for (int i = 0; i < 8; ++i) stamp |= (uint64_t)in[8 + i] << (i * 8);
   if (!stamp || stamp == UINT64_MAX) { rtc4513_set_time(r, now); return; }
   if (now <= (int64_t)stamp) return;
+  /* A clock left stopped keeps its time without power. Tengai Makyou Zero's
+   * cartridge check stops it, asks for a power cycle and compares. */
+  if (r->stop || r->pause) return;
+  if (r->hold) { r->holdtick = 1; return; }
   uint64_t gap = (uint64_t)now - stamp;
   /* The year counter has two digits, so a century repeats; this also bounds
    * the loop for a damaged timestamp. */

@@ -254,6 +254,16 @@ static void test_rtc(void) {
   rtc_expect("elapsed while off", "1000102010000");
   rtc4513_restore(rtc, blob, 1000000 - 500); /* host clock went back */
   rtc_expect("no step back", "1000001010006");
+  for (int bit = 0; bit < 3; ++bit) { /* pause, stop, hold: no time passes */
+    uint8_t still[RTC4513_BLOB_SIZE];
+    memcpy(still, blob, sizeof still);
+    if (bit < 2) still[7] |= (uint8_t)(0x10 << bit);
+    else still[6] |= 0x10;
+    rtc4513_restore(rtc, still, 1000000 + 90000);
+    check("stopped clock: day", rtc->daylo, 1);
+    check("stopped clock: hour", rtc->hourlo, 0);
+    check("stopped clock: second", rtc->secondlo, 1);
+  }
   memset(blob, 0xff, sizeof blob);
   rtc4513_restore(rtc, blob, 1000000); /* damaged file */
   rtc_begin(12, 8);

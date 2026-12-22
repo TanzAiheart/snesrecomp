@@ -216,7 +216,7 @@ repositories are authoritative for supported ROM regions and revisions.
 | Other custom mappings | **Not supported yet** | See the specific S-DD1 entry below for its ExLoROM board. |
 | Nintendo DSP-2, DSP-3, and DSP-4 | **Not supported yet** | These cartridge DSP firmwares use the same NEC family interface but need per-title board/firmware validation before being advertised. |
 | S-DD1 | **Experimental** | Cartridge register/MMC mapping and decompression hooks are present for Star Ocean validation. Treat as title-gated until provenance, savestate, and cross-title behavior are reviewed. |
-| SPC7110, with or without RTC-4513 | **Experimental** | Mapping, decompression, data port, arithmetic, battery RAM and the clock are implemented and match ares on synthetic images. No commercial game has been qualified. Code in the bankable data ROM is interpreted. See [`runner/src/snes/SPC7110_NOTES.md`](runner/src/snes/SPC7110_NOTES.md). |
+| SPC7110, with or without RTC-4513 | **Experimental** | Mapping, decompression, data port, arithmetic, battery RAM and the clock are implemented and match ares on synthetic images. *Tengai Makyou Zero* (Japan) passes its built-in chip check and runs its attract mode; no game has been played through. Code in the bankable data ROM is interpreted. See [`runner/src/snes/SPC7110_NOTES.md`](runner/src/snes/SPC7110_NOTES.md). |
 | OBC-1, ST010, ST011, ST018, and S-RTC | **Not supported yet** | Their register windows and coprocessor behavior are not modeled. |
 | BS-X, Sufami Turbo, and Super Game Boy cartridge adapters | **Not supported yet** | Their special cartridge or subsystem behavior is outside the current mapper model. |
 

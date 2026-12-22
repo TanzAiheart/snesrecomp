@@ -43,7 +43,7 @@ per block, so a correct program can appear to read too soon.
 - A board without a clock file starts at the host's local time.
 - The calendar is saved as `save.rtc` beside `save.srm`: eight bytes of
   registers and the host time. Loading it moves the calendar on by the time
-  that passed.
+  that passed, unless the program left the clock stopped or held.
 - While a game runs, the clock follows emulated time. Turbo makes it run fast,
   and loading a state or rewinding restores the clock of that moment.
 - `SNESRECOMP_RTC_EPOCH=<seconds since 1970>` replaces the host time, for
@@ -51,7 +51,8 @@ per block, so a correct program can appear to read too soon.
 
 The periodic flag uses the 1/64 s, 1 s, 1 min and 1 h periods. ares counts
 1440 seconds for the last one, and evaluates its sub-second events only at the
-start of each second. Both are treated as slips here.
+start of each second, and it advances a stopped clock on load. All three are
+treated as slips here.
 
 ## Verified
 
@@ -60,5 +61,10 @@ start of each second. Both are treated as slips here.
   about 2.4 million decompressed bytes in every mode, and one million calendar
   steps including invalid BCD digits.
 
-No commercial SPC7110 game has been run yet. The 7 MiB translated image of
+- *Tengai Makyou Zero* (Japan): its built-in "SPC7110 CHECK PROGRAM V2.2"
+  passes both modes (chip, then battery RAM and clock across a power cycle), and
+  the attract mode runs. The game asks for this check whenever the battery RAM
+  is blank.
+
+No SPC7110 game has been played through. The 7 MiB translated image of
 *Tengai Makyou Zero*, which adds an expansion ROM at `$40-$4F`, is not mapped.
