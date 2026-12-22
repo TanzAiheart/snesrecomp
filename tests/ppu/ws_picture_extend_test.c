@@ -93,6 +93,34 @@ int main(void) {
   /* Extremes run: largest picture, and a single row. */
   CHECK(WsPictureExtendLayer(copy, 0, 4, 0, 0, 64, 32, 32, &e));
   CHECK(WsPictureExtendLayer(copy, 0, 4, 32, 6, kCols, 1, kSide, &e));
+
+  /* Touch-up file: round trip, one edit, a wider side, wrong picture, damage. */
+  const char *path = "ws_picture_touch_up.txt";
+  CHECK(WsPictureExtendLayer(copy, 0, 4, 32, 0, kCols, kRows, kSide, &e));
+  CHECK(WsPictureExtensionSave(&e, 77, path));
+  again = e;
+  CHECK(!WsPictureExtensionTouchUp(&again, 78, path) && !memcmp(&again, &e, sizeof(e)));
+  CHECK(WsPictureExtensionTouchUp(&again, 77, path));
+  CHECK(!memcmp(again.left, e.left, sizeof(e.left)) && !memcmp(again.right, e.right, sizeof(e.right)));
+  FILE *f = fopen(path, "w");
+  CHECK(f);
+  fprintf(f, "ws-picture 1 %016x %d %d 2\n", 77, kCols, kRows);
+  for (int y = 0; y < kRows; y++) fputs(y == 3 ? ".... 1234 | abcd ....\n" : ".... .... | .... ....\n", f);
+  fclose(f);
+  again = e;
+  CHECK(WsPictureExtensionTouchUp(&again, 77, path) && again.side == kSide && again.score[0] == 0);
+  CHECK(again.left[3 * kSide + kSide - 1] == 0x1234 && again.right[3 * kSide] == 0xabcd);
+  again.left[3 * kSide + kSide - 1] = e.left[3 * kSide + kSide - 1];
+  again.right[3 * kSide] = e.right[3 * kSide];
+  CHECK(!memcmp(again.left, e.left, sizeof(e.left)) && !memcmp(again.right, e.right, sizeof(e.right)));
+  f = fopen(path, "w");
+  CHECK(f);
+  fprintf(f, "ws-picture 1 %016x %d %d 2\n1111 2222 | 33", 77, kCols, kRows);
+  fclose(f);
+  again = e;
+  CHECK(!WsPictureExtensionTouchUp(&again, 77, path) && !memcmp(&again, &e, sizeof(e)));
+  remove(path);
+  CHECK(!WsPictureExtensionTouchUp(&again, 77, path));
   free(copy);
   free(ppu);
   puts("ws_picture_extend_test: ok");

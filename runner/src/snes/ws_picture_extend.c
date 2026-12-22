@@ -1,7 +1,9 @@
 #include "ws_picture_extend.h"
 
 #include <float.h>
+#include <inttypes.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -371,4 +373,68 @@ bool WsPictureExtendLayer(const Ppu *ppu, int layer, int bpp, int col0,
   free(entries);
   free(rgb);
   return ok;
+}
+
+/* Four hex digits per tile, "...." for one the file leaves alone, rows from
+ * the top, left side | right side. */
+bool WsPictureExtensionSave(const WsPictureExtension *ext, uint64_t key,
+                            const char *path) {
+  if (!ext || !ext->side) return false;
+  FILE *f = fopen(path, "w");
+  if (!f) return false;
+  fprintf(f, "ws-picture 1 %016" PRIx64 " %d %d %d\n", key, ext->cols, ext->rows, ext->side);
+  for (int y = 0; y < ext->rows; y++) {
+    for (int x = 0; x < ext->side; x++) fprintf(f, "%04x ", ext->left[y * ext->side + x]);
+    fputc('|', f);
+    for (int x = 0; x < ext->side; x++) fprintf(f, " %04x", ext->right[y * ext->side + x]);
+    fputc('\n', f);
+  }
+  const bool wrote = !ferror(f);
+  return fclose(f) == 0 && wrote;
+}
+
+static bool ReadTiles(FILE *f, uint16_t *tiles, int count) {
+  char word[8];
+  for (int i = 0; i < count; i++) {
+    if (fscanf(f, " %4[0-9a-fA-F.]", word) != 1 || strlen(word) != 4) return false;
+    if (!strcmp(word, "....")) continue;
+    if (strchr(word, '.')) return false;
+    tiles[i] = (uint16_t)strtoul(word, NULL, 16);
+  }
+  return true;
+}
+
+bool WsPictureExtensionTouchUp(WsPictureExtension *ext, uint64_t key,
+                               const char *path) {
+  FILE *f = ext && ext->side ? fopen(path, "r") : NULL;
+  if (!f) return false;
+  uint64_t file_key;
+  int cols, rows, side;
+  bool ok = fscanf(f, "ws-picture 1 %" SCNx64 " %d %d %d", &file_key, &cols, &rows, &side) == 4 &&
+            file_key == key && cols == ext->cols && rows == ext->rows &&
+            side >= 1 && side <= kWsPictureMaxSide;
+  /* The tiles nearest the picture line up when the file's sides are wider or
+   * narrower than these. */
+  WsPictureExtension next = *ext;
+  const int shared = side < ext->side ? side : ext->side;
+  for (int y = 0; ok && y < rows; y++) {
+    uint16_t row[2][kWsPictureMaxSide];
+    for (int x = 0; x < side; x++) {
+      const int nearest_left = side - 1 - x;
+      row[0][x] = nearest_left < shared ? ext->left[y * ext->side + ext->side - 1 - nearest_left] : 0;
+      row[1][x] = x < shared ? ext->right[y * ext->side + x] : 0;
+    }
+    char bar = 0;
+    ok = ReadTiles(f, row[0], side) && fscanf(f, " %c", &bar) == 1 && bar == '|' &&
+         ReadTiles(f, row[1], side);
+    for (int x = 0; ok && x < shared; x++) {
+      next.left[y * ext->side + ext->side - 1 - x] = row[0][side - 1 - x];
+      next.right[y * ext->side + x] = row[1][x];
+    }
+  }
+  fclose(f);
+  if (!ok) return false;
+  next.score[0] = next.score[1] = 0; /* someone looked at it */
+  *ext = next;
+  return true;
 }

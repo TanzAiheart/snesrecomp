@@ -61,4 +61,16 @@ uint64_t WsPictureLayerKey(const struct Ppu *ppu, int layer, int bpp, int col0,
 bool WsPictureExtensionEntry(const WsPictureExtension *ext, int col, int row,
                              uint16_t *entry);
 
+/* Touch-up by hand. Save writes the sides as a text file of tile numbers (no
+ * art, so it can be shared); edit any of them, or put "...." where the made
+ * tile should stay. TouchUp lays such a file over an extension of the same
+ * picture (key from WsPictureLayerKey) and clears its scores: a side a person
+ * has looked at needs no gate. A file made at one width fits another; the
+ * tiles nearest the picture line up. False, and ext as it was, when the file
+ * is missing, damaged or for another picture. */
+bool WsPictureExtensionSave(const WsPictureExtension *ext, uint64_t key,
+                            const char *path);
+bool WsPictureExtensionTouchUp(WsPictureExtension *ext, uint64_t key,
+                               const char *path);
+
 #endif

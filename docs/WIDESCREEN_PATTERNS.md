@@ -265,6 +265,10 @@ palette cycling, fades and flashes reach the sides too.
 3. Check `score[0]` (left) and `score[1]` (right). Keep the plain border on a
    side that scores badly; `PpuSetExtraSideSpace` takes each side separately.
 
+4. Optional: `WsPictureExtensionSave` writes the sides as a text file of tile
+   numbers, and `WsPictureExtensionTouchUp` lays an edited one back over the
+   made sides. Fix the few bad pictures by hand and keep the rest automatic.
+
 Measured on Breath of Fire's 103 battle grounds (32x20 tiles): 9 tiles a side
 (16:9) takes 5 ms on average and 9 ms at worst, once per battle; 22 tiles (32:9)
 takes 10 and 23 ms. At 16:9, 9 of the 206 sides score above 8, and those are the
