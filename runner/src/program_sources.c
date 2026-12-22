@@ -5,6 +5,7 @@
 #include <string.h>
 #include "sha256.h"
 #include "snes/exhirom.h"
+#include "snes/spc7110_header.h"
 #include "common_cpu_infra.h"
 
 static const SnesProgramSources *s_sources[SNES_PROGRAM_MODULE_MAX];
@@ -218,6 +219,7 @@ static void check_program_facts(void) {
     size_t logical_size = s_image_size > facts->mapping_buffer_size ? s_image_size : facts->mapping_buffer_size;
     unsigned mapping = 0;
     if (plain_exhirom_header(s_image, s_image_size)) mapping = 4;
+    else if (spc7110_header(s_image, s_image_size)) mapping = 5;
     else if (logical_size >= 0x8000 && program_byte(0x7fd5) == 0x23 &&
         (program_byte(0x7fd6) == 0x34 || program_byte(0x7fd6) == 0x35)) mapping = 3;
     else if (header_score(0xffc0, 1, logical_size) > header_score(0x7fc0, 0, logical_size)) mapping = 1;
@@ -231,7 +233,7 @@ static void check_program_facts(void) {
         snprintf(s_program_reason, 96, "program mapping changed (%u -> %u)", facts->mapping, mapping);
     } else {
         static const unsigned relative[] = {0x1c, 0x0a, 0x0e, 0x1a, 0x1e};
-        size_t base = mapping == 4 ? 0x40ffe0 : mapping == 1 ? 0xffe0 : 0x7fe0;
+        size_t base = mapping == 4 ? 0x40ffe0 : mapping == 1 || mapping == 5 ? 0xffe0 : 0x7fe0;
         for (unsigned i = 0; i < 5; ++i) {
             unsigned pc = base + relative[i] + 2 <= s_image_size ? program_word(base + relative[i]) : 0;
             if (pc == 0xffff) pc = 0;

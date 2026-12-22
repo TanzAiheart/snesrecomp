@@ -15,6 +15,8 @@ $args = @(
     "$root\runner\src\sha256.c",
     "$root\runner\src\snes\tier2_capture.c",
     "$root\runner\src\snes\sdd1.c",
+    "$root\runner\src\snes\spc7110.c",
+    "$root\runner\src\snes\rtc4513.c",
     "$root\runner\src\snes\interp816.c",
     "-Wl,--gc-sections", "-lm", "-o", $out
 )

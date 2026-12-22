@@ -32,7 +32,7 @@ import traceback
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'recompiler'))
 
-from snes65816 import load_rom  # noqa: E402
+from snes65816 import load_rom, vector_table_offset  # noqa: E402
 from v2.cfg_loader import load_bank_cfg  # noqa: E402
 from v2.codegen import (  # noqa: E402
     set_name_resolver,
@@ -1217,8 +1217,8 @@ def main() -> int:
             cross_bank_names.setdefault((addr >> 16) & 0xFF, []).append(nd)
 
     # Expand `auto_vectors` cfg directive: read the SNES interrupt-
-    # vector table at ROM offset 0x7FE0-0x7FFF (LoROM mirror of
-    # $00:FFE0-FFFF) and auto-seed I_RESET / I_NMI / I_IRQ entries
+    # vector table behind $00:FFE0-FFFF (ROM offset 0x7FE0 on LoROM,
+    # 0xFFE0 on HiROM) and auto-seed I_RESET / I_NMI / I_IRQ entries
     # at the dereferenced PCs in bank 0's cfg. Lets a fresh game
     # project's bank00.cfg ship with one line instead of hand-decoded
     # vectors. Skip $0000 / $FFFF placeholder slots; skip duplicates
@@ -1232,7 +1232,7 @@ def main() -> int:
             print(f"  WARN: auto_vectors in bank ${bank:02X}.cfg ignored "
                   f"(vector table lives in bank $00)")
             continue
-        rom_off = 0x7FE0
+        rom_off = vector_table_offset(rom)
         if rom_off + 32 > len(rom):
             print("  WARN: auto_vectors: ROM too small for vector table")
             continue

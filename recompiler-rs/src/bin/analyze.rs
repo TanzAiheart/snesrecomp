@@ -281,7 +281,10 @@ fn load_inputs(cfg_dir: &Path, rom: &mut Vec<u8>, all_cfg_roots: bool) -> Result
         cfg.bank = bank as i32;
         cfgs.push(cfg);
     }
-    if matches!(mapping, RomMapping::HiRom | RomMapping::ExHiRom(_)) {
+    if matches!(
+        mapping,
+        RomMapping::HiRom | RomMapping::ExHiRom(_) | RomMapping::Spc7110
+    ) {
         cfgs = snesrecomp_analyzer::hirom_cfg::expand_for_mapping(cfgs, mapping);
     }
     expand_auto_vectors(&mut cfgs, rom.as_slice());

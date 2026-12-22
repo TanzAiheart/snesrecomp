@@ -580,6 +580,9 @@ static int bridge_continuous_read(uint32_t adr) {
          * mistaking the S-DD1 decompression inner loop for a stable spin. */
         if (g_snes && g_snes->cart && g_snes->cart->type == CART_SDD1)
             return 1;
+        /* $50 is the SPC7110 decompression stream. */
+        if (bank == 0x50 && g_snes && cart_has_spc7110(g_snes->cart))
+            return 1;
         return 0;
     }
     /* Devices in these windows advance from CPU/master time or from the read
@@ -592,6 +595,7 @@ static int bridge_continuous_read(uint32_t adr) {
     if (a>=0x2134 && a<0x2180) return 1;       /* PPU counters + APU ports */
     if (a>=0x3000 && a<0x3300) return 1;       /* GSU registers/cache */
     if (a==0x4016 || a==0x4017 || a==0x4212) return 1;
+    if (g_snes && cart_is_spc7110_register(g_snes->cart, a)) return 1;
     return 0;
 }
 

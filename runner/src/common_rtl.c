@@ -39,6 +39,7 @@
 #include "snes/superfx.h"
 #include "snes/dsp1.h"
 #include "snes/sa1.h"
+#include "snes/spc7110.h"
 #include "snes/msu1.h"
 #include "mod_audio.h"
 #include "snes/ws_shadow.h"
@@ -2151,6 +2152,9 @@ void WriteReg(uint16 reg, uint8 value) {
      * it raw compressed data). */
     cart_sync_coprocessors(g_snes->cart, g_cpu.master_cycles);
     cart_write(g_snes->cart, 0, reg, value);
+  } else if (g_snes && cart_is_spc7110_register(g_snes->cart, reg)) {
+    spc7110_sync(g_snes->cart->spc7110, g_cpu.master_cycles);
+    spc7110_write(g_snes->cart->spc7110, reg, value);
   }
   debug_server_on_reg_write(reg, value);
 }
@@ -2214,6 +2218,9 @@ uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
      * semantics apply under the interpreter instead of returning open bus. */
     cart_sync_coprocessors(g_snes->cart, g_cpu.master_cycles);
     return cart_read(g_snes->cart, 0, reg);
+  } else if (g_snes && cart_is_spc7110_register(g_snes->cart, reg)) {
+    spc7110_sync(g_snes->cart->spc7110, g_cpu.master_cycles);
+    return spc7110_read(g_snes->cart->spc7110, reg, open_bus);
   }
   return open_bus;
 }
@@ -3240,7 +3247,44 @@ void RtlMigrateLegacySram(const char *legacy_title) {
   fprintf(stderr, "[saves] migrated legacy %s -> %s\n", legacy, cur_path);
 }
 
+/* A cartridge clock is battery backed like SRAM but is not part of it: it
+ * lives beside the .srm as <save root>/save.rtc. */
+static bool rtl_clock_path(char *buf, size_t buflen) {
+  return save_path_built(snprintf(buf, buflen, "%s/save.rtc", s_save_root),
+                         buf, buflen, "Cartridge clock");
+}
+
+static Rtc4513 *rtl_cart_clock(void) {
+  return g_snes && g_snes->cart ? spc7110_rtc(g_snes->cart->spc7110) : NULL;
+}
+
+static void rtl_read_clock(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  char path[RTL_SAVE_PATH_MAX];
+  if (!rtc || !rtl_clock_path(path, sizeof(path))) return;
+  FILE *f = fopen(path, "rb");
+  if (!f) return; /* first run: the board already shows host time */
+  uint8 blob[RTC4513_BLOB_SIZE];
+  if (fread(blob, 1, sizeof(blob), f) == sizeof(blob))
+    rtc4513_restore(rtc, blob, rtc4513_host_time());
+  else
+    fprintf(stderr, "Error reading %s\n", path);
+  fclose(f);
+}
+
+static int rtl_write_clock(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  if (!rtc) return 1;
+  char path[RTL_SAVE_PATH_MAX];
+  uint8 blob[RTC4513_BLOB_SIZE];
+  if (!rtl_clock_path(path, sizeof(path))) return 0;
+  spc7110_sync(g_snes->cart->spc7110, g_cpu.master_cycles);
+  rtc4513_store(rtc, blob, rtc4513_host_time());
+  return RtlWriteSramImage(path, blob, sizeof(blob));
+}
+
 void RtlReadSram(void) {
+  rtl_read_clock();
   if (!g_sram || g_sram_size <= 0)
     return;
   char path[RTL_SAVE_PATH_MAX];
@@ -3303,8 +3347,13 @@ int RtlWriteSramImage(const char *path, const uint8 *bytes, size_t size) {
 }
 
 int RtlTryWriteSram(void) {
+  int clock_ok = 1;
+  if (rtl_cart_clock()) {
+    RtlEnsureSaveDir();
+    clock_ok = rtl_write_clock();
+  }
   if (!g_sram || g_sram_size <= 0)
-    return 1;
+    return clock_ok;
   char path[RTL_SAVE_PATH_MAX];
   RtlEnsureSaveDir();
   RtlSramFilePath(path, sizeof(path));
@@ -3312,7 +3361,7 @@ int RtlTryWriteSram(void) {
     fprintf(stderr, "[saves] Battery save write FAILED\n");
     return 0;
   }
-  return RtlWriteSramImage(path, g_sram, (size_t)g_sram_size);
+  return RtlWriteSramImage(path, g_sram, (size_t)g_sram_size) && clock_ok;
 }
 
 int RtlWriteSram(void) { return RtlTryWriteSram(); }

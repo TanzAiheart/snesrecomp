@@ -434,7 +434,8 @@ bool cpu_read8_plain_rom(CpuState *cpu, uint8 bank, uint16 addr, uint8 *out) {
      * banks, LoROM mirrors) unless SRAM claims the address. In the system
      * banks WRAM, MMIO and SRAM take precedence; coprocessors can own even
      * vectors. Always resolve the live mapping: no retained pointer state. */
-    if (!cart || (cart->type != CART_LOROM && cart->type != CART_HIROM && cart->type != CART_EXHIROM) ||
+    if (!cart || (cart->type != CART_LOROM && cart->type != CART_HIROM && cart->type != CART_EXHIROM &&
+                  cart->type != CART_SPC7110) ||
         bank == 0x7E || bank == 0x7F) return false;
     if (addr < 0x8000 && ((bank & 0x7F) < 0x40 || cpu_sram_offset(bank, addr) >= 0))
         return false;
@@ -460,6 +461,8 @@ static uint8 cpu_bus_read_byte(CpuState *cpu, uint8 bank, uint16 addr) {
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SUPERFX)
         return cpu_latch_read8(cpu, cart_read(g_snes->cart, bank, addr));
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SA1)
+        return cpu_latch_read8(cpu, cart_read(g_snes->cart, bank, addr));
+    if (g_snes && cart_has_spc7110(g_snes->cart))
         return cpu_latch_read8(cpu, cart_read(g_snes->cart, bank, addr));
     /* Cx4 coprocessor window ($00-$3F/$80-$BF:$6000-$7FFF). is_hw_reg stops at
      * $6000 and there is no SRAM here, so without this the read would fall
@@ -531,6 +534,15 @@ uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
         uint8 lo = cart_read(g_snes->cart, bank, addr);
         cpu->open_bus = lo;
         uint8 hi = cart_read(g_snes->cart, bank, (uint16)(addr + 1));
+        return cpu_latch_read16(cpu, (uint16)lo | ((uint16)hi << 8));
+    }
+    /* SPC7110: RAM can be switched off, data windows move and $50 is a stream,
+     * so every byte goes through the board. The high byte uses the full bus: a
+     * word at $FFFF wraps onto WRAM in the system banks. */
+    if (g_snes && cart_has_spc7110(g_snes->cart)) {
+        uint8 lo = cart_read(g_snes->cart, bank, addr);
+        cpu->open_bus = lo;
+        uint8 hi = cpu_read8(cpu, bank, (uint16)(addr + 1));
         return cpu_latch_read16(cpu, (uint16)lo | ((uint16)hi << 8));
     }
     /* Cx4 window. Compose from two byte reads; if the high byte leaves the
@@ -654,6 +666,9 @@ static void cpu_bus_write_byte(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) 
         cart_write(g_snes->cart, bank, addr, v); return;
     }
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SA1) {
+        cart_write(g_snes->cart, bank, addr, v); return;
+    }
+    if (g_snes && cart_has_spc7110(g_snes->cart)) {
         cart_write(g_snes->cart, bank, addr, v); return;
     }
     /* Cx4 coprocessor window. Must run BEFORE the drop-through below, or the
@@ -781,6 +796,12 @@ void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SA1) {
         cart_write(g_snes->cart, bank, addr, (uint8)v);
         cart_write(g_snes->cart, bank, (uint16)(addr + 1), (uint8)(v >> 8));
+        cpu->open_bus = (uint8)(v >> 8);
+        return;
+    }
+    if (g_snes && cart_has_spc7110(g_snes->cart)) {
+        cart_write(g_snes->cart, bank, addr, (uint8)v);
+        cpu_write8(cpu, bank, (uint16)(addr + 1), (uint8)(v >> 8));
         cpu->open_bus = (uint8)(v >> 8);
         return;
     }

@@ -16,6 +16,8 @@ ROM_MAP_LOROM = 'lorom'
 ROM_MAP_HIROM = 'hirom'
 ROM_MAP_EXHIROM = 'exhirom'
 ROM_MAP_SA1 = 'sa1'
+ROM_MAP_SPC7110 = 'spc7110'
+SPC7110_PROGRAM_ROM_SIZE = 0x100000
 ROM_MAP_SDD1_EXLOROM = 'sdd1_exlorom'
 SDD1_MMC_DEFAULT_PAGES = (0, 1, 2, 3)
 _active_rom_mapping = ROM_MAP_LOROM
@@ -87,6 +89,13 @@ def _header_score(data: bytes, base: int, expected_low_nibble: int) -> int:
     return score
 
 
+def _is_spc7110_image(data: bytes) -> bool:
+    """SPC7110 board header. Mirrors runner/src/snes/spc7110_header.h."""
+    return (SPC7110_PROGRAM_ROM_SIZE < len(data) <= 0x800000
+            and data[0xFFD5] in (0x2A, 0x3A) and data[0xFFD6] in (0xF5, 0xF9)
+            and 0x8000 <= int.from_bytes(data[0xFFFC:0xFFFE], 'little') < 0xFFFF)
+
+
 def detect_rom_mapping(data: bytes) -> str:
     """Detect standard LoROM versus HiROM from their internal headers.
 
@@ -97,6 +106,8 @@ def detect_rom_mapping(data: bytes) -> str:
     if (0x410000 <= len(data) <= 0x800000 and data[0x40FFD5] in (0x25, 0x35)
             and data[0x40FFD6] <= 2 and 0x8000 <= int.from_bytes(data[0x40FFFC:0x40FFFE], 'little') < 0xFFFF):
         return ROM_MAP_EXHIROM
+    if _is_spc7110_image(data):
+        return ROM_MAP_SPC7110
     if len(data) >= 0x8000 and data[0x7FD5] == 0x23 and data[0x7FD6] in (0x34, 0x35):
         return ROM_MAP_SA1
     lorom_score = _header_score(data, 0x7FC0, 0)
@@ -110,7 +121,8 @@ def detect_rom_mapping(data: bytes) -> str:
 
 def set_rom_mapping(mapping: str, image_size: Optional[int] = None) -> None:
     global _active_rom_mapping, _mapping_image_size
-    if mapping not in (ROM_MAP_LOROM, ROM_MAP_HIROM, ROM_MAP_EXHIROM, ROM_MAP_SDD1_EXLOROM, ROM_MAP_SA1):
+    if mapping not in (ROM_MAP_LOROM, ROM_MAP_HIROM, ROM_MAP_EXHIROM, ROM_MAP_SDD1_EXLOROM, ROM_MAP_SA1,
+                       ROM_MAP_SPC7110):
         raise ValueError(f"unsupported ROM mapping: {mapping}")
     if mapping == ROM_MAP_EXHIROM and (image_size is None or image_size <= 0x400000):
         raise ValueError("ExHiROM requires the headerless cartridge size")
@@ -152,6 +164,10 @@ def rom_offset(bank: int, addr: int) -> int:
             return ((bank - 0xC0) << 16) | addr
         assert bank & 0x7F < 0x40 and addr >= 0x8000, "not a SA-1 ROM window"
         return (0x200000 if bank & 0x80 else 0) | ((bank & 0x3F) << 15) | (addr & 0x7FFF)
+    if _active_rom_mapping == ROM_MAP_SPC7110:
+        assert is_rom_address(bank, addr), (
+            f"address ${bank:02X}:{addr:04X} is not SPC7110 program ROM")
+        return ((bank & 0x0F) << 16) | addr
     if _active_rom_mapping == ROM_MAP_SDD1_EXLOROM:
         if 0xC0 <= bank <= 0xFF:
             page = SDD1_MMC_DEFAULT_PAGES[(bank >> 4) & 3]
@@ -183,6 +199,11 @@ def is_rom_address(bank: int, addr: int) -> bool:
         return False
     if _active_rom_mapping == ROM_MAP_SA1:
         return bank >= 0xC0 or ((bank & 0x7F) < 0x40 and addr >= 0x8000)
+    if _active_rom_mapping == ROM_MAP_SPC7110:
+        # Only the program ROM is fixed. The $10-$3F/$90-$BF and $D0-$FF
+        # windows follow $4831-$4834 at run time, so their bytes are not known
+        # here; code reached there runs in the interpreter.
+        return 0xC0 <= bank <= 0xCF or ((bank & 0x7F) < 0x10 and addr >= 0x8000)
     if _active_rom_mapping == ROM_MAP_SDD1_EXLOROM:
         if 0xC0 <= bank <= 0xFF:
             return True
@@ -201,6 +222,8 @@ def rom_bank_mirror(bank: int):
     """
     if _active_rom_mapping == ROM_MAP_HIROM:
         return bank ^ 0x80 if bank not in (0x7E, 0x7F, 0xFE, 0xFF) else None
+    if _active_rom_mapping == ROM_MAP_SPC7110:
+        return bank ^ 0x80 if (bank & 0x7F) < 0x10 else None
     if _active_rom_mapping not in (ROM_MAP_SA1, ROM_MAP_EXHIROM) and (bank < 0x40 or 0x80 <= bank < 0xC0):
         return bank ^ 0x80
     return None
@@ -217,7 +240,7 @@ def rom_bank_aliases(bank: int, addr: int) -> tuple[int, ...]:
         return ()
     if _active_rom_mapping == ROM_MAP_EXHIROM:
         candidates = [bank, bank ^ 0x40]
-    elif _active_rom_mapping == ROM_MAP_HIROM:
+    elif _active_rom_mapping in (ROM_MAP_HIROM, ROM_MAP_SPC7110):
         candidates = [(bank & 0x3F) | high for high in (0, 0x40, 0x80, 0xC0)]
     else:
         mirror = rom_bank_mirror(bank)
@@ -233,7 +256,7 @@ def vector_table_offset(data: bytes) -> int:
     mapping = detect_rom_mapping(data)
     if mapping == ROM_MAP_EXHIROM:
         return 0x40FFE0
-    return 0xFFE0 if mapping == ROM_MAP_HIROM else 0x7FE0
+    return 0xFFE0 if mapping in (ROM_MAP_HIROM, ROM_MAP_SPC7110) else 0x7FE0
 
 def rom_slice(rom: bytes, bank: int, addr: int, length: int) -> bytes:
     off = rom_offset(bank, addr)

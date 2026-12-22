@@ -16,6 +16,8 @@ pub enum RomMapping {
     ExHiRom(usize),
     Sa1,
     Sdd1ExLoRom,
+    /// Fixed 1 MiB program ROM; the data-ROM windows move at run time.
+    Spc7110,
 }
 
 const SDD1_MMC_DEFAULT_PAGES: [usize; 4] = [0, 1, 2, 3];
@@ -27,6 +29,9 @@ pub fn execution_mirror_bank(mapping: RomMapping, bank: u32) -> Option<u32> {
     }
     if matches!(mapping, RomMapping::Sa1 | RomMapping::ExHiRom(_)) {
         return None;
+    }
+    if mapping == RomMapping::Spc7110 {
+        return (bank & 0x7f < 0x10).then_some((bank & 0xff) ^ 0x80);
     }
     let bank = bank & 0xFF;
     if bank < 0x40 || (0x80..0xC0).contains(&bank) {
@@ -102,6 +107,18 @@ pub fn detect_rom_mapping(data: &[u8]) -> RomMapping {
     {
         return RomMapping::ExHiRom(data.len());
     }
+    // Mirrors runner/src/snes/spc7110_header.h.
+    if crate::source_reads::available(data, 0x100001)
+        && !crate::source_reads::available(data, 0x800001)
+        && matches!(crate::source_reads::byte(data, 0xffd5), 0x2a | 0x3a)
+        && matches!(crate::source_reads::byte(data, 0xffd6), 0xf5 | 0xf9)
+        && (0x8000..0xffff).contains(&u16::from_le_bytes([
+            crate::source_reads::byte(data, 0xfffc),
+            crate::source_reads::byte(data, 0xfffd),
+        ]))
+    {
+        return RomMapping::Spc7110;
+    }
     if crate::source_reads::available(data, 0x8000)
         && crate::source_reads::byte(data, 0x7fd5) == 0x23
         && matches!(crate::source_reads::byte(data, 0x7fd6), 0x34 | 0x35)
@@ -123,7 +140,7 @@ pub fn vector_table_offset(data: &[u8]) -> usize {
     match detect_rom_mapping(data) {
         RomMapping::LoRom | RomMapping::Sdd1ExLoRom | RomMapping::Sa1 => 0x7FE0,
         RomMapping::ExHiRom(_) => 0x40FFE0,
-        RomMapping::HiRom => 0xFFE0,
+        RomMapping::HiRom | RomMapping::Spc7110 => 0xFFE0,
     }
 }
 
@@ -170,6 +187,13 @@ pub fn rom_offset(mapping: RomMapping, bank: u32, addr: u32) -> usize {
                 | ((bank & 0x3f) << 15)
                 | (addr & 0x7fff)) as usize
         }
+        RomMapping::Spc7110 => {
+            assert!(
+                is_rom_address(mapping, bank, addr),
+                "address ${bank:02X}:{addr:04X} is not SPC7110 program ROM"
+            );
+            (((bank & 0x0f) << 16) | addr) as usize
+        }
         RomMapping::Sdd1ExLoRom if (0xC0..=0xFF).contains(&bank) => {
             let page = SDD1_MMC_DEFAULT_PAGES[((bank >> 4) & 3) as usize];
             let addr24 = ((bank as usize) << 16) | addr as usize;
@@ -204,6 +228,10 @@ pub fn is_rom_address(mapping: RomMapping, bank: u32, addr: u32) -> bool {
     }
     match mapping {
         RomMapping::Sa1 => bank >= 0xc0 || ((bank & 0x7f) < 0x40 && addr >= 0x8000),
+        // Data-ROM windows are bankable: not statically known, see the Python.
+        RomMapping::Spc7110 => {
+            (0xc0..=0xcf).contains(&bank) || ((bank & 0x7f) < 0x10 && addr >= 0x8000)
+        }
         RomMapping::Sdd1ExLoRom if (0xC0..=0xFF).contains(&bank) => true,
         RomMapping::Sdd1ExLoRom | RomMapping::LoRom => {
             addr >= 0x8000 && !(0x40..0x80).contains(&bank)
@@ -344,6 +372,40 @@ mod tests {
         assert_eq!(rom_offset(RomMapping::HiRom, 0x80, 0x84F8), 0x84F8);
         assert_eq!(rom_offset(RomMapping::HiRom, 0xC0, 0x1234), 0x1234);
         assert_eq!(rom_offset(RomMapping::HiRom, 0xFD, 0x819D), 0x3D819D);
+    }
+
+    #[test]
+    fn spc7110_maps_only_the_fixed_program_rom() {
+        let mut rom = vec![0u8; 0x500000];
+        rom[0xffd5] = 0x3a;
+        rom[0xffd6] = 0xf9;
+        rom[0xfffc..0xfffe].copy_from_slice(&[0x1b, 0xf3]);
+        let map = detect_rom_mapping(&rom);
+        assert_eq!(map, RomMapping::Spc7110);
+        assert_eq!(vector_table_offset(&rom), 0xffe0);
+        assert_eq!(rom_offset(map, 0x00, 0xf31b), 0xf31b);
+        assert_eq!(rom_offset(map, 0x8f, 0x8000), 0xf8000);
+        assert_eq!(rom_offset(map, 0xc1, 0x1234), 0x11234);
+        for (bank, addr) in [
+            (0x00, 0x7fff),
+            (0x10, 0x8000),
+            (0x40, 0x8000),
+            (0x50, 0),
+            (0xd0, 0),
+            (0xff, 0xffff),
+        ] {
+            assert!(!is_rom_address(map, bank, addr), "{bank:02x}:{addr:04x}");
+        }
+        assert_eq!(
+            physical_bank_aliases(map, 0xc3, 0x9000),
+            vec![0xc3, 0x03, 0x83]
+        );
+        assert_eq!(physical_bank_aliases(map, 0xc3, 0x1000), vec![0xc3]);
+        assert_eq!(execution_mirror_bank(map, 0x03), Some(0x83));
+        assert_eq!(execution_mirror_bank(map, 0xc3), None);
+        assert_eq!(execution_mirror_bank(map, 0x20), None);
+        rom[0xffd5] = 0x20; // ST018 shares the cartridge type
+        assert_ne!(detect_rom_mapping(&rom), RomMapping::Spc7110);
     }
 
     #[test]

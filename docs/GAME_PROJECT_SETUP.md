@@ -29,8 +29,8 @@ is a much larger project than one that does not:
 python3 tools/new_project/probe_rom.py ~/roms/game.sfc
 ```
 
-`coprocessor=none` is the easy case. `SA-1`, `CX4`, `DSP` and `SuperFX` have
-implementations in `runner/src/snes/`; anything reported as `unknown` means
+`coprocessor=none` is the easy case. `SA-1`, `CX4`, `DSP`, `SuperFX` and
+`SPC7110` (experimental) have implementations in `runner/src/snes/`; anything reported as `unknown` means
 the cartridge type byte is not one this tool recognises, and you should find
 out what it is before investing.
 

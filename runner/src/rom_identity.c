@@ -6,6 +6,7 @@
 
 #include "crc32.h"
 #include "snes/exhirom.h"
+#include "snes/spc7110_header.h"
 #include "sha1.h"
 #include "sha256.h"
 
@@ -129,6 +130,15 @@ static unsigned snes_checksum(const uint8_t *d, size_t n) {
   return sum & 0xFFFF;
 }
 
+/* SPC7110 images hold two chips and are summed as they are; the 3 MiB one is
+ * counted twice. */
+static unsigned cart_checksum(const uint8_t *d, size_t n) {
+  if (!spc7110_header(d, n)) return snes_checksum(d, n);
+  uint32_t sum = 0;
+  for (size_t i = 0; i < n; ++i) sum += d[i];
+  return (n == 0x300000 ? sum * 2 : sum) & 0xFFFF;
+}
+
 static int describe_header(const uint8_t *img, size_t len, int compact,
                            char *out, size_t cap) {
   static const size_t kBases[] = {0x7FC0, 0xFFC0, 0x40FFC0, 0x407FC0};
@@ -141,6 +151,7 @@ static int describe_header(const uint8_t *img, size_t len, int compact,
     if (s > best_score) { best_score = s; best = kBases[i]; }
   }
   if (plain_exhirom_header(img, len)) best = 0x40ffc0;
+  else if (spc7110_header(img, len)) best = 0xffc0;
   else if (best_score < 6) return 0;
   const uint8_t *h = img + best;
   char title[22];
@@ -155,7 +166,7 @@ static int describe_header(const uint8_t *img, size_t len, int compact,
   const unsigned stored = h[0x1E] | (h[0x1F] << 8);
   const unsigned complement = h[0x1C] | (h[0x1D] << 8);
   const int consistent = (stored ^ complement) == 0xFFFF;
-  const int sum_ok = consistent && snes_checksum(img, len) == stored;
+  const int sum_ok = consistent && cart_checksum(img, len) == stored;
   if (compact) {
     snprintf(out, cap, "header \"%s\" v1.%u", title, h[0x1B]);
     if (region_name) appendf(out, cap, ", %s", region_name);

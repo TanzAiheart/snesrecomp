@@ -7,6 +7,7 @@
 #include "cpu_plain_rom_read.h"
 #include "snes/cart.h"
 #include "snes/snes.h"
+#include "snes/spc7110.h"
 #include "snes/superfx.h"
 #include "cart_coprocessor_stubs.h"
 
@@ -239,7 +240,50 @@ static void exercise_exhirom(int prefix) {
     free(file);
 }
 
+/* Every CPU access goes through the board: gated RAM, moving windows and the
+ * $50 stream must not take the plain-cart shortcuts. */
+static void exercise_spc7110(void) {
+    const int size = 0x500000;
+    uint8 *file = calloc(1, size);
+    Cart cart = {0};
+    Snes snes = {0};
+    CpuState cpu;
+    uint8 value;
+    file[0xffd5] = 0x3a; file[0xffd6] = 0xf5; file[0xffd8] = 3;
+    file[0xfffd] = 0x80;
+    file[0x00ffff] = 0x12;
+    file[0x100010] = 0x34; file[0x100011] = 0x56;
+    file[0x200010] = 0x78;
+    snes.cart = &cart; cart.snes = &snes; g_snes = &snes;
+    check_int("load SPC7110", snes_loadRom(&snes, file, size), 1);
+    g_sram = cart.ram; g_sram_size = cart.ramSize;
+    reset_cpu(&cpu, g_ram);
+    snes.cpuMdr = &cpu.open_bus;
+    g_ram[0] = 0x9a;
+    check_int("SPC7110 page 0 word", cpu_read16(&cpu, 0xd0, 0x0010), 0x5634);
+    cart_write(&cart, 0, 0x4834, 2);
+    cart_write(&cart, 0, 0x4831, 1);
+    check_int("SPC7110 page 1 byte", cpu_read8(&cpu, 0xd0, 0x0010), 0x78);
+    check_int("SPC7110 plain ROM read", cpu_read8_plain_rom(&cpu, 0xd0, 0x0010, &value), 1);
+    check_int("SPC7110 plain ROM byte", value, 0x78);
+    check_int("SPC7110 $50 is not ROM", cpu_read8_plain_rom(&cpu, 0x50, 0x0000, &value), 0);
+    check_int("SPC7110 word wraps onto WRAM", cpu_read16(&cpu, 0x00, 0xffff), 0x9a12);
+    cpu_write8(&cpu, 0, 0x6000, 0x11);
+    check_int("SPC7110 RAM off", cpu_read8(&cpu, 0, 0x6000), 0);
+    check_int("SPC7110 dropped write", g_sram[0], 0);
+    cart_write(&cart, 0, 0x4830, 0x80);
+    cpu_write16(&cpu, 0, 0x6000, 0xbeef);
+    check_int("SPC7110 RAM word", cpu_read16(&cpu, 0x80, 0x6000), 0xbeef);
+    cpu.open_bus = 0x23;
+    check_int("SPC7110 unmapped bank", cpu_read8(&cpu, 0x60, 0x1234), 0x23);
+    spc7110_destroy(cart.spc7110);
+    free(cart.rom); free(cart.ram); free(file);
+    g_ram[0] = 0;
+    g_sram = NULL; g_sram_size = 0;
+}
+
 int main(void) {
+    exercise_spc7110();
     exercise_exhirom(0);
     exercise_exhirom(512);
     exercise(CART_HIROM, "HiROM", 0);

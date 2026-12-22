@@ -13,6 +13,7 @@ typedef struct Cx4 Cx4;
 typedef struct Dsp1 Dsp1;
 typedef struct Sa1 Sa1;
 typedef struct Sdd1 Sdd1;
+typedef struct Spc7110 Spc7110;
 
 #include "snes.h"
 
@@ -40,6 +41,7 @@ struct Cart {
   Dsp1* dsp1;
   Sa1* sa1;
   Sdd1* sdd1;
+  Spc7110* spc7110;
 };
 
 #define CART_LOROM        1
@@ -51,6 +53,7 @@ struct Cart {
 #define CART_SA1          7
 #define CART_SDD1 8
 #define CART_EXHIROM 9
+#define CART_SPC7110 10
 
 /* Plain cartridge RAM area. If no SRAM decodes here, the A-bus is undriven. */
 static inline bool cart_is_plain_ram_area(const Cart *cart, uint8_t bank, uint16_t adr) {
@@ -181,6 +184,15 @@ static inline bool cart_is_sdd1_window(const Cart* cart, uint8_t bank,
                                        uint16_t adr) {
   return cart && cart->type == CART_SDD1 && adr >= 0x4800 && adr < 0x4808 &&
          (bank < 0x40 || (bank >= 0x80 && bank < 0xc0));
+}
+
+static inline bool cart_has_spc7110(const Cart *cart) {
+  return cart && cart->type == CART_SPC7110 && cart->spc7110;
+}
+
+/* SPC7110 registers and RTC: banks $00-$3F / $80-$BF, $4800-$4842. */
+static inline bool cart_is_spc7110_register(const Cart *cart, uint16_t adr) {
+  return cart_has_spc7110(cart) && adr >= 0x4800 && adr <= 0x4842;
 }
 
 void cart_sync_coprocessors(Cart *cart, uint64_t master_clock);
