@@ -9922,13 +9922,15 @@ static void OpenOneGamepad(int i) {
     }
   }
 
-  printf("Found controller '%s' assigning to player %d\n", SDL_GameControllerName(controller), found_idx + 1);
   if (found_idx >= 0) {
+    printf("Found controller '%s' assigning to player %d\n", SDL_GameControllerName(controller), found_idx + 1);
     GamepadInfo *gi = &g_gamepad[found_idx];
     memset(gi, 0, sizeof(GamepadInfo));
     gi->index = found_idx;
     gi->joystick_id = joystick_id;
   } else {
+    printf("Found controller '%s', not used: no player is set to a free controller\n",
+           SDL_GameControllerName(controller));
     SDL_GameControllerClose(controller);
   }
 }

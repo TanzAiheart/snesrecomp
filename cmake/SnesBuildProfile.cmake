@@ -62,6 +62,11 @@ macro(snesrecomp_configure_build_profile)
     endif()
     # A property of the actual configuration, including multi-config builds.
     # There are no separate player switches for each diagnostic history.
+    if(DEFINED CACHE{SNESRECOMP_DEBUG_RINGS})
+        message(WARNING "SNESRECOMP_DEBUG_RINGS is worked out from the build and cannot be set; "
+            "-DSNESRECOMP_DEBUG_RINGS is ignored. For a trace build use "
+            "-DSNESRECOMP_BUILD_PURPOSE=developer -DCMAKE_BUILD_TYPE=Debug.")
+    endif()
     set(SNESRECOMP_DEBUG_RINGS "$<AND:$<STREQUAL:${SNESRECOMP_BUILD_PURPOSE},developer>,$<OR:$<CONFIG:Debug>,$<BOOL:${SNES_COSIM}>,$<STREQUAL:${SNESRECOMP_ENGINE_PATH},qa-stop>>>")
     # Legacy single-config callers use this in if(), which cannot evaluate a
     # generator expression. Target wiring must use DEBUG_RINGS for multi-config.

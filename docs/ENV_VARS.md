@@ -772,10 +772,10 @@ SNESRECOMP_DEADLINE_DIAG=1: report why the bound is not firing. Every generated 
 
 Own this override here so title-specific hosts using a fixed default participate in the same isolated tooling sessions as host_main.c.
 
-- Description from: comment above the read, [runner/src/debug_server.c:9301](../runner/src/debug_server.c#L9301)
+- Description from: comment above the read, [runner/src/debug_server.c:9302](../runner/src/debug_server.c#L9302)
 - Values (inferred from the read): number
 - Read as: `const char *port_env = getenv("SNESRECOMP_DEBUG_PORT");`
-- Read at: [runner/src/debug_server.c:9303](../runner/src/debug_server.c#L9303), [runner/src/desktop/host_main.c:7983](../runner/src/desktop/host_main.c#L7983)
+- Read at: [runner/src/debug_server.c:9304](../runner/src/debug_server.c#L9304), [runner/src/desktop/host_main.c:7983](../runner/src/desktop/host_main.c#L7983)
 - Set at: [tools/review_selector.py:217](../tools/review_selector.py#L217)
 
 ### `SNESRECOMP_DMA_ALIGN`
@@ -1712,10 +1712,10 @@ SNESRECOMP_RAMWRITE_TRACE (set, trace builds): log SPC RAM writes to $0200-$02BF
 
 SNESRECOMP_RASTER_INSPECTION=1: allocate the per-scanline raster inspection history the debug server uses to list and redraw past frames; default off.
 
-- Description from: comment above the read, [runner/src/debug_server.c:9421](../runner/src/debug_server.c#L9421)
+- Description from: comment above the read, [runner/src/debug_server.c:9422](../runner/src/debug_server.c#L9422)
 - Values (inferred from the read): values `1`
 - Read as: `const char *inspection = getenv("SNESRECOMP_RASTER_INSPECTION");`
-- Read at: [runner/src/debug_server.c:9422](../runner/src/debug_server.c#L9422)
+- Read at: [runner/src/debug_server.c:9423](../runner/src/debug_server.c#L9423)
 
 ### `SNESRECOMP_RA_DUMP_SET`
 
@@ -2130,10 +2130,10 @@ DIAGNOSTIC (SNESRECOMP_TRAP_NLR=\<substr of function name>): print each non-loca
 
 DIAGNOSTIC (SNESRECOMP_TRAP_RTS=\<hex pc24>): real-time stderr dump of ONE RTS/RTL site's return decision. A rare mis-return can't be caught by frame-gating a run whose frame counters have already diverged under corruption, so print on the condition instead. Shows whether the frame is balanced (ret_s==entry_s) and correctly framed (hrv), what the site popped, and — the caller-side question — what the return frame the ...
 
-- Description from: comment elsewhere in the file, [runner/src/debug_server.c:1015](../runner/src/debug_server.c#L1015)
+- Description from: comment elsewhere in the file, [runner/src/debug_server.c:1016](../runner/src/debug_server.c#L1016)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_TRAP_RTS");`
-- Read at: [runner/src/debug_server.c:1028](../runner/src/debug_server.c#L1028)
+- Read at: [runner/src/debug_server.c:1029](../runner/src/debug_server.c#L1029)
 
 ### `SNESRECOMP_TRAP_YIELD`
 
@@ -2156,10 +2156,10 @@ SNESRECOMP_VFF_LOG=1: log each arrival at a recognized $4212 vblank-wait spin ([
 
 SNESRECOMP_VRAM_RING_ENTRIES env override (decimal entries; clamped to [1<<16, 1<<28] to keep math sane). Returns the chosen capacity so callers can log it. Idempotent — second call frees + reallocs.
 
-- Description from: comment above the reading function, [runner/src/debug_server.c:480](../runner/src/debug_server.c#L480)
+- Description from: comment above the reading function, [runner/src/debug_server.c:481](../runner/src/debug_server.c#L481)
 - Values (inferred from the read): number
 - Read as: `const char *env = getenv("SNESRECOMP_VRAM_RING_ENTRIES");`
-- Read at: [runner/src/debug_server.c:485](../runner/src/debug_server.c#L485)
+- Read at: [runner/src/debug_server.c:486](../runner/src/debug_server.c#L486)
 
 ### `SNESRECOMP_WLOG`
 
