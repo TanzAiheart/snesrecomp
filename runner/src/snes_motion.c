@@ -1,6 +1,9 @@
 /* Smooth motion: the motion record (E1) and the transformed render (E2).
  * See snes_motion.h and docs/SMOOTH_MOTION.md. Presentation only: nothing
  * here writes guest memory, the live PPU, snapshots or digests. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L  /* clock_gettime under -std=c11 */
+#endif
 #include "snes_motion.h"
 
 #include <stdio.h>

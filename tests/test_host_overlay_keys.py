@@ -43,7 +43,8 @@ typedef int SDL_Keycode;
 #define SDLK_SPACE ' '
 #define SDLK_RIGHT 0x4000004F
 #define SDLK_LEFT 0x40000050
-enum { SDL_QUIT = 1, SDL_KEYDOWN, SDL_KEYUP };
+enum { SDL_QUIT = 1, SDL_KEYDOWN, SDL_KEYUP, SDL_MOUSEMOTION, SDL_MOUSEBUTTONDOWN,
+       SDL_MOUSEBUTTONUP, SDL_MOUSEWHEEL };
 typedef struct { int type; struct { struct { int sym, mod; } keysym; int repeat; } key; } SDL_Event;
 #define SNESRECOMP_SDL_EVENT_KEY(event) ((event).key.keysym.sym)
 #define SNESRECOMP_SDL_EVENT_MOD(event) ((event).key.keysym.mod)
@@ -77,6 +78,7 @@ static void push_key(int type, int sym) {
   queue[queued].key.keysym.sym = sym;
   ++queued;
 }
+static bool SnesSecondaryViewsEvent(const SDL_Event *e) { (void)e; return false; }
 static bool HandleDeviceEvent(const SDL_Event *e) { (void)e; return false; }
 static const uint8_t *snesrecomp_sdl_get_keyboard_state(void) { return keyboard; }
 static SDL_Scancode snesrecomp_sdl_scancode_from_key(SDL_Keycode key) {
@@ -242,13 +244,15 @@ def _functions(*names):
 
 def test_overlay_keys_follow_keybinds(tmp_path):
     cc = _compiler()
-    functions = _functions('PollLocalControls', 'KeyIsPadControl', 'PumpOverlayEvents',
+    functions = _functions('PollLocalControls', 'KeyIsPadControl', 'PumpOverlayEventsEx',
+                           'PumpOverlayEvents',
                            'RewindKeyDown')
     _build_and_run(tmp_path, cc, 'overlay_keys', STUBS + functions + MAIN)
 
 
 def test_rewind_ignores_a_button_held_at_open(tmp_path):
     cc = _compiler()
-    functions = _functions('PollLocalControls', 'KeyIsPadControl', 'PumpOverlayEvents',
+    functions = _functions('PollLocalControls', 'KeyIsPadControl', 'PumpOverlayEventsEx',
+                           'PumpOverlayEvents',
                            'RewindKeyDown', 'SetOverlayModal', 'RunRewindLoop')
     _build_and_run(tmp_path, cc, 'rewind_held', STUBS + LOOP_STUBS + functions + LOOP_MAIN)
