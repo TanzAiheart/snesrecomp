@@ -245,6 +245,34 @@ renders as their oracle, including both extremes and physical HUD placement.
 Ordinary 9-bit OBJ coordinates still require title-owned positioning/hints;
 larger background buffers alone do not establish ultra-wide sprite coverage.
 
+### P2e. A finite still picture continues from its own tiles
+
+A battle ground or title picture can be exactly 32 tiles wide, with nothing
+past it in VRAM or the ROM. It does not repeat (P3 has no period to find) and a
+mirror folds every slanted wall into a V (P2b suits a flat floor only).
+
+`WsPictureExtendLayer` (`snes/ws_picture_extend.h`) makes tilemap entries for
+both sides. Every side cell copies the picture cell a constant step nearer the
+middle. Cells with one step join as the art itself does, so a wall that falls 2
+tiles every 4 keeps its slope; the solver chooses steps per region so the joins
+between regions show least. The entries go through the ordinary renderer, so
+palette cycling, fades and flashes reach the sides too.
+
+1. When the picture is up and its colours are loaded, compare
+   `WsPictureLayerKey` with the last one; extend again only when it changed.
+2. Register a `WsShadowSetWorldProvider` that answers side columns from
+   `WsPictureExtensionEntry` with `kWsShadowMarginOverride`.
+3. Check `score[0]` (left) and `score[1]` (right). Keep the plain border on a
+   side that scores badly; `PpuSetExtraSideSpace` takes each side separately.
+
+Measured on Breath of Fire's 103 battle grounds (32x20 tiles): 9 tiles a side
+(16:9) takes 5 ms on average and 9 ms at worst, once per battle; 22 tiles (32:9)
+takes 10 and 23 ms. At 16:9, 9 of the 206 sides score above 8, and those are the
+ones that look wrong: a pillar cut by the edge, a wall nothing in the picture
+continues. Repeats show towards the outer edge at 32:9. A side made this way is
+invented: it looks like the picture, but says nothing about what is there.
+Sprites, windows and other layers still follow their own rules (P7 to P9).
+
 ### P3. Periodic layers fold; world-anchored layers use history
 
 **Defect:** treating a horizontally periodic layer (sky, repeating city glow) as

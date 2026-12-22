@@ -184,6 +184,14 @@ echo "=== Smooth motion record and transformed render ==="
     -lpthread -lm -o "$OUT/ppu_motion_test"
 "$OUT/ppu_motion_test"
 
+echo "=== Widescreen: side art from a finite picture's own tiles ==="
+"$CC" -std=c11 -Wall -Wextra -O1 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ws_picture_extend_test.c" \
+    "$ROOT/runner/src/snes/ws_picture_extend.c" \
+    -lm -o "$OUT/ws_picture_extend_test"
+"$OUT/ws_picture_extend_test"
+
 echo "=== PPU modes 4-6 fall back to the compatibility renderer ==="
 "$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_hires_mode_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_hires_mode_test"
 "$OUT/ppu_hires_mode_test"
