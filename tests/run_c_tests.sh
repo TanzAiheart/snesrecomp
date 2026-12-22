@@ -199,6 +199,15 @@ echo "=== Widescreen: margin source checked against the screen ==="
     -o "$OUT/ws_guard_test"
 "$OUT/ws_guard_test"
 
+echo "=== Widescreen: margins show a source or nothing ==="
+"$CC" -std=c11 -Wall -Wextra -O1 -DSNESRECOMP_REVERSE_DEBUG=0 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ws_require_source_test.c" "$ROOT/runner/src/snes/ws_shadow.c" \
+    "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c" \
+    "$ROOT/runner/src/snes/ppu_legacy.c" \
+    -lm -o "$OUT/ws_require_source_test"
+"$OUT/ws_require_source_test"
+
 echo "=== Widescreen: the middle of a wide line is the 4:3 line ==="
 "$CC" -std=c11 -Wall -Wextra -O1 -DSNESRECOMP_REVERSE_DEBUG=0 \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
