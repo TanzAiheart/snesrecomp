@@ -10,6 +10,7 @@
  * dead (its slot stays its own), and the table is cleared with the scene. */
 enum { kSlots = 8192, kMaxUsed = kSlots / 2 };
 enum { kFree, kLive, kDead };
+enum { kMapCells = 64 * 64 }; /* the largest tilemap */
 
 typedef struct Cell {
   uint32_t x, y;
@@ -27,17 +28,23 @@ struct WsGuard {
   bool has_scene, accepted;
   int streak, used;
   Cell cells[kSlots];
+  /* offscreen_writes: each margin cell of the tilemap at the last check, and
+   * the world cell it stood for then. */
+  bool held[kMapCells];
+  uint16_t held_entry[kMapCells];
+  uint32_t held_x[kMapCells], held_y[kMapCells];
 };
 
 static void Forget(WsGuard *g) {
   memset(g->cells, 0, sizeof(g->cells));
   g->used = g->stats.stored = 0;
+  memset(g->held, 0, sizeof(g->held));
 }
 
 WsGuard *WsGuardCreate(const WsGuardConfig *config) {
   WsGuard *g = (WsGuard *)calloc(1, sizeof(*g));
   if (!g) return NULL;
-  g->config = config ? *config : (WsGuardConfig){23, 46, 2};
+  g->config = config ? *config : (WsGuardConfig){23, 46, 2, false};
   if (g->config.start_frames < 1) g->config.start_frames = 1;
   if (g->config.keep_percent < g->config.start_percent)
     g->config.keep_percent = g->config.start_percent;
@@ -92,6 +99,48 @@ static uint16_t Native(const Ppu *ppu, int layer, uint32_t col, uint32_t row) {
   if (wide && (col & 32)) a += 0x400;
   if (PPU_bgTilemapHigher(ppu, layer) && (row & 32)) a += wide ? 0x800 : 0x400;
   return ppu->vram[a & 0x7fff];
+}
+
+/* What the game drew into the map past the screen edges since the last check.
+ * A tilemap wider than the screen has room for the margins, and a cell there
+ * stands for one world cell. If it held the map's own tile and now holds
+ * another, the game drew over it in place. The exception is a streamer that
+ * leads by so much that it writes the column coming up on the far side: that
+ * tile is the map's own, one tilemap width away. */
+static void NoteOffscreen(WsGuard *g, const Ppu *ppu, int layer, uint32_t x0,
+                          uint32_t x1, uint32_t y0, uint32_t y1,
+                          uint32_t map_x, uint32_t map_y) {
+  const uint32_t width = PPU_bgTilemapWider(ppu, layer) ? 64 : 32;
+  const uint32_t height = PPU_bgTilemapHigher(ppu, layer) ? 64 : 32;
+  /* The two cells the picture cuts belong to neither side. */
+  if (width < x1 - x0 + 4 || height < y1 - y0) return;
+  const uint32_t side = (width - (x1 - x0) - 2) / 2;
+  for (uint32_t y = y0; y < y1; y++)
+    for (uint32_t i = 0; i < 2 * side; i++) {
+      const uint32_t x = i < side ? x0 - 2 - i : x1 + 1 + (i - side);
+      const uint32_t at = ((y + map_y) & (height - 1)) * 64 + ((x + map_x) & (width - 1));
+      const uint16_t now = Native(ppu, layer, x + map_x, y + map_y);
+      const uint16_t before = g->held_entry[at];
+      const bool same = g->held[at] && g->held_x[at] == x && g->held_y[at] == y;
+      g->held[at] = true;
+      g->held_x[at] = x;
+      g->held_y[at] = y;
+      g->held_entry[at] = now;
+      if (!same || before == now) continue;
+      uint16_t said = 0, far_said = 0;
+      if (g->source(g->context, x, y, &said) == kWsShadowMiss) continue;
+      Cell *c = Find(g, x, y);
+      if (now == said) { /* the game put the map's own tile back */
+        if (c) { c->state = kDead; g->stats.stored--; }
+        continue;
+      }
+      if (before != said && !(c && c->said == said && c->seen == before)) continue;
+      const uint32_t far_x = i < side ? x + width : x - width;
+      if (g->source(g->context, far_x, y, &far_said) != kWsShadowMiss && far_said == now)
+        continue;
+      Remember(g, x, y, said, now);
+      g->stats.offscreen++;
+    }
 }
 
 typedef struct Miss { uint32_t x, y; uint16_t said, seen; } Miss;
@@ -150,6 +199,10 @@ bool WsGuardCheck(WsGuard *g, const Ppu *ppu, int layer, uint32_t world_x,
     g->stats.accepted++;
     for (int i = 0; i < misses; i++)
       Remember(g, missed[i].x, missed[i].y, missed[i].said, missed[i].seen);
+    if (g->config.offscreen_writes)
+      NoteOffscreen(g, ppu, layer, x0, x1, y0, y1, map_x, map_y);
+  } else {
+    memset(g->held, 0, sizeof(g->held));
   }
   return g->accepted;
 }

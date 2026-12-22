@@ -258,6 +258,12 @@ register `WsGuardProvide` in its place:
 - Tiles the game writes straight into VRAM (an opened door, a lowered bridge)
   are remembered by world cell and served in the margins once they have been on
   screen, until the map's own answer for the cell changes.
+- With `WsGuardConfig.offscreen_writes` on, so are tiles the game draws while
+  their place is still in the margins: a bridge that extends before the player
+  reaches it. On a map 512 pixels wide or more, a margin cell that held the
+  map's own tile and then changes in place was drawn over; a streamer writing
+  the next column there is told apart, because that tile is the map's own one
+  map width away. Off by default: proved by the unit test, not yet in a game.
 
 Measured on Breath of Fire at 16:9: 69 saves, a 510-frame walk each, 6.0 million
 side tiles compared with what the game itself drew in the same place. With the

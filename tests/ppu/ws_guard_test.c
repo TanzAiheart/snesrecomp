@@ -103,6 +103,45 @@ int main(void) {
   WsGuardGetStats(g, &st);
   CHECK(st.stored == 0 || st.stored == 8);
   WsGuardDestroy(g);
+
+  /* offscreen_writes: a bridge the game draws while it is still off screen.
+   * The view is 256 pixels from world 640 (columns 80-111); the bridge is at
+   * columns 116-119, drawn one tile a frame. */
+#define MAP_AT(tx, ty) ppu->vram[0x5000 + ((((tx) + 5) & 32) << 5) + \
+                                 (((ty) + 2) & 31) * 32 + (((tx) + 5) & 31)]
+  for (int on = 0; on < 2; on++) {
+    WsGuardConfig config = {23, 46, 2, on != 0};
+    g = WsGuardCreate(&config);
+    CHECK(g);
+    s_bridge = false;
+    for (uint32_t ty = 0; ty < 29; ty++)
+      for (uint32_t tx = 80 - 16; tx < 80 + 48; tx++) MAP_AT(tx, ty) = Map(tx, ty);
+    FRAME(640, 0, 1);
+    CHECK(FRAME(640, 0, 1));
+    for (uint32_t tx = 116; tx < 120; tx++) {
+      MAP_AT(tx, 10) = 0x2abc;
+      CHECK(FRAME(640, 0, 1));
+      CHECK(WsGuardProvide(g, tx, 10, &e) == kWsShadowExact);
+      CHECK(e == (on ? 0x2abc : Map(tx, 10)));
+      CHECK(WsGuardProvide(g, tx + 1, 10, &e) == kWsShadowExact && e == Map(tx + 1, 10));
+    }
+    /* Drawn over again (an animated bridge), then taken away. */
+    MAP_AT(116, 10) = 0x2abd;
+    CHECK(FRAME(640, 0, 1));
+    CHECK(WsGuardProvide(g, 116, 10, &e) == kWsShadowExact && e == (on ? 0x2abd : Map(116, 10)));
+    MAP_AT(116, 10) = Map(116, 10);
+    CHECK(FRAME(640, 0, 1));
+    CHECK(WsGuardProvide(g, 116, 10, &e) == kWsShadowExact && e == Map(116, 10));
+    /* A streamer that writes column 128 over column 64's cells is no bridge. */
+    WsGuardGetStats(g, &st);
+    CHECK(st.offscreen == (on ? 5u : 0u));
+    for (uint32_t ty = 0; ty < 29; ty++) MAP_AT(128, ty) = Map(128, ty);
+    CHECK(FRAME(640, 0, 1));
+    WsGuardGetStats(g, &st);
+    CHECK(st.offscreen == (on ? 5u : 0u));
+    CHECK(WsGuardProvide(g, 64, 10, &e) == kWsShadowExact && e == Map(64, 10));
+    WsGuardDestroy(g);
+  }
   free(ppu);
   puts("ws_guard_test: ok");
   return 0;
