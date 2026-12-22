@@ -267,6 +267,9 @@ palette cycling, fades and flashes reach the sides too.
 
 1. When the picture is up and its colours are loaded, compare
    `WsPictureLayerKey` with the last one; extend again only when it changed.
+   The key leaves the palette out, but the solver compares colours: a game that
+   shows one picture in several palettes must add the palette (or its own
+   picture number) to the check, or it reuses sides made for other colours.
 2. Register a `WsShadowSetWorldProvider` that answers side columns from
    `WsPictureExtensionEntry` with `kWsShadowOverride`, and pass
    `nativeOverrides = true`. A screen shake moves the picture a few pixels, and
@@ -287,6 +290,11 @@ palette cycling, fades and flashes reach the sides too.
 8. A picture that moves (animation frames stacked in one tilemap, or a map that
    scrolls) must keep one side through the fight: extend once, then match each
    map row to a solved row with the same entries instead of extending again.
+9. To hide the solve, run it while the screen is still black before the fight,
+   then compare the background colours on the first lit frame and solve again
+   only if they changed. On Breath of Fire all 103 finished in the black.
+10. Something drawn into the picture itself (a boss on the ground layer) can be
+   copied into the sides. Blank the columns where the second copy would show.
 
 Measured on Breath of Fire's 103 battle grounds (32x20 tiles): 9 tiles a side
 (16:9) takes 5 ms on average and 9 ms at worst, once per battle; 22 tiles (32:9)
@@ -314,6 +322,13 @@ side (6 and 13 with the first method), and 39 and 89 ms at 28 tiles (19 and
 Its scores are counted differently. A wall filled from one repeated row can
 score 20 and look right, so do not use the limit of 8 with it; look at the
 pictures.
+
+In real Breath of Fire battles (all 103 grounds at 16:9, 21:9 and 32:9, old
+against new) it was better on most, and no side needed the plain border any
+more. The port keeps the first method for 13 sides: at 28 tiles, ten right sides
+where a wall ends early or gets a hole about 12 tiles out and one left side with
+an extra dark band; at every width, two left sides where a wall or fence bends.
+So choose the method per side, and per width where it matters.
 
 ### P2f. Check the margin source against what is on screen, every frame
 
