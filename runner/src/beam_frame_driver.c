@@ -125,6 +125,13 @@ static uint64_t next_irq_latch(void) {
   return to_irq ? g_snes->beamMasterLast + to_irq + 1u : 0;
 }
 
+/* The same while Native Pace holds the beam: it latches nothing. Not NULL: an
+ * armed latch is also what makes interpreted code under a compiled caller stop
+ * at the slice deadline. Without it a task that compiled code put to sleep
+ * during a hold ran the scheduler's wait to the interpreter's step cap and
+ * returned as if it had been woken (Breath of Fire II crashed in battles). */
+static uint64_t held_irq_latch(void) { return 0; }
+
 static uint32_t s_last_pc;
 
 /* ── Field-end load (SNESRECOMP_LAGSTAT) and Native Pace state ──────────────
@@ -455,8 +462,7 @@ static bool run_slice_at(uint32_t entry, uint64_t deadline, uint64_t hard, uint6
   s_last_pc = 0;
   const bool in_field = g_cpu.master_cycles < s_field_end;
   set_slice_deadline(deadline, hard, event);
-  /* A held beam (Native Pace) latches nothing: no IRQ stop to poll for. */
-  interp_bridge_set_irq_deadline(s_np_holding ? NULL : next_irq_latch);
+  interp_bridge_set_irq_deadline(s_np_holding ? held_irq_latch : next_irq_latch);
   (void)interp_bridge_run_until_quiescent(&g_cpu, entry);
   interp_bridge_set_irq_deadline(NULL);
   set_slice_deadline(0, 0, 0);

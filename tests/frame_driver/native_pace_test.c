@@ -102,7 +102,9 @@ static uint64_t s_apu_max, s_beam_max;   /* the latest clock either saw in this 
 /* The bridge: run to the deadline (compiled code does not yield at a poll). */
 void interp_bridge_set_master_deadline(uint64_t master_clock) { s_bridge_deadline = master_clock; }
 void interp_bridge_set_event_deadline(uint64_t master_clock) { (void)master_clock; }
-void interp_bridge_set_irq_deadline(uint64_t (*hook)(void)) { (void)hook; }
+static uint64_t (*s_irq_latch)(void);
+static int s_held_runs;                  /* CPU runs started inside a hold */
+void interp_bridge_set_irq_deadline(uint64_t (*hook)(void)) { s_irq_latch = hook; }
 static void observe(CpuState *cpu) {
   /* An APU port access and a beam register access by this instruction. */
   if (apu_now() > s_apu_max) s_apu_max = apu_now();
@@ -127,6 +129,12 @@ static int nmi_handler(void) {
 }
 int interp_bridge_run_until_quiescent(CpuState *cpu, uint32_t entry_pc24) {
   if (entry_pc24 == 0) return nmi_handler();
+  if (s_apu_held) {
+    /* Armed, with no IRQ ahead: interpreted code under a compiled caller stops
+     * at the deadline only while a latch is armed (interp_bridge.c). */
+    s_held_runs++;
+    assert(s_irq_latch && s_irq_latch() == 0);
+  }
   while (!s_bridge_deadline || cpu->master_cycles < s_bridge_deadline) {
     if (!s_waiting) {
       cpu->master_cycles += 8;
@@ -273,6 +281,7 @@ int main(int argc, char **argv) {
     assert(s_lag_nmis == 0);
     assert(s_steps >= fields - 1);
     assert(s_apu_holds >= fields - 1);
+    assert(s_held_runs >= s_apu_holds);
     /* The NMI right after the wait: each wait was reached in the hold, past
      * V=225 on the CPU's own clock (time the beam and APU never saw), and the
      * NMI that followed was the field end's: no field in between. */

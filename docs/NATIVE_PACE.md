@@ -58,6 +58,9 @@ Any of these ends a hold:
 - **DRAM refresh, ALU, coprocessor clocks:** the refresh watermark restarts at
   the field end; multiply/divide results settle; DSP-1/S-DD1 clocks follow
   the CPU and are clamped to the field end.
+- **Interpreted code under compiled code:** it stops at each of the hold's
+  slices like the rest (a scheduler's sleep routine kept interpreted, called
+  from a compiled task). The IRQ latch stays armed for this, answering "none".
 - **Save states and rewind:** a hold starts and ends inside one field, so no
   save point, rewind snapshot or run-ahead frame ever sees one in progress.
 

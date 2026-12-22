@@ -620,11 +620,11 @@ The counters have been accumulating since process start regardless of the retain
 
 SNESRECOMP_BEAM_EXACT=1/0: force the beam driver's exact MesenCE interrupt and field rules on or off (default: on when the APU runs on the master clock).
 
-- Description from: comment above the read, [runner/src/beam_frame_driver.c:384](../runner/src/beam_frame_driver.c#L384)
+- Description from: comment above the read, [runner/src/beam_frame_driver.c:391](../runner/src/beam_frame_driver.c#L391)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_BEAM_EXACT");`
-- Read at: [runner/src/beam_frame_driver.c:385](../runner/src/beam_frame_driver.c#L385)
-- Set at: [tests/frame_driver/event_deadline_test.c:79](../tests/frame_driver/event_deadline_test.c#L79), [tests/frame_driver/exact_rules_test.c:84](../tests/frame_driver/exact_rules_test.c#L84), [tests/frame_driver/field_end_test.c:98](../tests/frame_driver/field_end_test.c#L98), [tests/frame_driver/interrupt_entry_test.c:143](../tests/frame_driver/interrupt_entry_test.c#L143), [tests/frame_driver/irq_approach_test.c:104](../tests/frame_driver/irq_approach_test.c#L104), [tests/frame_driver/irq_halt_test.c:111](../tests/frame_driver/irq_halt_test.c#L111), [tests/frame_driver/late_nmi_event_test.c:96](../tests/frame_driver/late_nmi_event_test.c#L96), [tests/frame_driver/native_pace_test.c:180](../tests/frame_driver/native_pace_test.c#L180), and 1 more
+- Read at: [runner/src/beam_frame_driver.c:392](../runner/src/beam_frame_driver.c#L392)
+- Set at: [tests/frame_driver/event_deadline_test.c:79](../tests/frame_driver/event_deadline_test.c#L79), [tests/frame_driver/exact_rules_test.c:84](../tests/frame_driver/exact_rules_test.c#L84), [tests/frame_driver/field_end_test.c:98](../tests/frame_driver/field_end_test.c#L98), [tests/frame_driver/interrupt_entry_test.c:143](../tests/frame_driver/interrupt_entry_test.c#L143), [tests/frame_driver/irq_approach_test.c:104](../tests/frame_driver/irq_approach_test.c#L104), [tests/frame_driver/irq_halt_test.c:111](../tests/frame_driver/irq_halt_test.c#L111), [tests/frame_driver/late_nmi_event_test.c:96](../tests/frame_driver/late_nmi_event_test.c#L96), [tests/frame_driver/native_pace_test.c:188](../tests/frame_driver/native_pace_test.c#L188), and 1 more
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
 ### `SNESRECOMP_BOOT_WATCHDOG_SECS`
@@ -1398,11 +1398,11 @@ Opt-in diagnostic (SNESRECOMP_INTERP_TRACE=1): on a step-cap BAIL, dump the entr
 
 ── Field-end load statistics (SNESRECOMP_LAGSTAT) ───────────────────────── "1": one stderr line per 60 fields and a total at exit; any other value that is not "0" names a file to append the same lines to. A busy field is one that ended with the CPU still running guest code into the field end (s_field_busy), which is where a console drops a frame.
 
-- Description from: comment elsewhere in the file, [runner/src/beam_frame_driver.c:632](../runner/src/beam_frame_driver.c#L632)
+- Description from: comment elsewhere in the file, [runner/src/beam_frame_driver.c:638](../runner/src/beam_frame_driver.c#L638)
 - Values (inferred from the read): values `0`, `1`
 - Read as: `const char *e = getenv("SNESRECOMP_LAGSTAT");`
-- Read at: [runner/src/beam_frame_driver.c:644](../runner/src/beam_frame_driver.c#L644)
-- Set at: [tests/frame_driver/native_pace_test.c:178](../tests/frame_driver/native_pace_test.c#L178)
+- Read at: [runner/src/beam_frame_driver.c:650](../runner/src/beam_frame_driver.c#L650)
+- Set at: [tests/frame_driver/native_pace_test.c:186](../tests/frame_driver/native_pace_test.c#L186)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md), [docs/NATIVE_PACE.md](../docs/NATIVE_PACE.md)
 
 ### `SNESRECOMP_LATE_NMI_EVENT`
@@ -1412,7 +1412,7 @@ The late-NMI event stop (`SNESRECOMP_LATE_NMI_EVENT=1`, or `snes_beam_frame_driv
 - Description from: first doc mention, [docs/FRAME_MODEL_HOSTS.md:133](../docs/FRAME_MODEL_HOSTS.md#L133)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_LATE_NMI_EVENT");`
-- Read at: [runner/src/beam_frame_driver.c:595](../runner/src/beam_frame_driver.c#L595)
+- Read at: [runner/src/beam_frame_driver.c:601](../runner/src/beam_frame_driver.c#L601)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
 ### `SNESRECOMP_LAYER_MASK`
@@ -1519,8 +1519,8 @@ Permissive base resolution: if g.base names a directory, scan it and adopt the p
 - Description from: first doc mention, [docs/NATIVE_PACE.md:21](../docs/NATIVE_PACE.md#L21)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_NATIVE_PACE");`
-- Read at: [runner/src/beam_frame_driver.c:741](../runner/src/beam_frame_driver.c#L741)
-- Set at: [tests/frame_driver/native_pace_test.c:183](../tests/frame_driver/native_pace_test.c#L183), [tests/frame_driver/native_pace_test.c:185](../tests/frame_driver/native_pace_test.c#L185)
+- Read at: [runner/src/beam_frame_driver.c:747](../runner/src/beam_frame_driver.c#L747)
+- Set at: [tests/frame_driver/native_pace_test.c:191](../tests/frame_driver/native_pace_test.c#L191), [tests/frame_driver/native_pace_test.c:193](../tests/frame_driver/native_pace_test.c#L193)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md), [docs/NATIVE_PACE.md](../docs/NATIVE_PACE.md)
 
 ### `SNESRECOMP_NATIVE_PACE_CAP`
@@ -1530,18 +1530,18 @@ Permissive base resolution: if g.base names a directory, scan it and adopt the p
 - Description from: first doc mention, [docs/NATIVE_PACE.md:24](../docs/NATIVE_PACE.md#L24)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_NATIVE_PACE_CAP");`
-- Read at: [runner/src/beam_frame_driver.c:750](../runner/src/beam_frame_driver.c#L750)
-- Set at: [tests/frame_driver/native_pace_test.c:186](../tests/frame_driver/native_pace_test.c#L186)
+- Read at: [runner/src/beam_frame_driver.c:756](../runner/src/beam_frame_driver.c#L756)
+- Set at: [tests/frame_driver/native_pace_test.c:194](../tests/frame_driver/native_pace_test.c#L194)
 - Mentioned in: [docs/NATIVE_PACE.md](../docs/NATIVE_PACE.md)
 
 ### `SNESRECOMP_NATIVE_PACE_STAT`
 
 SNESRECOMP_NATIVE_PACE_STAT: one stderr line per 60 fields, and a total.
 
-- Description from: comment elsewhere in the file, [runner/src/beam_frame_driver.c:789](../runner/src/beam_frame_driver.c#L789)
+- Description from: comment elsewhere in the file, [runner/src/beam_frame_driver.c:795](../runner/src/beam_frame_driver.c#L795)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_NATIVE_PACE_STAT");`
-- Read at: [runner/src/beam_frame_driver.c:798](../runner/src/beam_frame_driver.c#L798)
+- Read at: [runner/src/beam_frame_driver.c:804](../runner/src/beam_frame_driver.c#L804)
 - Mentioned in: [docs/NATIVE_PACE.md](../docs/NATIVE_PACE.md)
 
 ### `SNESRECOMP_NO_D9FF`
