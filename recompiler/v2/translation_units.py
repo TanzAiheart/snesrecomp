@@ -74,7 +74,9 @@ def split_bank_translation_units(
             f"bank ${bank:02X}: emitted source lacks forward declarations")
     include_preamble = preamble[:marker].rstrip() + "\n\n"
 
-    chunks: dict[int, list[str]] = {}
+    # (origin, part). HiROM code also lives below $8000; it gets its own parts
+    # instead of piling up in part 00. Upper-half names are unchanged.
+    chunks: dict[tuple[int, int], list[str]] = {}
     for index, match in enumerate(matches):
         end = matches[index + 1].start() \
             if index + 1 < len(matches) else len(source)
@@ -91,22 +93,23 @@ def split_bank_translation_units(
                 f"bank ${bank:02X}: cannot assign generated function "
                 f"{symbol!r} to a stable PC shard")
         pc16 = int(pc) & 0xFFFF
-        part = max(0, (pc16 - 0x8000) // pc_span)
-        chunks.setdefault(part, []).append(body)
+        origin = 0x8000 if pc16 >= 0x8000 else 0
+        chunks.setdefault((origin, (pc16 - origin) // pc_span), []).append(body)
 
     outputs: dict[str, str] = {}
-    for part, bodies in sorted(chunks.items()):
+    for (origin, part), bodies in sorted(chunks.items()):
         joined = "\n".join(bodies)
         references = sorted(set(_VARIANT_CALL_NAME_RE.findall(joined)))
         declarations = "".join(
             f"RecompReturn {name}(CpuState *cpu);\n"
             for name in references)
-        start = 0x8000 + part * pc_span
-        end = min(0xFFFF, start + pc_span - 1)
+        start = origin + part * pc_span
+        end = min(0xFFFF if origin else 0x7FFF, start + pc_span - 1)
+        half = "" if origin else "low_"
         part_header = (
-            f"/* Split translation unit: bank ${bank:02X}, part {part:02X}; "
+            f"/* Split translation unit: bank ${bank:02X}, {half}part {part:02X}; "
             f"entry PCs ${start:04X}-${end:04X}. */\n")
-        outputs[f"bank{bank:02x}_part{part:02x}_v2.c"] = (
+        outputs[f"bank{bank:02x}_{half}part{part:02x}_v2.c"] = (
             include_preamble + part_header + "\n" + declarations + "\n"
             + joined.rstrip() + "\n")
     return outputs

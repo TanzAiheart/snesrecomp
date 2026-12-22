@@ -185,7 +185,7 @@ _VARIANT_DEF_RE = re.compile(
     r'\(CpuState\s+\*cpu\)\s*\{')
 _SYNTHETIC_BASE_RE = re.compile(r'^bank_([0-9a-fA-F]{2})_([0-9a-fA-F]{4})$')
 _GEN_BANK_RE = re.compile(
-    r'^bank([0-9a-fA-F]{2})(?:_part[0-9a-fA-F]+)?_v2\.c$')
+    r'^bank([0-9a-fA-F]{2})(?:_(?:low_)?part[0-9a-fA-F]+)?_v2\.c$')
 
 
 def _variant_base_pc24(base_name: str, name_to_pc24: dict) -> int | None:

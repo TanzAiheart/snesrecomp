@@ -101,3 +101,17 @@ def test_writer_removes_stale_bank_shape():
         assert names == ("bank00_v2.c",)
         assert changed == 3
         assert not list(out_dir.glob("bank00_part*_v2.c"))
+
+
+def test_hirom_code_below_8000_gets_its_own_parts():
+    source = SOURCE.replace("bank_00_8000", "bank_00_0100").replace(
+        "bank_00_8800", "bank_00_1100")
+    pcs = {"bank_00_0100": 0x0100, "bank_00_1100": 0x1100,
+           "ResetHandler": 0x8000}
+    parts = split_bank_translation_units(
+        source, 0, pcs, threshold_bytes=0, pc_span=0x800)
+    assert set(parts) == {"bank00_low_part00_v2.c", "bank00_low_part02_v2.c",
+                          "bank00_part00_v2.c"}
+    assert "bank_00_1100_M1X1(CpuState *cpu) {" in \
+        parts["bank00_low_part02_v2.c"]
+    assert "void ResetHandler(CpuState *cpu) {" in parts["bank00_part00_v2.c"]
