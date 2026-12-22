@@ -78,10 +78,25 @@ def plan(insn, lines, cpu_cycles, *, live_operand=False):
     return " + ".join(costs), paced, []
 
 
+def wram_port_store(insn):
+    """A plain store whose bytes all land on $2180-$2183 (or, in a bank
+    without the MMIO window, in ordinary memory).
+
+    The WRAM data port is a memory cursor, not a device: nothing but the CPU
+    and DMA it starts itself moves or observes it, so the time of the store
+    within the instruction cannot matter. The paced helpers charge the same
+    region cost and end in the same WriteReg/WriteRegWord call as the
+    interpreter's bus. Reads are left out: they are rare."""
+    if insn.mnem not in {"STA", "STX", "STY", "STZ"} or insn.mode not in {d.ABS, d.LONG}:
+        return False
+    low = insn.operand & 0xFFFF
+    return 0x2180 <= low and low + data_bytes(insn) - 1 <= 0x2183
+
+
 def mmio_guard(insn):
     """Pure address predicates only; never perform a data/pointer read."""
     count = data_bytes(insn)
-    if not count:
+    if not count or wram_port_store(insn):
         return None
     mode, name, value = insn.mode, insn.mnem, insn.operand
     stack = {"PHA", "PLA", "PHX", "PLX", "PHY", "PLY", "PHP", "PLP", "PHB", "PLB",

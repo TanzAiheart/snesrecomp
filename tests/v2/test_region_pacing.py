@@ -48,6 +48,27 @@ def test_mmio_or_unmodeled_instruction_falls_back_before_charge(code):
     assert "interp_tier_dispatch_balanced" not in source
 
 
+@pytest.mark.parametrize("code,m,x", [
+    ("8D 80 21 60", 1, 1), ("8F 80 21 00 60", 1, 1), ("9C 83 21 60", 1, 1),
+    ("8E 81 21 60", 1, 0), ("8D 82 21 60", 0, 1)])
+def test_wram_port_stores_are_compiled(code, m, x):
+    source = _emit(code, m=m, x=x)
+    assert "authoritative LLE" not in source.split("L_8000_", 1)[1].split("cpu_aot_insn_begin", 1)[0]
+    assert "cpu_write" in source
+
+
+@pytest.mark.parametrize("code,m", [
+    ("8D 7F 21 60", 1), ("8D 7F 21 60", 0), ("8D 83 21 60", 0), ("8D 84 21 60", 1),
+    ("AD 80 21 60", 1), ("EE 80 21 60", 1), ("9D 80 21 60", 1), ("8D 00 21 60", 1)])
+def test_only_plain_stores_wholly_on_the_wram_port_are_exempt(code, m):
+    assert "authoritative LLE" in _emit(code, m=m)
+
+
+def test_wram_port_store_timing_matches_the_interpreter(tmp_path):
+    run_region_cases(tmp_path, [("PortAbs", "8D 80 21 60", 1, 1, 0),
+                                ("PortWord", "8D 81 21 60", 0, 1, 0)])
+
+
 def _c_function(source, name):
     start = re.search(r"(?m)^(?:static\s+)?(?:inline\s+)?[A-Za-z_]\w*\s+\**" + re.escape(name) + r"\(", source).start()
     brace = source.index("{", start)
