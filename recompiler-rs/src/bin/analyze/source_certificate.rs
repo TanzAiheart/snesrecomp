@@ -191,6 +191,7 @@ pub(super) fn certify(
             mod_hook_sites: Some(&inputs.mod_hook_sites),
             mod_hook_target_sites: Some(&inputs.mod_hook_target_sites),
             brk_rti_sites: Some(&inputs.brk_rti_sites),
+            cop_operands: inputs.cop_operands.as_ref(),
             global_inline_skip: Some(inline_args),
             stop_on_unknown_callee_exit: true,
             reloc_regions: Some(&inputs.reloc_regions),

@@ -43,7 +43,7 @@ if str(_RECOMPILER_DIR) not in sys.path:
 
 from snes65816 import (  # noqa: E402
     decode_insn, lorom_offset, rom_bank_mirror, is_materialized_rom_address, Insn,
-    get_rom_mapping,
+    get_rom_mapping, cop_operands,
     ABS, INDIR, INDIR_X, LONG, IMM,
 )
 
@@ -932,6 +932,15 @@ def _labeled_successors(insn: Insn, key: DecodeKey, bank: int,
         # brk_rti: the interrupt round trip returns past the signature byte
         # with P restored, so the widths and the PHP stack are unchanged.
         return [(DecodeKey(addr24(bank, next_pc), key.m, key.x, key.p_stack), 'fall')]
+
+    if mnem == 'COP' and cop_operands():
+        # The handler reads its parameters from the bytes after the number and
+        # returns past them, with P (so the widths) restored by its RTI.
+        size = cop_operands().get(insn.operand & 0xFF, 0)
+        if size is None:
+            return []
+        return [(DecodeKey(addr24(bank, (next_pc + size) & 0xFFFF),
+                           key.m, key.x, key.p_stack), 'fall')]
 
     if mnem in _TERMINATORS:
         return []
@@ -2019,6 +2028,7 @@ def decode_function(rom: bytes, bank: int, start: int,
         _identity(terminal_jsr_sites),
         _identity(noreturn_jsr_sites),
         _identity(brk_rti_sites),
+        tuple(sorted(cop_operands().items(), key=lambda kv: kv[0])),
         bool(stop_on_unknown_callee_exit),
         frozenset(pc & 0xFFFF for pc in (hle_entry_pcs or ())),
         frozenset(pc & 0xFFFFFF for pc in (live_operand_sites or ())),

@@ -3994,6 +3994,13 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                  * point, at this S, once the callee returns there. */
                 else if (is_call && (uint16_t)(sp_before - in.sp) == (op == 0x22 ? 3u : 2u))
                     r->pc = (pc_before & 0xFF0000u) | ((pc_before + (uint32_t)call_len) & 0xFFFFu);
+                /* A handed-back COP: its handler's RTI returns to this S, at
+                 * an address the handler may have moved past inline
+                 * parameters or to a branch target. The frame continues
+                 * wherever it lands, if its variant holds that instruction
+                 * (docs/COP_OPERANDS.md). */
+                else if (op == 0x02 && (uint16_t)(sp_before - in.sp) == 4u)
+                    r->pc = 0;
             }
         }
         if (compiled_resume && is_ret)

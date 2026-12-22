@@ -139,6 +139,9 @@ pub struct BankCfg {
     /// `brk_rti <site_pc16>`: a BRK whose native vector is a bare RTI -- a
     /// two-byte no-op on hardware. Decoded as a fall-through, not poison.
     pub brk_rti: BTreeSet<u32>,
+    /// `cop_operands <number> <bytes>|end`: parameter bytes the COP handler
+    /// skips for this command; None (`end`) when nothing falls through.
+    pub cop_operands: BTreeMap<u8, Option<u32>>,
     /// `mod_hook <pc16> <c_function>`: a mutating, runtime-armed host callback
     /// before the instruction at <pc16>. The analyzer derives no value fact
     /// across the site (docs/MOD_HOOK.md). pc16 -> c_function.
@@ -763,6 +766,33 @@ pub fn parse_bank_cfg(text: &str, path: &str) -> Result<BankCfg, String> {
             {
                 return Err(format!(
                     "{path}: mod_hook_target duplicate target ${target_pc16:04X} for hook ${hook_pc16:04X}"
+                ));
+            }
+            continue;
+        }
+        // cop_operands <number> <bytes>|end
+        if head == "cop_operands" {
+            if tokens.len() != 3 {
+                return Err(format!(
+                    "{path}: cop_operands needs <number> <bytes>|end, got: {stripped:?}"
+                ));
+            }
+            let number = parse_hex(tokens[1]).map_err(|e| format!("{path}: cop_operands {e}"))?;
+            let size = if tokens[2] == "end" {
+                None
+            } else {
+                Some(
+                    tokens[2]
+                        .parse::<u32>()
+                        .map_err(|e| format!("{path}: cop_operands bad value: {e}"))?,
+                )
+            };
+            if number > 0xFF || size.is_some_and(|n| n > 255) {
+                return Err(format!("{path}: cop_operands out of range: {stripped:?}"));
+            }
+            if cfg.cop_operands.insert(number as u8, size).is_some() {
+                return Err(format!(
+                    "{path}: cop_operands duplicate number ${number:02X}"
                 ));
             }
             continue;
@@ -1590,6 +1620,19 @@ mod_hook 9110 A
             let result = parse_bank_cfg(&text, "test.cfg");
             assert!(result.is_err(), "accepted out-of-bank site {site}");
             assert!(result.unwrap_err().contains("16-bit"));
+        }
+    }
+
+    #[test]
+    fn cop_operands_parse() {
+        let cfg =
+            parse_bank_cfg("bank = 80\ncop_operands CB 4\ncop_operands 1F end\n", "test.cfg")
+                .unwrap();
+        assert_eq!(cfg.cop_operands.get(&0xCB), Some(&Some(4)));
+        assert_eq!(cfg.cop_operands.get(&0x1F), Some(&None));
+        for bad in ["CB", "CB x", "100 1", "CB 256", "CB 1\ncop_operands CB 1"] {
+            let text = format!("bank = 80\ncop_operands {bad}\n");
+            assert!(parse_bank_cfg(&text, "test.cfg").is_err(), "{bad}");
         }
     }
 

@@ -134,6 +134,7 @@ struct Inputs {
     /// Union of the two, for the callee idiom scanners.
     mod_hook_barrier: BTreeSet<u32>,
     brk_rti_sites: BTreeSet<u32>,
+    cop_operands: Option<BTreeMap<u8, Option<u32>>>,
     declared_exit_modes: HashMap<(u32, u8, u8), (u8, u8)>,
     declared_exit_sets: HashMap<(u32, u8, u8), Vec<(u8, u8)>>,
     /// Synthetic reloc regions redirecting WRAM ram_routine entries to blob
@@ -304,6 +305,7 @@ fn load_inputs(cfg_dir: &Path, rom: &mut Vec<u8>, all_cfg_roots: bool) -> Result
     let mut mod_hook_sites = BTreeSet::new();
     let mut mod_hook_target_sites = BTreeSet::new();
     let mut brk_rti_sites = BTreeSet::new();
+    let mut cop_operands = BTreeMap::new();
     let mut declared_exit_modes = HashMap::new();
     let mut declared_exit_sets: HashMap<(u32, u8, u8), Vec<(u8, u8)>> = HashMap::new();
 
@@ -420,6 +422,13 @@ fn load_inputs(cfg_dir: &Path, rom: &mut Vec<u8>, all_cfg_roots: bool) -> Result
                 if let Some(mirror) = mirror_pc24(mapping, site) {
                     mod_hook_target_sites.insert(mirror);
                 }
+            }
+        }
+        for (&number, &size) in &cfg.cop_operands {
+            if *cop_operands.entry(number).or_insert(size) != size {
+                return Err(format!(
+                    "cop_operands ${number:02X} conflicts between bank configs"
+                ));
             }
         }
         for &site_pc16 in &cfg.brk_rti {
@@ -560,6 +569,7 @@ fn load_inputs(cfg_dir: &Path, rom: &mut Vec<u8>, all_cfg_roots: bool) -> Result
         mod_hook_sites,
         mod_hook_target_sites,
         brk_rti_sites,
+        cop_operands: (!cop_operands.is_empty()).then_some(cop_operands),
         declared_exit_modes,
         declared_exit_sets,
         reloc_regions,
@@ -1414,6 +1424,7 @@ fn analyze_certified(
                 mod_hook_sites: Some(&inputs.mod_hook_sites),
                 mod_hook_target_sites: Some(&inputs.mod_hook_target_sites),
                 brk_rti_sites: Some(&inputs.brk_rti_sites),
+                cop_operands: inputs.cop_operands.as_ref(),
                 global_inline_skip: Some(&inline_args),
                 stop_on_unknown_callee_exit: true,
                 reloc_regions: Some(&inputs.reloc_regions),

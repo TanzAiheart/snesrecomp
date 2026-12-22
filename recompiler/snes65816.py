@@ -53,6 +53,21 @@ def clear_reloc_regions() -> None:
     set_rom_image_size(None)
 
 
+# cfg `cop_operands` (docs/COP_OPERANDS.md): COP number -> parameter bytes that
+# follow it in the instruction stream, or None when nothing falls through.
+# Process-global like the reloc regions: the COP vector is one per program.
+_cop_operands: dict = {}
+
+
+def set_cop_operands(operands) -> None:
+    _cop_operands.clear()
+    _cop_operands.update(operands or {})
+
+
+def cop_operands() -> dict:
+    return _cop_operands
+
+
 def _reloc_lookup(bank: int, addr: int) -> Optional[int]:
     """Return the absolute ROM offset for (bank, addr) if it falls in a
     registered reloc region, else None."""

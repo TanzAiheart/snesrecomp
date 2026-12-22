@@ -210,6 +210,10 @@ class BankCfg:
     # a site that is not a BRK and a vector that is not a bare RTI
     # (v2/brk_rti.py). Contract: docs/BRK_RTI.md.
     brk_rti: set = field(default_factory=set)
+    # `cop_operands <number> <bytes>|end` -- how many parameter bytes the COP
+    # handler skips for this command, or None (`end`) when it does not come
+    # back to a fixed address after the site. Contract: docs/COP_OPERANDS.md.
+    cop_operands: dict = field(default_factory=dict)
     # `hle_spc_upload <pc>` directives — replace the recompiled body of
     # the function starting at <pc> with a single call to the runtime
     # HLE helper RtlUploadSpcImageFromDp. The standard SNES SPC upload
@@ -711,6 +715,26 @@ def load_bank_cfg(path: str) -> BankCfg:
                         f"{path}: mod_hook_target duplicate target "
                         f"${target_pc16:04X} for hook ${hook_pc16:04X}")
                 targets.add(target_pc16)
+                continue
+
+            # cop_operands <number> <bytes>|end
+            if head == 'cop_operands':
+                if len(tokens) != 3:
+                    raise ValueError(
+                        f"{path}: cop_operands needs <number> <bytes>|end, "
+                        f"got: {stripped!r}")
+                try:
+                    number = _parse_hex(tokens[1])
+                    size = None if tokens[2] == 'end' else int(tokens[2])
+                except ValueError as e:
+                    raise ValueError(f"{path}: cop_operands bad value: {e}")
+                if number > 0xFF or (size is not None and not 0 <= size <= 255):
+                    raise ValueError(
+                        f"{path}: cop_operands out of range: {stripped!r}")
+                if number in cfg.cop_operands:
+                    raise ValueError(
+                        f"{path}: cop_operands duplicate number ${number:02X}")
+                cfg.cop_operands[number] = size
                 continue
 
             # brk_rti <site_pc16> — a BRK whose vector is a bare RTI.

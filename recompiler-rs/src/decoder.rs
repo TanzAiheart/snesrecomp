@@ -250,6 +250,9 @@ pub struct DecodeEnv<'a> {
     pub mod_hook_target_sites: Option<&'a std::collections::BTreeSet<u32>>,
     /// `brk_rti` sites (24-bit, mirrors included): BRK falls through.
     pub brk_rti_sites: Option<&'a std::collections::BTreeSet<u32>>,
+    /// cfg `cop_operands`: COP number -> inline parameter bytes the handler
+    /// returns past, or None when nothing falls through. Unlisted: 0.
+    pub cop_operands: Option<&'a std::collections::BTreeMap<u8, Option<u32>>>,
     /// Folded-in process-global the Python decode path read (set_global_inline_skip).
     pub global_inline_skip: Option<&'a HashMap<u32, i32>>,
     /// LLE-first analysis must not guess that a callee preserves M/X.  Stop
@@ -849,6 +852,24 @@ fn labeled_successors(
             DecodeKey::with_stack(addr24(bank, next_pc), key.m, key.x, key.p_stack.clone()),
             "fall",
         )];
+    }
+    if mnem == "COP" {
+        if let Some(sizes) = env.cop_operands {
+            // The handler reads its parameters from the bytes after the
+            // number and its RTI returns past them with P restored.
+            return match sizes.get(&((insn.operand & 0xFF) as u8)).copied() {
+                Some(None) => vec![],
+                size => vec![(
+                    DecodeKey::with_stack(
+                        addr24(bank, (next_pc + size.flatten().unwrap_or(0)) & 0xFFFF),
+                        key.m,
+                        key.x,
+                        key.p_stack.clone(),
+                    ),
+                    "fall",
+                )],
+            };
+        }
     }
     if is_terminator(mnem) {
         return vec![];
@@ -4542,6 +4563,27 @@ mod tests {
         let rts = g.get(&k(0x8002)).unwrap();
         assert_eq!(rts.insn.mnem, "RTS");
         assert!(rts.successors.is_empty());
+    }
+
+    #[test]
+    fn cop_operands_are_skipped() {
+        // COP #$05, two parameter bytes that would decode as BRK, then a COP
+        // that never comes back, followed by data.
+        let mut bytes = vec![0u8; 0x8000];
+        bytes[0..6].copy_from_slice(&[0x02, 0x05, 0x00, 0x00, 0x02, 0x06]);
+        let sizes = std::collections::BTreeMap::from([(5u8, Some(2u32)), (6, None)]);
+        let env = DecodeEnv {
+            rom_mapping: RomMapping::LoRom,
+            cop_operands: Some(&sizes),
+            ..Default::default()
+        };
+        let graph = decode_function(&bytes, 0, 0x8000, 0, 0, None, &env);
+        let pcs: Vec<u32> = graph
+            .insns()
+            .iter()
+            .map(|d| d.insn.addr & 0xFFFF)
+            .collect();
+        assert_eq!(pcs, vec![0x8000, 0x8004]);
     }
 
     #[test]
