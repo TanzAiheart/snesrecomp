@@ -1684,7 +1684,14 @@ typedef struct {
   uint8 mouse_clicks;
   int8_t mouse_view;  // -1 = main window, else player view index
   int mouse_x, mouse_y;  // window coordinates (wheel: the scroll amounts)
+  /* key/pad: physical-device entry, 1 = keyboard, 2 = virtual gamepad. */
+  int device;
+  int device_code;   // SDL_Keycode, or gamepad button index
+  int device_mod;    // SDL_Keymod held with the key
+  char *device_name;
 } ScriptEntry;
+static void ScriptDeviceInput(const ScriptEntry *e, bool down, unsigned frame);
+static bool g_script_uses_pad;
 enum { kScriptMouseMove = 1, kScriptMouseDown, kScriptMouseUp, kScriptMouseWheel };
 
 /* Entry kinds carried in the high bits of ScriptEntry.mask. The zero-frame
@@ -1890,6 +1897,14 @@ static bool ParseScriptMouse(const char *line, ScriptEntry *e) {
  *   mouse down|up <button> X Y [view N] [clicks C]   window coordinates X Y
  *   mouse wheel DX DY [view N]               of the main window or view N;
  *                           button left|middle|right|x1|x2; zero frames
+ *   key <name> [N]          hold a physical key for N frames through SDL's
+ *                           event queue and key state, so keybinds.ini and
+ *                           [KeyMap] apply. SDL key name, '_' for a space,
+ *                           optional alt+/ctrl+/shift+ (e.g. alt+Return)
+ *   pad <button> [N]        hold a button of the virtual gamepad (SDL names:
+ *                           a b x y back start leftshoulder dpup ...), so
+ *                           [GamepadMap] applies. The script attaches the pad
+ *                           itself, and real controllers are left closed
  *   script-pads human|after scripted presses join the word title_inputs
  *                           sees (human), or are ORed in after it (default)
  *
@@ -2048,6 +2063,37 @@ static void LoadScript(const char *path) {
     } else if (strcmp(cmd, "quit") == 0) {
       ScriptEntry *e = NewScriptEntry(&cap);
       e->mask = kScriptQuit;
+      e->wait_frames = pending_wait;
+      pending_wait = 0;
+    } else if (strcmp(cmd, "key") == 0 || strcmp(cmd, "pad") == 0) {
+      const bool is_key = strcmp(cmd, "key") == 0;
+      const int hold = (sscanf(line, "%*s %*s %d", &n) == 1) ? n : 1;
+      char *name = arg1;
+      int mod = 0, code;
+      if (is_key) {
+        for (;;) {
+          if (!strncmp(name, "alt+", 4)) { mod |= KMOD_LALT; name += 4; }
+          else if (!strncmp(name, "ctrl+", 5)) { mod |= KMOD_LCTRL; name += 5; }
+          else if (!strncmp(name, "shift+", 6)) { mod |= KMOD_LSHIFT; name += 6; }
+          else break;
+        }
+        for (char *q = name; *q; ++q) if (*q == '_') *q = ' ';
+        code = (int)SDL_GetKeyFromName(name);
+      } else {
+        code = (int)SDL_GameControllerGetButtonFromString(name);
+      }
+      if (is_key ? code == 0 : code < 0) {
+        fprintf(stderr, "script: unknown %s '%s'\n", cmd, name);
+        g_script_failed = g_script_quit = 1;
+        continue;
+      }
+      ScriptEntry *e = NewScriptEntry(&cap);
+      e->device = is_key ? 1 : 2;
+      e->device_code = code;
+      if (!is_key) g_script_uses_pad = true;
+      e->device_mod = mod;
+      e->device_name = SDL_strdup(name);
+      e->hold_frames = hold > 0 ? hold : 1;
       e->wait_frames = pending_wait;
       pending_wait = 0;
     } else if (strcmp(cmd, "press") == 0) {
@@ -2233,6 +2279,8 @@ static uint32 TickScript(void) {
 
   if (g_script_phase == 0) {
     if (g_script_counter > 0) {
+      if (e->device && g_script_counter == e->hold_frames)
+        ScriptDeviceInput(e, true, (unsigned)snes_frame_counter);
       g_script_counter--;
       if (e->mask & kScriptLoadState) {
         if (e->save_state) snes_savestate_menu_write_slot(e->mask & 0xF);
@@ -2258,6 +2306,7 @@ static uint32 TickScript(void) {
       return e->mask;
     }
     // hold done — advance
+    if (e->device) ScriptDeviceInput(e, false, (unsigned)snes_frame_counter);
     g_script_index++;
     if (g_script_index < g_script_count) {
       e = &g_script_entries[g_script_index];
@@ -4029,7 +4078,7 @@ static void SelftestPadBinding(int binding) {
 static void OverlaySelftestPadAttach(void) {
   const char *v = HostGetenv("OVERLAY_SELFTEST_PAD");
   g_selftest_pad_frame = v ? strtol(v, NULL, 0) : -1;
-  if (g_selftest_pad_frame < 0) return;
+  if (g_selftest_pad_frame < 0 && !g_script_uses_pad) return;
 #if SNESRECOMP_SDL3
   SDL_VirtualJoystickDesc desc;
   SDL_INIT_INTERFACE(&desc);
@@ -4048,10 +4097,44 @@ static void OverlaySelftestPadAttach(void) {
           g_selftest_pad ? "attached" : "FAILED to attach");
   if (!g_selftest_pad) g_selftest_pad_failed = 1;
 }
+/* Script key/pad: enter at the device layer. SDL keeps no public setter for
+ * its key-state table, so the injection writes the table the poll reads. */
+static void ScriptDeviceInput(const ScriptEntry *e, bool down, unsigned frame) {
+  if (e->device == 1) {
+    const SDL_Scancode scan = snesrecomp_sdl_scancode_from_key((SDL_Keycode)e->device_code);
+    SDL_Event event;
+    memset(&event, 0, sizeof event);
+    event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    event.key.windowID = SDL_GetWindowID(g_window);
+#if SNESRECOMP_SDL3
+    event.key.scancode = scan;
+    event.key.key = (SDL_Keycode)e->device_code;
+    event.key.mod = (SDL_Keymod)e->device_mod;
+    event.key.down = down;
+#else
+    event.key.keysym.scancode = scan;
+    event.key.keysym.sym = (SDL_Keycode)e->device_code;
+    event.key.keysym.mod = (Uint16)e->device_mod;
+    event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+#endif
+    ((uint8_t *)snesrecomp_sdl_get_keyboard_state())[scan] = down ? 1 : 0;
+    SDL_PushEvent(&event);
+  } else {
+    SelftestPadSet(e->device_code, down);
+  }
+  if (!down) {
+    int w = 0, h = 0;
+    SDL_GetWindowSize(g_window, &w, &h);
+    fprintf(stderr, "script f=%u %s '%s' released: pad1=%03x window=%dx%d fullscreen=%d\n",
+            frame, e->device == 1 ? "key" : "pad", e->device_name,
+            (unsigned)RtlGetPadState(0), w, h,
+            (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0);
+  }
+}
 /* Main-loop tick: presses the gestures on their frames, releases otherwise. */
 static void OverlaySelftestPadMainTick(unsigned frame) {
   static unsigned last_frame = ~0u;
-  if (!g_selftest_pad) return;
+  if (!g_selftest_pad || g_script_uses_pad) return;  /* the script owns the pad */
   /* The main loop iterates more than once per simulated frame while it
    * paces; act once per frame. */
   if (frame == last_frame) return;
@@ -8287,6 +8370,10 @@ error_reading:;
   if (!g_netplay_session && (!game->sram_read_allowed || game->sram_read_allowed()))
     RtlReadSram();
 
+  /* Before the pads open: a script with `pad` lines attaches the virtual one,
+   * and real controllers then stay closed. */
+  if (script_file)
+    LoadScript(script_file);
   OverlaySelftestPadAttach();
   OpenAllGamepads();
 
@@ -8331,9 +8418,6 @@ error_reading:;
     return 1;
 #endif
   }
-
-  if (script_file)
-    LoadScript(script_file);
 
   if (framedump_dir)
     FrameDump_Init(framedump_dir);

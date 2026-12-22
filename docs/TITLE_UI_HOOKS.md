@@ -538,6 +538,33 @@ the presenter drew last, which a headless run under the dummy video driver
 also records, so a script can check the mapping end to end at any window
 size, widescreen field or `compute_viewport` the title uses.
 
+## Scripted keys and controller buttons
+
+`press` hands the game its buttons directly, so it cannot test key bindings.
+Two script commands go in as a device would:
+
+```text
+key <name> [N]
+pad <button> [N]
+```
+
+`key` holds a keyboard key for `N` frames (default 1). The name is SDL's, with
+`_` for a space and optional `alt+`, `ctrl+` or `shift+`: `key alt+Return`,
+`key Left_Shift 30`. It takes the normal route: hotkeys from
+`[KeyMap]`, the game's buttons from `keybinds.ini`.
+
+`pad` holds a button of a virtual controller by its SDL name (`a`, `b`,
+`dpup`, `leftshoulder`, `start`...), so `[GamepadMap]` applies. A script with a
+`pad` line attaches that controller itself and leaves real ones closed.
+
+An unknown name ends the run with exit code 3. When a key or button is let go,
+stderr shows the pad word the game last saw, the window size and whether it is
+full screen:
+
+```text
+script f=120 key 'X' released: pad1=001 window=512x448 fullscreen=0
+```
+
 ## Scripted presses and title_inputs
 
 By default the script's pad presses are ORed in after `title_inputs` runs,
