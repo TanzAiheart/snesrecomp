@@ -1793,7 +1793,7 @@ static int aot_resume_frameless_on(void) {
  * the bounce root. A frame that is not paired (dispatch ABI) ends the chain:
  * where its return lands is not known. */
 static void aot_resume_push(const AotResumeRec *chain, int k);
-static void aot_resume_walk(int slot, uint32_t pc, uint16_t at_s,
+static void aot_resume_walk(const CpuState *cpu, int slot, uint32_t pc, uint16_t at_s,
                             AotResumeRec *chain, int k) {
     const int base = s_interp_bounce_recomp_base < 0 ? 0 : s_interp_bounce_recomp_base;
     int tail;
@@ -1805,9 +1805,12 @@ static void aot_resume_walk(int slot, uint32_t pc, uint16_t at_s,
         /* A frame whose RTS/RTL already ran (S above its entry: a return to
          * the interpreter owner) continues nowhere; its caller does. */
         /* The innermost frame may also have moved S to a stack of its own (TCS
-         * to a table it pulls from): far above its entry, further than any
-         * return pops. It resumes only at that S and PC, in its variant. */
-        if (at_s <= entry_s || (!k && pc && at_s - entry_s > 0x100))
+         * to a table it pulls from), above its entry by more than a return
+         * pops. Its variant still holds the PC, and only there, at that S,
+         * does it resume. */
+        if (at_s <= entry_s ||
+            (!k && pc && at_s - entry_s > 3 &&
+             cpu_aot_resume_variant((CpuState *)cpu, pc, cpu_entry_frame_fn(slot))))
             chain[k++] = (AotResumeRec){ pc, at_s, entry_s, hrv, cpu_entry_frame_fn(slot) };
         /* A dispatch-ABI frame (no return frame: entered by a jump or a
          * dispatched return) has no caller continuation to record. */
@@ -1862,10 +1865,10 @@ static void aot_resume_capture(const CpuState *cpu, uint32_t pc24) {
         const uint32_t land = aot_resume_return_pc((CpuState *)cpu, stub_s, call_frame, 0);
         if (!cpu_aot_resume_variant((CpuState *)cpu, land, cpu_entry_frame_fn(slot - 1)))
             return;
-        aot_resume_walk(slot - 1, land, land_s, chain, 0);
+        aot_resume_walk(cpu, slot - 1, land, land_s, chain, 0);
         return;
     }
-    aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
+    aot_resume_walk(cpu, slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
 }
 
 /* A tail transfer out of a variant's CFG (interp_tier_dispatch_tail): the
@@ -1902,19 +1905,19 @@ static void aot_resume_capture_tail(const CpuState *cpu, uint32_t pc24,
         cpu_entry_frame(slot, &e, &h, &t) && e == entry_s &&
         cpu_entry_frame_fn(slot) &&
         cpu_aot_resume_variant((CpuState *)cpu, pc24, cpu_entry_frame_fn(slot))) {
-        aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
+        aot_resume_walk(cpu, slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
         return;
     }
     slot = g_recomp_stack_top - 1;
     if (slot >= 0 && cpu_entry_frame(slot, &e, &h, &t) && e == entry_s) {
-        aot_resume_walk(slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
+        aot_resume_walk(cpu, slot, pc24 & 0xFFFFFFu, cpu->S, chain, 0);
         return;
     }
     if (hrv != 2 && hrv != 3) return;
     /* The transferring variant's slot is gone; keep it interpreted. Preserve
      * the current actual-pop boundary when walking its caller frames. */
     chain[0] = (AotResumeRec){ pc24 & 0xFFFFFFu, cpu->S, entry_s, hrv, NULL };
-    aot_resume_walk(slot, 0, entry_s, chain, 1);
+    aot_resume_walk(cpu, slot, 0, entry_s, chain, 1);
 }
 
 static void aot_resume_push(const AotResumeRec *chain, int k) {
