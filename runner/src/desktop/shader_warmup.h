@@ -54,7 +54,11 @@ static inline const char *SnesShaderCacheBust(void) {
     state = SnesHostEnvSwitch(getenv("SNESRECOMP_SHADER_CACHE_BUST")) == 1 ? 2 : 1;
     if (state == 2) {
       struct timespec now;
+#ifdef TIME_UTC
       timespec_get(&now, TIME_UTC);
+#else  /* MSVCRT MinGW has no C11 timespec_get */
+      clock_gettime(CLOCK_REALTIME, &now);
+#endif
       snprintf(line, sizeof(line), "#define SNESRECOMP_CACHE_BUST_%llx_%lx\n",
                (unsigned long long)now.tv_sec, (unsigned long)now.tv_nsec);
     }
