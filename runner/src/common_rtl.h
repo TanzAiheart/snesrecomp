@@ -320,6 +320,15 @@ void RtlAudioSetFastForward(bool active);
  * pitch while the CPU runs fast. Factor 1 restores 1:1 advance with no
  * catch-up burst. Master-clock APU model only; otherwise legacy drop. */
 void RtlAudioSetFastForwardFactor(double factor);
+/* Coupled burn: guest runs extra frames with the SPC advancing 1:1
+ * (load-lock skipping). While active the producer wait is bypassed
+ * (it would cap the guest at realtime) and delivery drops PCM
+ * beyond the cushion, keeping the newest. Restore with false at
+ * burn end; guest/SPC clocks are never touched. */
+void RtlAudioSetCoupledBurn(bool active);
+/* Consecutive zero-only PCM in guest-frame units (~534 natives),
+ * for area music-gap detection. Any nonzero sample resets it. */
+uint32_t RtlAudioZeroPcmGuestFrames(void);
 /* Optional host backpressure. Register during host initialization (NULL disables).
  * From the producer thread, call RtlAudioWaitForConsumer after releasing the
  * outermost APU mutex. The callback must bound its wait, bypass inactive devices,

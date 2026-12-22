@@ -3237,6 +3237,38 @@ static _Thread_local bool g_audio_consumer_stalled;
 static _Thread_local uint32_t g_audio_stalled_read;
 /* 128 ms of natives queued for the device (DSP FIFO plus delivery bridge). */
 #define HOST_AUDIO_HIGH_WATER 4096u
+/* Coupled-burn instrumentation (diagnostics + exit log): presents
+ * that burned, extra frames actually run, worst emulation time in
+ * one presented iteration, deadline/still-active cuts, and total
+ * producer-wait time (the v31 device freeze: ~270 ms/present). */
+static uint32_t g_burn_presents, g_burn_extra_run;
+static uint32_t g_burn_deadline_cuts, g_burn_still_cuts;
+static double g_burn_max_present_ms;
+static double g_audio_producer_wait_ms_total;
+static uint32_t g_audio_producer_wait_calls;
+/* SNESRECOMP_SIMULATE_AUDIO_QUEUE=1: model a device consumer on
+ * headless/dummy runs -- producer wait armed without pacing, and
+ * the wait drains delivery at the native rate in wall time, so
+ * stock vs coupled-burn presented/wall time can be measured
+ * locally the way a real device queue behaves. */
+static int HostSimulateAudioQueue(void) {
+  static int v = -1;
+  if (v < 0) {
+    const char *e = getenv("SNESRECOMP_SIMULATE_AUDIO_QUEUE");
+    v = (e && e[0] && strcmp(e, "0") != 0) ? 1 : 0;
+  }
+  return v;
+}
+static double HostBurnBudgetMs(void) {
+  static double v = -1.0;
+  if (v < 0.0) {
+    const char *e = getenv("SNESRECOMP_BURN_BUDGET_MS");
+    v = e ? atof(e) : 9.0;
+    if (v < 1.0) v = 1.0;
+    if (v > 100.0) v = 100.0;
+  }
+  return v;
+}
 #if SNESRECOMP_SDL3
 /* SDL3 replaced the pull callback with an SDL_AudioStream the app pushes into,
  * so delivery needs a scratch buffer sized to whatever the stream asks for. */
@@ -3268,7 +3300,11 @@ void RtlApuUnlock(void) {
 
 static void HostWaitForAudioProducer(void) {
   if (!g_audio_producer_active || !g_snes || !g_snes->apu) return;
+  const double wait_t0 = MonotonicSeconds();
   uint32_t start = (uint32_t)SDL_GetTicks();
+  static double sim_last_drain;
+  if (HostSimulateAudioQueue() && sim_last_drain == 0.0)
+    sim_last_drain = wait_t0;
   for (;;) {
     RtlApuLock();
     uint32_t queued = RtlAudioQueuedNatives();
@@ -3276,16 +3312,31 @@ static void HostWaitForAudioProducer(void) {
     RtlApuUnlock();
     if (queued <= HOST_AUDIO_HIGH_WATER) {
       g_audio_consumer_stalled = false;
-      return;
+      break;
     }
     /* Callbacks may run without consuming native PCM (a stopped stream).
      * Only FIFO progress rearms a stalled producer. */
-    if (g_audio_consumer_stalled && read == g_audio_stalled_read) return;
+    if (g_audio_consumer_stalled && read == g_audio_stalled_read) break;
     g_audio_consumer_stalled = false;
-    if ((uint32_t)((uint32_t)SDL_GetTicks() - start) >= 250u) {
+    if ((uint32_t)((uint32_t)SDL_GetTicks() - start) >= 250u &&
+        !HostSimulateAudioQueue()) {
       g_audio_consumer_stalled = true;
       g_audio_stalled_read = read;
-      return;
+      break;
+    }
+    if (HostSimulateAudioQueue()) {
+      /* Drain like a device callback at the native rate. */
+      double now = MonotonicSeconds();
+      double rate = RtlAudioOutputRate();
+      if (rate < 8000.0) rate = 32040.0;
+      int frames = (int)((now - sim_last_drain) * rate);
+      if (frames > 0) {
+        static int16 sim_scratch[4096 * 2];
+        if (frames > 4096) frames = 4096;
+        sim_last_drain = now;
+        RtlRenderAudio(sim_scratch, frames, 2);
+        continue;
+      }
     }
 #if SNESRECOMP_PRIVATE_REVIEW
     FrameTiming *timing = g_frame_timing_thread_owner;
@@ -3298,6 +3349,13 @@ static void HostWaitForAudioProducer(void) {
       ++timing->audio_producer_delay_calls;
     }
 #endif
+  }
+  {
+    double waited_ms = (MonotonicSeconds() - wait_t0) * 1000.0;
+    if (waited_ms > 0.05) {
+      g_audio_producer_wait_ms_total += waited_ms;
+      ++g_audio_producer_wait_calls;
+    }
   }
 }
 
@@ -3365,12 +3423,19 @@ int snesrecomp_host_audio_diagnostics(char *buf, int buf_size) {
   int used = snprintf(buf, (size_t)buf_size,
       "audio device: %s  rate: %d Hz  channels: %d  buffer: %d frames\n"
       "audio stream paused: %s  mixer gain: %d/128  config volume: %d%%\n"
-      "audio delivery: %s\n",
+      "audio delivery: %s\n"
+      "coupled burn: presents %u extra-run %u max-present %.2f ms "
+      "budget %.1f ms deadline-cuts %u still-cuts %u\n"
+      "audio producer wait: %.1f ms in %u calls%s\n",
       g_audio_diag_open ? "open" : "not open", g_audio_diag_rate,
       g_audio_diag_channels, g_audio_diag_buffer_frames,
       g_audio_diag_paused ? "on" : "off", g_sdl_audio_mixer_volume,
       g_config.volume,
-      delivery_len > 0 ? delivery : "unavailable");
+      delivery_len > 0 ? delivery : "unavailable",
+      g_burn_presents, g_burn_extra_run, g_burn_max_present_ms,
+      HostBurnBudgetMs(), g_burn_deadline_cuts, g_burn_still_cuts,
+      g_audio_producer_wait_ms_total, g_audio_producer_wait_calls,
+      HostSimulateAudioQueue() ? " (simulated queue)" : "");
   return used < buf_size ? used : buf_size - 1;
 }
 
@@ -5837,6 +5902,8 @@ error_reading:;
      * so the capture is deterministic, unpaced and sample-aligned. */
     RtlSetAudioOutputRate(HeadlessCapture_AudioRate());
     audio_output_rate = HeadlessCapture_AudioRate();
+    if (HostSimulateAudioQueue())
+      RtlAudioSetProducerWait(HostWaitForAudioProducer);
     host_report_breadcrumb("capture mode: audio mixed per frame at %d Hz",
                            audio_output_rate);
   } else if (g_config.enable_audio) {
@@ -6576,6 +6643,33 @@ error_reading:;
 #if SNESRECOMP_ENABLE_MODS
     inputs = ModTransformInputs(inputs);
 #endif
+    /* Title tweak hooks (host_main.h): extra guest frames in this
+     * presented iteration, decided from state at iteration start. */
+    int extra_steps = 0;
+    if (!prepare_frame && game->extra_sim_steps) {
+      extra_steps = game->extra_sim_steps(inputs);
+      if (extra_steps < 0) extra_steps = 0;
+      if (extra_steps > 23) extra_steps = 23;
+    }
+    /* Coupled burn: extra steps whose audio scale is 1.0 (load-lock
+     * skipping). The SPC advances with the guest; the producer wait
+     * is bypassed and excess PCM dropped (RtlAudioSetCoupledBurn),
+     * and the extra loop below is time-budgeted + still-checked. */
+    const double extra_audio_scale =
+        game->extra_sim_steps_audio_scale
+            ? game->extra_sim_steps_audio_scale(extra_steps)
+            : (double)(1 + extra_steps);
+    /* SNESRECOMP_COUPLED_BURN=0 models the pre-fix host (producer
+     * wait armed during burn) for A/B measurement only. */
+    static int coupled_env = -1;
+    if (coupled_env < 0) {
+      const char *e = getenv("SNESRECOMP_COUPLED_BURN");
+      coupled_env = !(e && e[0] == '0');
+    }
+    const bool coupled_burn =
+        coupled_env && extra_steps > 0 && !prepare_frame &&
+        extra_audio_scale <= 1.0;
+    if (coupled_burn) ++g_burn_presents;
     ProfileEnd(SNES_HOST_INPUT,input_profile_start);
     BeginFrameTiming(frameCtr + 1, false);
     HostProfileToken profile_start = ProfileStart();
@@ -6595,26 +6689,40 @@ error_reading:;
      * uncapped, so it keeps only the newest PCM that fits the delivery
      * cushion and leaves no backlog latency once it ends. */
 #ifdef __ANDROID__
-    if (!prepare_frame && !capture_mode)
-      RtlAudioSetFastForwardFactor((double)snesrecomp_android_speed_value());
+    if (coupled_burn)
+      /* Burn supersedes drawer fast-forward: factor 1.0 keeps the
+       * SPC guest-coupled for the load handshake. */
+      RtlAudioSetFastForwardFactor(1.0);
+    else if (!prepare_frame && !capture_mode)
+      RtlAudioSetFastForwardFactor(
+          (double)snesrecomp_android_speed_value() * extra_audio_scale);
     else
       RtlAudioSetFastForwardFactor(1.0);
 #else
     /* Dev/test hook: SNESRECOMP_FF_FACTOR=3 exercises the decoupled
-     * normal-tempo APU timeline on desktop routes. */
+     * normal-tempo APU timeline on desktop routes. Extra tweak steps
+     * decouple by (1 + extra) the same way, so move/auto/transition
+     * speed keeps music at normal tempo and pitch. */
     {
       static double env_factor = -1.0;
       if (env_factor < 0.0) {
         const char *e = getenv("SNESRECOMP_FF_FACTOR");
         env_factor = e ? atof(e) : 0.0;
       }
-      if (env_factor > 1.0 && !prepare_frame)
+      if (coupled_burn)
+        RtlAudioSetFastForwardFactor(1.0);
+      else if (env_factor > 1.0 && !prepare_frame)
         RtlAudioSetFastForwardFactor(env_factor);
+      else if (extra_steps > 0 && !prepare_frame)
+        RtlAudioSetFastForwardFactor(extra_audio_scale);
       else
         RtlAudioSetFastForward(g_turbo && !prepare_frame && !capture_mode);
     }
 #endif
-    g_audio_producer_active = paced_realtime && g_audio_device != 0;
+    RtlAudioSetCoupledBurn(coupled_burn);
+    g_audio_producer_active =
+        (paced_realtime && g_audio_device != 0) ||
+        HostSimulateAudioQueue();
     /* Run-ahead owns the whole frame when it is on: it advances the guest
      * once and speculates N further, so calling RtlRunFrame as well would
      * double-advance. It declines (returns 0) during netplay and whenever
@@ -6623,14 +6731,17 @@ error_reading:;
      * being skipped costs work for a picture nobody is reading. */
     bool runahead_captured = false;
     {
-      const uint32 word = lua_bridge_frame_start(inputs | GetActiveControllers() | debug_server_get_controller_active_mask());
+      uint32 word = lua_bridge_frame_start(inputs | GetActiveControllers() | debug_server_get_controller_active_mask());
+      if (!prepare_frame && game->transform_input)
+        word = game->transform_input(word);
       /* Session-recorder tap: the final word for the real frame about
        * to run (frameCtr+1, the headless-script numbering). Prepare
        * frames are presentation-only and never recorded. */
       if (!prepare_frame && g_host_input_observer)
         g_host_input_observer(frameCtr + 1, word,
                               g_host_input_observer_ctx);
-      if (prepare_frame || g_turbo || !snes_runahead_run_frame(word))
+      if (prepare_frame || g_turbo || extra_steps > 0 ||
+          !snes_runahead_run_frame(word))
         RtlRunFrame(word);
       else
         runahead_captured = true;   /* it rasterised the speculated frame */
@@ -6648,7 +6759,8 @@ error_reading:;
     if (capture_mode && g_config.output_method == kOutputMethod_OpenGL)
       snesrecomp_opengl_capture_frame(frameCtr);
 #endif
-    if (capture_mode && HeadlessCapture_AudioEnabled()) {
+    if (capture_mode && HeadlessCapture_AudioEnabled() &&
+          !HostSimulateAudioQueue()) {
       static int16 capture_audio[4096 * 2];
       int n = HeadlessCapture_AudioFramesFor(frameCtr);
       if (n > 4096) n = 4096;
@@ -6676,6 +6788,106 @@ error_reading:;
     }
 #endif
 
+    /* Title tweak extra steps: more guest frames in this presented
+     * iteration, same user word, transform/observer/after_run_frame
+     * per guest frame, presentation once below. Pixel raster +
+     * state-frame noting run only for the final frame of the
+     * iteration: the beam driver's draw replays observed PPU
+     * effects without executing guest work, so skipping
+     * intermediate rasters cannot change guest state (rewind
+     * granularity is coarser across a burn, by design).
+     * Coupled burn is time-budgeted: stop extra steps once this
+     * presented iteration has spent the emulation budget, and
+     * recheck still-active between steps so the burn ends at the
+     * scene flip instead of overshooting into the next scene. */
+    bool tweak_captured = false;
+    if (extra_steps > 0 && !prepare_frame) {
+      const double burn_deadline =
+          guest_start + HostBurnBudgetMs() / 1000.0;
+      for (int step = 0; step < extra_steps; step++) {
+        if (run_frames && frameCtr >= run_frames) break;
+        if (coupled_burn) {
+          double now = MonotonicSeconds();
+          /* Always allow two extra frames (3 guest/present) so
+           * a slow host still burns materially faster than stock;
+           * after that, the deadline rules. A first frame that
+           * alone blew well past budget allows only one. */
+          if (now >= burn_deadline &&
+              (step >= 2 || (step >= 1 && now >= guest_start +
+                                      HostBurnBudgetMs() * 1.5 / 1000.0))) {
+            ++g_burn_deadline_cuts;
+            break;
+          }
+          if (game->extra_sim_steps_still_active &&
+              !game->extra_sim_steps_still_active()) {
+            ++g_burn_still_cuts;
+            break;
+          }
+          ++g_burn_extra_run;
+        }
+        BeginFrameTiming(frameCtr + 1, false);
+        HostProfileToken extra_profile = ProfileStart();
+        double extra_start = MonotonicSeconds();
+        PushExtraSeats(frameCtr + 1);
+        HostRamWatch(frameCtr);
+        if (game->before_run_frame) game->before_run_frame();
+        uint32 word = lua_bridge_frame_start(
+            inputs | GetActiveControllers() |
+            debug_server_get_controller_active_mask());
+        if (game->transform_input) word = game->transform_input(word);
+        if (g_host_input_observer)
+          g_host_input_observer(frameCtr + 1, word,
+                                g_host_input_observer_ctx);
+        RtlRunFrame(word);
+        lua_bridge_frame_end();
+        ApplyScriptForcePokes();
+        snes_osd_note_frame();
+        ProfileEnd(kProfileGuest, extra_profile);
+        frameCtr++;
+        g_present_frame = frameCtr;
+#ifdef __ANDROID__
+        snesrecomp_android_note_emulated_frame();
+#endif
+#if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
+        if (capture_mode && g_config.output_method == kOutputMethod_OpenGL)
+          snesrecomp_opengl_capture_frame(frameCtr);
+#endif
+        if (capture_mode && HeadlessCapture_AudioEnabled() &&
+          !HostSimulateAudioQueue()) {
+          static int16 capture_audio[4096 * 2];
+          int n = HeadlessCapture_AudioFramesFor(frameCtr);
+          if (n > 4096) n = 4096;
+          RtlRenderAudio(capture_audio, n, 2);
+          HeadlessCapture_Audio(capture_audio, n, frameCtr);
+        }
+        if (game->after_run_frame || game->replay_session) {
+          extra_profile = ProfileStart();
+          double now = MonotonicSeconds();
+          SnesDesktopHostFrameStats st = {
+            .frame = frameCtr,
+            .run_seconds = now - run_start,
+            .guest_seconds = now - extra_start,
+            .audio_output_rate = audio_output_rate,
+          };
+          HostAfterRunFrame(game, &st);
+          ProfileEnd(kProfileGameHook, extra_profile);
+        }
+#ifdef ENABLE_ORACLE_BACKEND
+        emu_oracle_run_frame(
+            runner_to_snes_joypad((uint16_t)(inputs & 0xFFF)),
+            runner_to_snes_joypad((uint16_t)((inputs >> 12) & 0xFFF)));
+#endif
+      }
+      CaptureSimulationFrame(frameCtr);
+      NoteStateFrame();
+      tweak_captured = true;
+    }
+    if (coupled_burn) {
+      double present_ms = (MonotonicSeconds() - guest_start) * 1000.0;
+      if (present_ms > g_burn_max_present_ms)
+        g_burn_max_present_ms = present_ms;
+    }
+
     if (frameCtr == 1)
       host_report_breadcrumb("first frame simulated");
     else if (frameCtr % 3600 == 0)   /* ~once a minute at 60 fps */
@@ -6698,7 +6910,7 @@ error_reading:;
      * rewound. Doing it again here would redraw from the rewound state and
      * throw the speculation away -- which is precisely what made the feature
      * inert. */
-    if (!runahead_captured)
+    if (!runahead_captured && !tweak_captured)
       CaptureSimulationFrame(frameCtr);
 #if SNESRECOMP_STANDARD_REVIEW
     if (prepare_frame) {
@@ -6706,8 +6918,14 @@ error_reading:;
       g_paused = true;
     }
 #endif
-    NoteStateFrame();
+    if (!tweak_captured) NoteStateFrame();
     g_audio_producer_active = false;
+    /* Restore producer wait/drop only once the producer is inactive
+     * for this iteration, so a raster-time APU unlock cannot stall
+     * the present on the burn's queued PCM. Next iteration's first
+     * guest frame re-arms the wait at the high-water mark, by which
+     * time delivery has dropped the excess beyond the cushion. */
+    if (coupled_burn) RtlAudioSetCoupledBurn(false);
     ProfileEnd(kProfileRaster, profile_start);
     profile_start = ProfileStart();
     if (state_trace && frameCtr >= trace_first)
