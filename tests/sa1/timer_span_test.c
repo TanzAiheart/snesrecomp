@@ -4,6 +4,7 @@
 #ifndef SNESRECOMP_SA1_TIMER_NATIVE
 #define SNESRECOMP_SA1_TIMER_NATIVE 1
 #endif
+#include "../posix_env_compat.h"
 #include "../../runner/src/snes/sa1.c"
 
 /* sa1.c reads the savestate version (snes.c); these tests save none. */

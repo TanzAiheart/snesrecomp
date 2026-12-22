@@ -50,6 +50,10 @@ int RtlLoadSnapshotFromMemoryLocal(const void *data, size_t size) {
 
 int snes_netplay_active(void) { return 0; }
 
+/* The source a commit names for the host's on_state_loaded. */
+static int g_noted_source;
+void RtlNoteStateLoadSource(int source) { g_noted_source = source; }
+
 /* ---- helpers ------------------------------------------------------------ */
 
 /* interval is 1 in these tests, so one call == one snapshot. */
@@ -81,6 +85,7 @@ int main(void) {
     check(g_restored == 3,
           "sel 0 is the newest, and two steps back lands two snapshots earlier");
     check(!snes_rewind_is_open(), "commit closes the overlay");
+    check(g_noted_source == -2 /* kRtlStateLoadRewind */, "commit names the rewind as the load's source");
 
     /* Everything after the landing point is gone: a second rewind must not be
      * able to travel to a future that no longer happens. */

@@ -98,8 +98,11 @@ static void ppu_draw_mode7_line_native(Ppu *p, int line) {
     else ppu_mode7_row(p, left, right, 1, rows[1]);
   }
   uint8_t brightness[32];
+  /* A detached draw at a fractional brightness (smooth motion E5) has its
+   * blended table in brightnessMult already. */
   for (unsigned c = 0; c < 32; ++c)
-    brightness[c] = ppu_brightness_level(c, PPU_brightness(p));
+    brightness[c] = p->fineBrightness ? p->brightnessMult[c]
+                                      : ppu_brightness_level(c, PPU_brightness(p));
   SnesRenderWindowPlan windows = SnesRenderWindows(p, p->window1left,
       p->window1right, p->window2left, p->window2right);
   /* Window geometry has at most four internal boundaries. Resolve all six

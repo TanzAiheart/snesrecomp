@@ -295,6 +295,13 @@ void RtlRenderAudio(int16 *audio_buffer, int samples, int channels);
  * omitting it silently assumes 32040 and consumes far too fast at any other
  * rate. Ignored for values outside 8000-192000. */
 void RtlSetAudioOutputRate(int freq);
+/* The device rate set above (32040 until a host sets one). */
+double RtlAudioOutputRate(void);
+/* The host paces the guest at `scale` times its nominal frame rate (a display
+ * refresh lock: 60.000 / 60.0988 = 0.99836). The consumer drains natives at
+ * the same scale, so the occupancy servo keeps its full +/-0.5% for clock
+ * drift. 1.0 (the default) changes nothing; values are clamped to 0.25..4. */
+void RtlAudioSetPaceScale(double scale);
 /* Notify the shared audio runner of host fast-forward state. Guest-frame SPC
  * synchronization is automatic inside RtlRunFrame; clients only supply the
  * presentation policy needed to discard stale PCM after fast-forward. */
@@ -362,6 +369,23 @@ void RtlSramFilePath(char *buf, size_t buflen);
 void RtlMigrateLegacySram(const char *legacy_title);
 bool RtlSaveSnapshot(const char *filename);
 bool RtlLoadSnapshot(const char *filename);
+/* Where a state load came from, for the desktop host's on_state_loaded
+ * (docs/TITLE_UI_HOOKS.md): a save slot number (>= 0), or one of these. */
+enum {
+  kRtlStateLoadFile = -1,     /* a state file by path (no slot noted) */
+  kRtlStateLoadRewind = -2,   /* the rewind ring */
+  kRtlStateLoadOther = -3,    /* another in-memory snapshot: a netplay peer's
+                               * state, a diagnostics replay checkpoint */
+};
+/* Name the source of the next RtlLoadSnapshot* call, whatever its outcome
+ * (that call takes the note). Unnoted: kRtlStateLoadFile for a path,
+ * kRtlStateLoadOther for memory. */
+void RtlNoteStateLoadSource(int source);
+/* Successful state loads so far, and the source of the last one. Rollback
+ * loads (run-ahead, netplay rollback) are not counted: they return to a
+ * moment the player already saw. */
+uint64_t RtlStateLoadCount(void);
+int RtlStateLoadSource(void);
 /* Opt-in native execution extension for title state callbacks. Save/load in
  * state_*_extra; apply in on_state_loaded, after generic post-load cleanup.
  * Version/size checked, pointer-free; intended for matching runtime builds. */

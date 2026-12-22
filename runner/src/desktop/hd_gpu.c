@@ -8,6 +8,7 @@
 #include "gl_core_3_1.h"
 #include "sdl_compat.h"
 #include "snes/ppu_brightness.h"
+#include "snes/color_lut.h"
 #include "shader_warmup.h"
 #ifndef GL_TIMESTAMP
 #define GL_TIMESTAMP 0x8e28
@@ -452,10 +453,18 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
         (const uint8_t *)native_override + y * native_pitch : (const void *)j->native, v.width * 4);
     memcpy(g->overlay + y * v.width, overlay_override ?
         (const uint8_t *)overlay_override + y * overlay_pitch : (const void *)j->overlay, v.width * 4);
-    memcpy(g->palette + y * 256, j->palette, 512);
+    /* The present-time colour filter (snes/color_lut.h) on what this path
+     * resolves through CGRAM: the palette, object colours and fixed colour.
+     * Native lines come from the presented buffer, already filtered.
+     * Inactive by default: the plain copies below. */
+    const int filtered = snes_color_lut_active();
+    if (!filtered) memcpy(g->palette + y * 256, j->palette, 512);
+    else for (unsigned i = 0; i < 256; ++i)
+      g->palette[y * 256 + i] = snes_color_lut_map_bgr555(j->palette[i]);
     for (unsigned x = 0; x < v.width; ++x) {
       uint16_t *p = g->objects + (y * v.width + x) * 4;
-      p[0] = j->object[x]; p[1] = j->object_color[x];
+      p[0] = j->object[x];
+      p[1] = filtered ? snes_color_lut_map_bgr555(j->object_color[x]) : j->object_color[x];
       p[2] = j->visibility[x]; p[3] = j->native_mask[x];
     }
     int32_t *m = g->metadata + y * 24;
@@ -463,7 +472,7 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
     m[2] = j->control; m[3] = j->brightness;
     m[4] = j->origin_x; m[5] = j->origin_y; m[6] = j->step_x; m[7] = j->step_y;
     m[8] = j->row_x; m[9] = j->row_y; m[10] = j->screen_left; m[11] = j->active_left;
-    m[12] = j->active_right; m[13] = j->fixed_color; m[14] = j->cgwsel; m[15] = j->cgadsub;
+    m[12] = j->active_right; m[13] = filtered ? snes_color_lut_map_bgr555(j->fixed_color) : j->fixed_color; m[14] = j->cgwsel; m[15] = j->cgadsub;
     const SnesHdTilemap *map = j->tilemap ? v.tilemaps[j->tilemap - 1] : NULL;
     m[16] = map ? (int)map_layers[j->tilemap - 1] + 1 : 0;
     m[17] = map ? (int)map->width : 0; m[18] = map ? (int)map->height : 0; m[19] = 0;

@@ -349,6 +349,14 @@ struct Ppu {
   uint8_t wsOamMotionGrace[128];
   uint8_t lastMosaicModulo;
   uint8_t lastBrightnessMult;
+  /* Host-only, honoured by detached draws only (PpuDrawDetachedLine; smooth
+   * motion E5, snes_motion.h). Fractions, in 1/256, of the next step above
+   * INIDISP's brightness and above each COLDATA component (r, g, b). Each
+   * output channel is the linear blend, by that fraction, of the line drawn
+   * at the integer value and at the next one. All zero: exactly the integer
+   * picture. Never set on, and ignored by, the live PPU. */
+  uint8_t fineBrightness;
+  uint8_t fineFixed[3];
   bool lineHasSprites;
   // Active kPpuRenderFlags_* set by PpuBeginDrawing. Kept outside the stable
   // snapshot region because it is host rendering policy, not emulated state.
@@ -637,8 +645,61 @@ void ppu_drawInspectionLine(Ppu* ppu, int line, bool pixels);
  * Invalid lines, NULL and the live machine's Ppu are ignored. This is picture
  * drawing only: it does not replay register writes or advance the console. */
 void PpuDrawDetachedLine(Ppu *ppu, int line);
-/* Let detached lines use the global WS shadow (world-keyed BG tiles) too. */
+/* Let detached lines use the global WS shadow (world-keyed BG tiles) too.
+ * Per calling thread; off on every thread until set. */
 void PpuSetDetachedWsShadow(bool on);
+bool PpuDetachedWsShadow(void);
+
+/* Centre check (docs/WIDESCREEN_PATTERNS.md, P16): does widescreen leave the
+ * game's own picture alone? While it is on, every line drawn with live side
+ * margins is drawn again from a private copy of the PPU, at the same moment,
+ * with all widescreen settings and the WS shadow off, and the 256 native
+ * columns are compared. One machine state, so a port that widens its object
+ * windows can use it. The native columns are found through the frame origin, so
+ * a slid view (PpuSetWidescreenViewAnchor) compares like any other.
+ *
+ * Where they differ, each layer is drawn alone both ways to name the ones at
+ * fault. A layer that a setting on that line is meant to move (HUD split,
+ * anchor, elastic and stretch bands, HUD sprites, scaled or opened windows)
+ * counts as moved, any other as wrong. Index 0..3 BG1..BG4, 4 OBJ, 5 "mix": no
+ * single layer differs (colour maths, or a line enhancer).
+ *
+ * It judges the PPU's own lines: not what a host paints over the finished
+ * frame, and not detached lines (smooth motion, a zoomed-out view). It changes
+ * no pixel. SNESRECOMP_WS_CENTER=1 turns it on and prints a summary at exit;
+ * tools/ws_center_check.py runs that over save states. */
+typedef struct PpuCenterCheckStats {
+  uint64_t lines, differ;      /* wide lines checked; those that differ */
+  uint64_t wrongFrames[6], movedFrames[6];
+} PpuCenterCheckStats;
+void PpuCenterCheckEnable(bool on); /* also clears the counts */
+void PpuGetCenterCheckStats(PpuCenterCheckStats *out);
+
+/* Host-only observer of the live picture: called with the live machine's Ppu
+ * just before each visible line (1..240) of its picture is drawn with pixels,
+ * on the replay path (ppu_renderRasterLine) and the line-owned one
+ * (ppu_runLine) alike. Not for state-only lines, detached or private copies,
+ * or isolated guest-scope work. The observer must only read the Ppu. A line
+ * drawn twice is observed twice. NULL (the default) observes nothing. */
+typedef void PpuPictureLineObserver(const Ppu *ppu, int line, void *context);
+void PpuSetPictureLineObserver(PpuPictureLineObserver *observer, void *context);
+
+/* Host-only display palette (docs/TITLE_UI_HOOKS.md, "Display palette"):
+ * called for the same lines as the observer above (the live machine's
+ * visible lines 1..240 drawn with pixels, on the beam driver's replay and the
+ * line-owned path alike, a line drawn twice called twice), just before it.
+ * `cgram` holds the colours the line would be drawn with; change any of them
+ * and return nonzero to draw this line with the result. The PPU's CGRAM is
+ * swapped for the line's draw and put back right after it, before the next
+ * guest write can happen, so guest reads, savestates, rewind, run-ahead,
+ * netplay and every hash of guest state keep the game's colours. What the
+ * line's draw reads sees the substitute: the pixels, the HD Mode 7 jobs,
+ * the WS shadow and the picture-line observer (a smooth-motion record keeps
+ * the colours the line was shown with). Detached and private Ppu copies are
+ * never called. Return 0 (cgram contents ignored) to draw the game's
+ * colours. NULL, the default, costs one test per line. Main thread. */
+typedef int PpuPictureLinePalette(const Ppu *ppu, int line, uint16_t cgram[256], void *context);
+void PpuSetPictureLinePalette(PpuPictureLinePalette *hook, void *context);
 
 void ppu_sec_reset(void);
 void ppu_sec_read(double *eval, double *line, double *bg, double *spr,

@@ -29,6 +29,7 @@ bool RtlSaveSnapshot(const char *path) {
     fclose(f);
     return ok;
 }
+void RtlNoteStateLoadSource(int source) { (void)source; }
 bool RtlLoadSnapshot(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return false;

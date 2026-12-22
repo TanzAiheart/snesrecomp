@@ -21,8 +21,76 @@ each game keeps its own release and validation status.
 porting guide, with no AI required. **[Choose a game](#games)** to play an
 existing port with your own ROM.
 
+**[What this fork adds](#what-this-fork-adds)** — every feature and tool that is
+not in the official version, with its guide.
+
 Windows source builds use MinGW GCC/G++; MSVC is rejected at configure time.
 Titles use the engine's [shared build and packaging commands](docs/TITLE_BUILD.md).
+
+## What this fork adds
+
+This is [rages4calm's fork](https://github.com/rages4calm/snesrecomp) of
+[RetroPortingToolKit/snesrecomp](https://github.com/RetroPortingToolKit/snesrecomp).
+Everything below is in this fork and was not in the official main branch when
+this list was checked (2026-12-21, official commit `ef5c51ca`). The official
+branch keeps moving and has changes of its own that this fork has not taken
+yet. The rest of this page describes the shared project.
+
+**On** means a project created with this fork's scaffolder gets it without
+doing anything. **Opt-in** means the port or the player turns it on.
+
+### Speed
+
+| Feature | Default | Guide |
+|---|---|---|
+| Wait loops are skipped to the next event instead of being spun through, including waits on the screen registers `$4210` and `$4212`; the result is the same as spinning | On | [Idle loops](docs/IDLE_POLL.md) |
+| Per-block timing and compiled resume, so code cut off at the end of a frame continues compiled. The official version has both as options; here new ports start with them, and a whole suspended call chain resumes | On | [Building any ROM](docs/BUILD_ROM.md) |
+| Per-instruction timing work is skipped where it can change nothing | On | [`timing_horizon.h`](runner/src/timing_horizon.h) |
+| Link-time optimization | On for optimized Clang + ld.lld builds | [Performance](docs/PERFORMANCE.md) |
+| Profile-guided optimization (`SNESRECOMP_PGO`) | Opt-in | [Performance](docs/PERFORMANCE.md) |
+| The game's sound driver compiled to C (2-5% less main-thread CPU on six titles) | Opt-in | [SPC700 recompiler](docs/SPC_RECOMP.md) |
+
+### Picture and motion
+
+| Feature | Default | Guide |
+|---|---|---|
+| In-between pictures for smooth motion above 60 Hz, aligned to the display | Opt-in | [Smooth motion](docs/SMOOTH_MOTION.md) |
+| Even pacing on displays that are not 60 Hz (`FramePacing = lock` or `vrr`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
+| Slowdown removal: the game finishes its frame instead of dropping it | Opt-in | [Native Pace](docs/NATIVE_PACE.md) |
+| RetroArch `.slangp` shader presets | Opt-in | [Slang shaders](docs/SLANG_SHADERS.md) |
+| Blurred borders instead of black bars (`BlurBorders`) | Opt-in | [`blur_borders.h`](runner/src/desktop/blur_borders.h) |
+| Colour-blind filters | Opt-in | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
+
+### Widescreen
+
+| Feature | Default | Guide |
+|---|---|---|
+| Side art for a finite still picture, made from its own tiles, with touch-up files for the sides that need a hand | Opt-in | [Patterns, P2e](docs/WIDESCREEN_PATTERNS.md#p2e-a-finite-still-picture-continues-from-its-own-tiles) |
+| A check of the port's margin source against what is on screen, every frame | Opt-in | [Patterns, P2f](docs/WIDESCREEN_PATTERNS.md#p2f-check-the-margin-source-against-what-is-on-screen-every-frame) |
+| A margin audit against the picture the game itself draws later (`SNESRECOMP_WS_AUDIT`) | Opt-in | [Environment variables](docs/ENV_VARS.md) |
+
+### For players
+
+| Feature | Default | Guide |
+|---|---|---|
+| In-game settings menu over the frozen game, with pages, previews and the title's own rows | Opt-in per game | [Settings menu](docs/SETTINGS_MENU.md) |
+| RetroAchievements (casual mode) | Opt-in | [`snes_ra.h`](runner/src/achievements/snes_ra.h) |
+| Mouse in the game's menus, title panels, HUD layer and fonts | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
+| Capped turbo speed (`TurboSpeed`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
+| Saves and settings kept outside the install folder (`--data-dir`) | Opt-in | [External launchers](docs/LAUNCHER_DESIGN.md#external-launchers---data-dir) |
+
+### For porting
+
+| Tool | What it does |
+|---|---|
+| [`tools/build_rom`](docs/BUILD_ROM.md) | One command from a ROM to a runnable native project |
+| [`tools/compile_list`](docs/COMPILE_LIST_SEEDING.md) | Fills the list of routines to compile from the ROM or a coverage capture; the [stack-idiom pass](docs/STACK_IDIOM_PASS.md) keeps unsafe ones interpreted |
+| [`tools/grow_native.py`](docs/GAME_PROJECT_SETUP.md) | Grows the compiled part of a port from runs of the game |
+| [`tools/gap_bracket.py`](docs/GAP_BRACKET.md) | Counts how much of the game's code is native, and why the rest is not |
+| [`--unpaced` headless gates](docs/HEADLESS_GATES.md) | Checks that took hours in minutes |
+| [Compiled-code oracle](docs/ORACLE.md) | Checks compiled code against the interpreter while the game runs |
+| [Per-function tester](docs/FUNC_DIFF.md) and [instruction fuzzer](docs/INSN_FUZZ.md) | Find recompiler and interpreter disagreements with a seed that repeats them |
+| [`tools/envvars.py`](docs/ENV_VARS.md) | Every environment variable the code reads |
 
 ## Showcase
 

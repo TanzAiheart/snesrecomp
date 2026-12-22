@@ -76,8 +76,23 @@ static _Thread_local unsigned s_detached_line_depth;
 #endif
 /* Detached lines normally skip the global WS shadow; a title that draws extra
  * rows of its own field from a detached copy (FFMQ's zoomed-out view) turns
- * it on around those lines (PpuSetDetachedWsShadow). Host thread only. */
-static bool s_detached_ws_shadow;
+ * it on around those lines (PpuSetDetachedWsShadow). Per thread: smooth
+ * motion turns it on for its render workers inside a WS shadow session. */
+#ifdef _MSC_VER
+static __declspec(thread) bool s_detached_ws_shadow;
+#else
+static _Thread_local bool s_detached_ws_shadow;
+#endif
+/* Host-only live-picture observer (PpuSetPictureLineObserver). */
+static PpuPictureLineObserver *s_picture_observer;
+static void *s_picture_observer_context;
+/* Host-only display palette (PpuSetPictureLinePalette): while a line is
+ * drawn with the substitute, the game's CGRAM waits in s_line_palette_saved
+ * and s_line_palette_ppu names the Ppu to put it back into. */
+static PpuPictureLinePalette *s_line_palette;
+static void *s_line_palette_context;
+static Ppu *s_line_palette_ppu;
+static uint16_t s_line_palette_saved[256];
 
 #ifdef SNESRECOMP_INTERP_PROFILE
 static double g_ppu_sec_eval_ms = 0;
@@ -257,10 +272,13 @@ void ppu_rb_residue_set(Ppu *ppu, const PpuRollbackResidue *in) {
 // never affects guest state. Unset/0xff = all layers (normal).
 uint8_t g_snes_ppu_dbg_layer_mask = 0xff;
 
+#include "ppu_center_check.inc"
+
 void PpuBeginDrawing(Ppu *ppu, uint8_t *pixels, size_t pitch, uint32_t render_flags) {
   static bool mask_init;
   if (!mask_init) {
     mask_init = true;
+    CenterInitFromEnv();
     const char *m = getenv("SNESRECOMP_LAYER_MASK");
     if (m && *m)
       g_snes_ppu_dbg_layer_mask = (uint8_t)strtoul(m, NULL, 0);
@@ -1002,12 +1020,57 @@ static void PpuPrepareMosaic(Ppu *ppu) {
   ppu->mosaicStartLine = 1;
 }
 
+/* Smooth motion E5, detached draws only: brightness a fraction of a step
+ * above INIDISP's. Each entry is the linear blend of the hardware levels at
+ * the integer brightness and the next one, so the composition (which only
+ * indexes these tables) needs no change. The next integer line rebuilds. */
+static void PpuFineBrightnessTable(Ppu *ppu) {
+  const unsigned level = PPU_brightness(ppu), f = ppu->fineBrightness;
+  for (int i = 0; i < 32; i++) {
+    const unsigned a = ppu_brightness_level((unsigned)i, level);
+    const unsigned b = level < 15 ? ppu_brightness_level((unsigned)i, level + 1) : a;
+    ppu->brightnessMultHalf[i * 2] = ppu->brightnessMultHalf[i * 2 + 1] = ppu->brightnessMult[i] =
+        (uint8_t)((a * (256u - f) + b * f + 128u) >> 8);
+  }
+  memset(&ppu->brightnessMult[32], ppu->brightnessMult[31], 31);
+  ppu->lastBrightnessMult = 0xff;
+}
+
+static inline void PpuDrawLinePixels(Ppu *ppu, int line, bool live);
+static void PpuDrawFineFixedLine(Ppu *ppu, int line, bool live);
+
+/* Display palette: swap the hook's colours in for this line's draw. */
+static void PpuLinePaletteApply(Ppu *ppu, int line) {
+  uint16_t pal[256];
+  memcpy(pal, ppu->cgram, sizeof(pal));
+  if (!s_line_palette(ppu, line, pal, s_line_palette_context)) return;
+  if (!memcmp(pal, ppu->cgram, sizeof(pal))) return;
+  memcpy(s_line_palette_saved, ppu->cgram, sizeof(s_line_palette_saved));
+  memcpy(ppu->cgram, pal, sizeof(pal));
+  s_line_palette_ppu = ppu;
+}
+
+/* ... and put the game's colours back once everything that reads the
+ * line's draw has run. */
+static inline void PpuLinePaletteRestore(void) {
+  if (!s_line_palette_ppu) return;
+  memcpy(s_line_palette_ppu->cgram, s_line_palette_saved, sizeof(s_line_palette_saved));
+  s_line_palette_ppu = NULL;
+}
+
+void PpuSetPictureLinePalette(PpuPictureLinePalette *hook, void *context) {
+  PpuLinePaletteRestore();
+  s_line_palette = hook;
+  s_line_palette_context = hook ? context : NULL;
+}
+
 static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
-  PPU_T0_DECL
   /* Frame-model and detached callers can start directly on a visible line. */
   PpuUpdateMosaicTable(ppu);
   // Cache the brightness computation.
-  if (PPU_brightness(ppu) != ppu->lastBrightnessMult) {
+  if (s_detached_line_depth && ppu->fineBrightness) {
+    PpuFineBrightnessTable(ppu);
+  } else if (PPU_brightness(ppu) != ppu->lastBrightnessMult) {
     uint8_t ppu_brightness = PPU_brightness(ppu);
     ppu->lastBrightnessMult = ppu_brightness;
     for (int i = 0; i < 32; i++)
@@ -1026,7 +1089,31 @@ static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
     if (!s_detached_line_depth) s_state_lines++;
     return;
   }
+  if (s_line_palette && !s_detached_line_depth && !s_guest_scope &&
+      g_snes && ppu == g_snes->ppu)
+    PpuLinePaletteApply(ppu, line);
+  if (s_picture_observer && !s_detached_line_depth && !s_guest_scope &&
+      g_snes && ppu == g_snes->ppu)
+    s_picture_observer(ppu, line, s_picture_observer_context);
 
+  if (s_detached_line_depth &&
+      (ppu->fineFixed[0] | ppu->fineFixed[1] | ppu->fineFixed[2]))
+    PpuDrawFineFixedLine(ppu, line, live);
+  else
+    PpuDrawLinePixels(ppu, line, live);
+  if (s_center.on && !s_detached_line_depth && !s_guest_scope &&
+      (ppu->extraLeftCur | ppu->extraRightCur))
+    CenterCheckLine(ppu, line);
+  if (ppu->hdFrame && !s_detached_line_depth)
+    SnesHdFrameCaptureLine(ppu->hdFrame, (unsigned)line - 1, ppu,
+                            (unsigned)line, 0, false);
+  if (ppu->hdCapture && live && !s_guest_scope && !s_detached_line_depth)
+    SnesHdCaptureLine(ppu->hdCapture, ppu, (unsigned)line);
+}
+
+/* The line's pixels, by whichever renderer handles its mode. */
+static inline void PpuDrawLinePixels(Ppu *ppu, int line, bool live) {
+  PPU_T0_DECL
   /* With a hi-res surface bound, pseudo hi-res lines take the compatibility
    * renderer too: it computes both dots of each column. */
   if (SNESRECOMP_PPU_SPAN_RENDERER &&
@@ -1062,14 +1149,58 @@ static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
       debug_server_on_ppu_line_drawn(line, 0, ppu->bgmode);
     ppu_draw_whole_line_legacy(ppu, line);
   }
-  if (ppu->hdFrame && !s_detached_line_depth)
-    SnesHdFrameCaptureLine(ppu->hdFrame, (unsigned)line - 1, ppu,
-                            (unsigned)line, 0, false);
-  if (ppu->hdCapture && live && !s_guest_scope && !s_detached_line_depth)
-    SnesHdCaptureLine(ppu->hdCapture, ppu, (unsigned)line);
+}
+
+/* Smooth motion E5, detached draws only: COLDATA with sub-unit components.
+ * Colour math is per channel, so drawing the line with each fractional
+ * component at its integer value and again one above, then blending each
+ * channel by its own fraction, is the line at the fractional fixed colour:
+ * exact at both ends and between the two integer pictures in between. */
+static void PpuDrawFineFixedLine(Ppu *ppu, int line, bool live) {
+  const size_t width = (size_t)kPpuXPixels + ppu->extraFrameLeft + ppu->extraFrameRight;
+  const size_t blank = (size_t)kPpuXPixels + ppu->extraLeftRight * 2u;
+  size_t n = width > blank ? width : blank;
+  if (n > ppu->renderPitch / 4u) n = ppu->renderPitch / 4u;
+  const uint16_t fixed = ppu->fixedColor;
+  uint16_t above = fixed;
+  unsigned frac[3];
+  for (int c = 0; c < 3; ++c) {
+    const unsigned value = (fixed >> (5 * c)) & 0x1f;
+    frac[c] = value < 31 ? ppu->fineFixed[c] : 0;
+    if (frac[c]) above = (uint16_t)(above + (1u << (5 * c)));
+  }
+  if (above == fixed || n > kPpuMaxFrameWidth) {
+    PpuDrawLinePixels(ppu, line, live);
+    return;
+  }
+  uint32_t low[kPpuMaxFrameWidth];
+  uint32_t *row = (uint32_t *)&ppu->renderBuffer[(size_t)(line - 1) * ppu->renderPitch];
+  PpuDrawLinePixels(ppu, line, live);
+  memcpy(low, row, n * sizeof(uint32_t));
+  ppu->fixedColor = above;
+  PpuDrawLinePixels(ppu, line, live);
+  ppu->fixedColor = fixed;
+  /* Pixels are 0x00RRGGBB: COLDATA red is bits 16-23, blue bits 0-7. */
+  const unsigned shift[3] = {16, 8, 0};
+  for (size_t x = 0; x < n; ++x) {
+    const uint32_t a = low[x], b = row[x];
+    if (a == b) continue;
+    uint32_t out = a & 0xff000000u;
+    for (int c = 0; c < 3; ++c) {
+      const unsigned ca = (a >> shift[c]) & 0xff, cb = (b >> shift[c]) & 0xff;
+      out |= ((ca * (256u - frac[c]) + cb * frac[c] + 128u) >> 8) << shift[c];
+    }
+    row[x] = out;
+  }
 }
 
 void PpuSetDetachedWsShadow(bool on) { s_detached_ws_shadow = on; }
+bool PpuDetachedWsShadow(void) { return s_detached_ws_shadow; }
+
+void PpuSetPictureLineObserver(PpuPictureLineObserver *observer, void *context) {
+  s_picture_observer = observer;
+  s_picture_observer_context = observer ? context : NULL;
+}
 
 void PpuDrawDetachedLine(Ppu *ppu, int line) {
   if (!s_pixels_requested) return;
@@ -1149,6 +1280,7 @@ static void PpuRunLineJob(Ppu* ppu, int line, bool pixels, bool live) {
       ppu->hiresAny = false;
     }
     PpuDrawVisibleLine(ppu, line, pixels, live);
+    PpuLinePaletteRestore();
   }
 }
 
@@ -1167,6 +1299,7 @@ void ppu_renderRasterLine(Ppu *ppu, int line) {
   PpuDrawVisibleLine(ppu, line, true, false);
   if (ppu->hdCapture && !s_guest_scope)
     SnesHdCaptureLine(ppu->hdCapture, ppu, (unsigned)line);
+  PpuLinePaletteRestore();
 }
 
 void ppu_drawCapturedLine(Ppu* ppu, int line, bool pixels) {

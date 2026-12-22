@@ -158,14 +158,36 @@ int g_recomp_yield_popped_top;
 #define S8R_ENTRY_S 0x01FCu
 static int g_s8r_frame, g_s8r_first_poll_fired;
 static RecompReturn s8r_variant(CpuState *cpu);
+/* S8u: a compiled root ($8100: JSR $8200 / NOP / RTL) and its child ($8200:
+ * LDA #$11 / STA $30 / RTS). Mode 1: a deadline at the child's first instruction,
+ * the child's frame without a variant; 2: the same with one; 3: the root
+ * hands its JSR back to the interpreter from a `return` call site. Resumable
+ * at $8103 in the root and $8200 in the child. */
+static int g_s8u, g_s8u_root_resumed, g_s8u_child_resumed;
+/* The generated blocks' `mod_hook` test (docs/MOD_HOOK.md): when set, the
+ * compiled root's $8100 block and the child's $8200 block call it before their
+ * instruction, as emitted code does (tests/v2/test_mod_hook.py sets it). */
+static uint32 (*g_s8u_mod_hook)(CpuState *cpu, uint32 pc24);
+static RecompReturn s8u_root(CpuState *cpu);
+static RecompReturn s8u_child(CpuState *cpu);
+static RecompReturn (*g_test_entry_fn[64])(CpuState *);
 RecompReturn (*cpu_aot_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) { (void)cpu; (void)pc24; return NULL; }
 RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32 pc24,
                                       RecompReturn (*fn)(CpuState *)))(CpuState *) {
     (void)cpu;
+    if (g_s8u)
+        return (fn == s8u_root && (pc24 & 0xFFFFFFu) == 0x008103u) ||
+               (fn == s8u_child && (pc24 & 0xFFFFFFu) == 0x008200u) ? fn : NULL;
     return g_test_resume_count && fn == s8r_variant && (pc24 & 0xFFFFFFu) == S8R_PC ? fn : NULL;
 }
 RecompReturn cpu_dispatch_resume_paired(CpuState *cpu, uint32 pc24, uint16 entry_s, uint8 hrv,
                                         RecompReturn (*fn)(CpuState *)) {
+    if (g_s8u && (fn == s8u_root || fn == s8u_child)) {
+        if (entry_s != (fn == s8u_root ? 0x01FCu : 0x01FAu) || hrv != (fn == s8u_root ? 3 : 2))
+            abort();
+        cpu->host_return_valid = hrv;
+        return fn(cpu);
+    }
     if (fn != s8r_variant || (pc24 & 0xFFFFFFu) != S8R_PC || entry_s != S8R_ENTRY_S || hrv != 3)
         abort();   /* only S8r's frame resumes */
     cpu->host_return_valid = hrv;
@@ -184,6 +206,7 @@ int cpu_entry_frame(int slot, uint16_t *entry_s, uint8_t *hrv, int *tail) {
     return 1;
 }
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {
+    if (g_s8u && slot >= 0 && slot < 64) return g_test_entry_fn[slot];
     return g_s8r_frame && slot == g_recomp_stack_top ? s8r_variant : NULL;
 }
 /* As common_cpu_infra.h declares it; that header cannot be included here (its g_fail is this file's). */
@@ -311,10 +334,22 @@ uint64_t snes_next_beam_point(const Snes *snes) { (void)snes; return g_test_stal
 uint64_t snes_next_beam_stall(const Snes *snes) { (void)snes; return g_test_stall_at; }
 /* DRAM refresh at the beam (snes.c): one refresh point, or none. */
 static uint64_t g_test_refresh_point = UINT64_MAX;
-bool snes_refresh_at_beam(void) { return g_test_refresh_point != UINT64_MAX; }
-uint64_t snes_next_refresh(const Snes *snes, uint64_t after) {
-    (void)snes; return g_test_refresh_point > after ? g_test_refresh_point : UINT64_MAX;
+/* Or, S30: refresh points read from the beam as last walked, as the runtime's
+ * prediction extrapolates them; a walk left behind gives an earlier point. */
+static int g_test_refresh_from_beam;
+bool snes_refresh_at_beam(void) {
+    return g_test_refresh_point != UINT64_MAX || g_test_refresh_from_beam;
 }
+static uint64_t test_next_refresh(uint64_t t);
+uint64_t snes_next_refresh(const Snes *snes, uint64_t after) {
+    if (g_test_refresh_from_beam)
+        return test_next_refresh(snes->beamMasterLast < after ? snes->beamMasterLast : after);
+    return g_test_refresh_point > after ? g_test_refresh_point : UINT64_MAX;
+}
+/* S30: a per-line stall that also depends on where in the instruction that
+ * ran the line's HDMA takes the bus (g_snes_hdma_edge_hook), as the runtime's
+ * does: the clocks from the request to that start, and the preempted cycle. */
+static int g_test_stall_edge;
 /* S32: on the first sync after an instruction, ask the bridge where a line's
  * HDMA requested at each of these clocks would take the bus. */
 bool (*g_snes_hdma_edge_hook)(uint64_t trigger, uint64_t *start, uint32_t *preempted);
@@ -322,6 +357,31 @@ static int g_hdma_probe_n = -1;
 static uint64_t g_hdma_probe_at[8], g_hdma_probe_start[8];
 static uint32_t g_hdma_probe_cc[8];
 static bool g_hdma_probe_ok[8];
+/* S30: a beam for register polls. $4212 as a function of the clock (H-blank
+ * from the clock modulo a line, V-blank from g_test_vblank_at on) and $4210's
+ * flag, which the walk sets at that clock and a read clears. */
+uint32_t interp_bridge_access_lead(uint16_t adr, uint32_t fallback);
+static uint64_t g_test_vblank_at;
+static bool g_test_hvbjoy_ticks;   /* a $4212 read moves the beam: not skippable */
+bool snes_hvbjoy_by_clock(const Snes *snes) { (void)snes; return g_test_vblank_at && !g_test_hvbjoy_ticks; }
+uint8_t snes_hvbjoy_at(const Snes *snes, uint64_t at) {
+    (void)snes;
+    const uint64_t h = at % 1364u;
+    return (uint8_t)((at >= g_test_vblank_at) << 7 | (h >= 1096u || h < 4u) << 6);
+}
+uint64_t snes_next_hvbjoy_change(const Snes *snes, uint8_t mask) {
+    const uint64_t t = snes->beamMasterLast, h = t % 1364u, line = t - h;
+    uint64_t n = UINT64_MAX;
+    if ((mask & 0x80u) && g_test_vblank_at > t) n = g_test_vblank_at;
+    if (mask & 0x40u) {
+        const uint64_t e = line + (h < 4u ? 4u : h < 1096u ? 1096u : 1368u);
+        if (e < n) n = e;
+    }
+    return n;
+}
+uint64_t snes_next_rdnmi_master(const Snes *snes) {
+    return g_test_vblank_at > snes->beamMasterLast ? g_test_vblank_at : UINT64_MAX;
+}
 void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
     if (g_hdma_probe_n > 0 && g_snes_hdma_edge_hook) {
         for (int k = 0; k < g_hdma_probe_n; k++)
@@ -330,6 +390,11 @@ void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
         g_hdma_probe_n = 0;
     }
     if (g_test_stall_period && master_clock >= g_test_stall_at) {
+        uint64_t edge_start = 0;
+        uint32_t edge_cycle = 0;
+        if (g_test_stall_edge && g_snes_hdma_edge_hook &&
+            g_snes_hdma_edge_hook(g_test_stall_at, &edge_start, &edge_cycle))
+            g_c.master_cycles += edge_start - g_test_stall_at + edge_cycle;
         g_c.master_cycles += g_test_stall_clocks;
         master_clock = g_c.master_cycles;
         g_test_hdma_stalls++;
@@ -345,6 +410,9 @@ void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
     }
     if (g_test_irq_master && master_clock >= g_test_irq_master)
         snes->inIrq = true;
+    if (g_test_vblank_at && snes->beamMasterLast < g_test_vblank_at &&
+        master_clock >= g_test_vblank_at)
+        snes->rdnmiPending = true;
     snes->beamMasterLast = master_clock;
 }
 /* The beam's IRQ prediction (snes.c) for this fixture's model, where the IRQ
@@ -378,6 +446,14 @@ uint8_t *cart_getRomPtr(Cart *cart, uint8_t bank, uint16_t adr) {
  * step-ring dump into this hook, so provide the slot. */
 void (*g_interp_recent_dump_hook)(int n, FILE *out) = 0;
 uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {
+    if (g_test_vblank_at && (bank & 0x7F) < 0x40 && (addr == 0x4210 || addr == 0x4212)) {
+        if (addr == 0x4212)
+            return (uint8_t)(0x02u | snes_hvbjoy_at(&g_test_snes,
+                cpu->master_cycles + interp_bridge_access_lead(addr, 20)));
+        const uint8_t v = (uint8_t)(0x42u | g_test_snes.rdnmiPending << 7);
+        g_test_snes.rdnmiPending = false;
+        return v;
+    }
     (void)cpu; return RAM[(((uint32)bank << 16) | addr) & 0xFFFFFF];
 }
 /* Model the claimed immutable read through this harness's flat-memory bus.
@@ -456,6 +532,22 @@ RecompReturn cpu_dispatch_pc(CpuState *cpu, uint32 pc24, uint16 miss_restore) {
         return RECOMP_RETURN_NORMAL;
     }
     cpu->S = miss_restore;
+    return RECOMP_RETURN_NORMAL;
+}
+/* S8u's frames resumed: the root at $8103 (NOP / RTL), the child at $8200
+ * (it stores $22 in place of $11, so a compiled child shows; RTS). */
+static RecompReturn s8u_root(CpuState *cpu) {
+    g_s8u_root_resumed++;
+    cpu->master_cycles += 20;
+    cpu->S = (uint16)(cpu->S + 3);
+    return RECOMP_RETURN_NORMAL;
+}
+static RecompReturn s8u_child(CpuState *cpu) {
+    if (g_s8u_mod_hook) g_s8u_mod_hook(cpu, 0x008200u);
+    g_s8u_child_resumed++;
+    RAM[0x30] = 0x22;
+    cpu->master_cycles += 20;
+    cpu->S = (uint16)(cpu->S + 2);
     return RECOMP_RETURN_NORMAL;
 }
 /* S8r's frame resumed at S8R_PC: region-paced code reports the boundary and
@@ -570,6 +662,33 @@ RecompReturn cpu_dispatch_pc_paired(CpuState *cpu, uint32 pc24,
         cpu->A = 0x0100;
         cpu->S = (uint16)(cpu->S + frame_size);
         return RECOMP_RETURN_NORMAL;
+    }
+    if (g_s8u && (pc24 & 0xFFFFFF) == FAKE_AOT) {
+        /* S8u's root: its prologue seeds its slot (the variant included). */
+        g_aot_called++;
+        const int base = g_recomp_stack_top;
+        g_recomp_stack_top = base + 1;
+        g_cpu_entry_s[base] = cpu->S; g_entry_frame_hrv[base] = 3;
+        g_entry_frame_valid[base] = 1; g_test_entry_fn[base] = s8u_root;
+        if (g_s8u == 3) {
+            /* JSR ($0001,X)-like: handed back from a `return` call site,
+             * which pops the slot before the transfer. */
+            if (g_s8u_mod_hook) g_s8u_mod_hook(cpu, FAKE_AOT);
+            g_recomp_stack_top = base; g_recomp_yield_popped_top = base;
+            return interp_tier_dispatch_tail(cpu, FAKE_AOT, FAKE_AOT, 0x01FCu, 3);
+        }
+        RAM[cpu->S] = 0x81; cpu->S--; RAM[cpu->S] = 0x02; cpu->S--;   /* JSR $8200 */
+        /* The child's prologue: slot seeded, a deadline at its entry. */
+        g_recomp_stack_top = base + 2;
+        g_cpu_entry_s[base + 1] = cpu->S; g_entry_frame_hrv[base + 1] = 2;
+        g_entry_frame_valid[base + 1] = 1;
+        g_test_entry_fn[base + 1] = g_s8u == 2 ? s8u_child : NULL;
+        cpu->master_cycles = 200;
+        g_recomp_stack_top = base + 1; g_recomp_yield_popped_top = base + 1;
+        if (!interp_bridge_lle_master_deadline_reached(cpu)) abort();
+        const RecompReturn r = interp_bridge_lle_yield_unwind(cpu, 0x008200u);
+        g_recomp_stack_top = base;
+        return r;
     }
     if (g_s8r_frame && (pc24 & 0xFFFFFF) == FAKE_AOT) {
         /* S8r: the compiled root's first instruction, then an IRQ deadline at
@@ -1001,8 +1120,9 @@ static uint8_t *g_cart_rom_saved;
  * IRQ exit), cycles, registers, open bus, refresh stalls, APU flushes and the
  * APU time they carried, memory. */
 static IdleLoopStep g_ff_steps[8];
-static IdleLoopEntry g_ff_entry;
-static IdleLoopTable g_ff_table = { &g_ff_entry, 1, g_ff_steps };
+static IdleLoopEntry g_ff_entries[2];
+#define g_ff_entry g_ff_entries[0]
+static IdleLoopTable g_ff_table = { g_ff_entries, 1, g_ff_steps };
 static uint32_t ff_hash(const uint8_t *p, unsigned n) {
     uint32_t h = 0x811C9DC5u;
     for (unsigned i = 0; i < n; i++) h = (h ^ p[i]) * 0x01000193u;
@@ -1019,7 +1139,24 @@ static void ff_entry(const uint8_t *code, unsigned len, uint8_t mx,
     g_ff_entry.mx = mx;
     g_ff_entry.len = (uint8_t)len;
     g_ff_entry.n_steps = (uint8_t)n;
+    g_ff_table.count = 1;
 }
+/* A second entry, `at` bytes into the first one's code (sorted after it). */
+static void ff_entry_inner(const uint8_t *code, unsigned at, unsigned len, uint8_t mx,
+                           const IdleLoopStep *steps, unsigned n) {
+    IdleLoopEntry *e = &g_ff_entries[1];
+    memcpy(g_ff_steps + g_ff_entry.n_steps, steps, n * sizeof *steps);
+    e->rom_offset = 0x008900u + at;
+    e->hash = ff_hash(code + at, len);
+    e->first_step = g_ff_entry.n_steps;
+    e->mx = mx;
+    e->len = (uint8_t)len;
+    e->n_steps = (uint8_t)n;
+    g_ff_table.count = 2;
+}
+/* Bytes a case stores into memory after the code is loaded. */
+static struct { uint32_t a; uint8_t v; } g_ff_pokes[8];
+static int g_ff_npokes;
 typedef struct {
     int rc, site; uint64_t master, cycles; uint32_t resume;
     uint16_t a, x, y, s; uint8_t p, open_bus;
@@ -1044,11 +1181,13 @@ static FfRun ff_run(const uint8_t *code, int len, int table) {
     load(0x8900, code, len);
     RAM[0x2140] = 0xAA;                       /* an APU port that reads non-zero */
     RAM[0x7E2000] = 0;
+    for (int k = 0; k < g_ff_npokes; k++) RAM[g_ff_pokes[k].a] = g_ff_pokes[k].v;
     interp_bridge_reset_dynamic_cache();
     interp_bridge_select_idle_loops(table ? &g_ff_table : NULL);
     g_c.master_cycles = 1000;
     g_test_snes.beamMasterLast = 1000;
     g_test_snes.inIrq = false;
+    g_test_snes.rdnmiPending = false;
     g_test_snes.apuCatchupCycles = 0;
     g_test_irq_master = g_ff.irq_at;
     g_test_stall_at = g_ff.hdma_at ? g_ff.hdma_at : UINT64_MAX;
@@ -1195,9 +1334,12 @@ static void idle_loop_ff_cases(void) {
                 "%s: exp an IRQ exit, site=%d", what, r.site);
       } }
     /* With I set the latch still bounds a skip (it stops the beam walk), and
-     * the run goes on to the deadline; once latched, nothing more is skipped. */
+     * the run goes on to the deadline; the latched IRQ stays pending, and the
+     * rest of the wait is skipped too. */
     g_ff.i = 1; g_ff.irq_at = 1000 + 9000;
-    ff_case("H-IRQ armed, I set", wait_dp, sizeof wait_dp, 2);
+    ff_case("H-IRQ armed, I set", wait_dp, sizeof wait_dp, 1);
+    g_ff.irq_at = 1000 + 100;
+    ff_case("masked IRQ pending all along", wait_dp, sizeof wait_dp, 1);
     g_ff.irq_at = 0;
     g_test_snes.hIrqEnabled = false;
 
@@ -1371,8 +1513,98 @@ static void idle_loop_ff_cases(void) {
           g_ff.span = spans[k];
           ff_case(what, wait_dp, sizeof wait_dp, 1);
       } }
+    /* ... where the HDMA lands inside the instruction that ran, and the
+     * refresh point that placement reads comes from the beam as last walked
+     * (Chrono Trigger's $C0EC71 wait, which a skip once left 2-6 clocks late
+     * per line: it placed the HDMA at the step's end, then read a stale
+     * beam). */
     g_ff.span = 50000;
+    g_test_stall_edge = 1; g_test_refresh_from_beam = 1;
+    { static const uint64_t at[] = {1104, 1105, 1107, 1110};
+      for (unsigned k = 0; k < sizeof at / sizeof *at; k++) {
+          char what[80]; snprintf(what, sizeof what, "HDMA inside an instruction every line at +%llu",
+                                  (unsigned long long)at[k]);
+          g_ff.hdma_stall = 18; g_ff.hdma_at = 1000 + at[k];
+          ff_case(what, wait_dp, sizeof wait_dp, 1);
+      } }
+    g_test_stall_edge = 0; g_test_refresh_from_beam = 0;
     g_ff.hdma_period = 0; g_ff.hdma_at = 0; g_ff.hdma_stall = 0; g_ff.event = 0;
+
+    printf("[S30] scan loops: a task-slot scan that finds nothing to run\n");
+    { /* M1X1: four slots 16 bytes apart; none runnable (state >= $80 or < 4),
+       * $0098 clear. Exits go to $8930 (never taken here). */
+      static const uint8_t scan[] = {
+          0xA9,0x04, 0x8D,0x81,0x00, 0xA0,0x00,          /* 8900 LDA #4 / STA $0081 / LDY #0 */
+          0xAD,0x98,0x00, 0xD0,0x24,                     /* 8907 LDA $0098 / BNE exit */
+          0xB9,0x40,0x00, 0x30,0x06,                     /* 890C LDA $0040,Y / BMI +6 */
+          0xC9,0x04, 0xF0,0x1B, 0xB0,0x19,               /* 8911 CMP #4 / BEQ / BCS exit */
+          0x98, 0x18, 0x69,0x10, 0xA8,                   /* 8917 TYA / CLC / ADC #$10 / TAY */
+          0xCE,0x81,0x00, 0xD0,0xE6,                     /* 891C DEC $0081 / BNE $8907 */
+          0x4C,0x00,0x89 };                              /* 8921 JMP $8900 */
+      static const IdleLoopStep w[] = {
+          { 0x02, 0x8D, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x0081 },
+          { 0x1C, 0xCE, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x0081 } };
+      ff_entry(scan, sizeof scan, 3, w, 2);
+      g_ff_pokes[0].a = 0x40; g_ff_pokes[0].v = 0x80;
+      g_ff_pokes[1].a = 0x50; g_ff_pokes[1].v = 0x01;
+      g_ff_pokes[2].a = 0x60; g_ff_pokes[2].v = 0x80;
+      g_ff_pokes[3].a = 0x70; g_ff_pokes[3].v = 0x00;
+      g_ff_npokes = 4;
+      { static const uint64_t spans[] = {3000, 12345, 50000, 50003};
+        for (unsigned k = 0; k < sizeof spans / sizeof *spans; k++) {
+            char what[64]; snprintf(what, sizeof what, "scan, deadline +%llu", (unsigned long long)spans[k]);
+            g_ff.span = spans[k];
+            ff_case(what, scan, sizeof scan, spans[k] < 10000 ? -1 : spans[k] < 20000 ? 2 : 1);
+        } }
+      g_ff.span = 50000;
+      g_test_snes.hIrqEnabled = true; g_ff.i = 0;
+      { static const uint64_t at[] = {7001, 9333, 31337};
+        for (unsigned k = 0; k < sizeof at / sizeof *at; k++) {
+            char what[64]; snprintf(what, sizeof what, "scan, H-IRQ at +%llu", (unsigned long long)at[k]);
+            g_ff.irq_at = 1000 + at[k];
+            /* Two passes are interpreted before the first skip. */
+            ff_case(what, scan, sizeof scan, at[k] < 20000 ? 2 : 1);
+        } }
+      g_test_snes.hIrqEnabled = false; g_ff.i = 1; g_ff.irq_at = 0;
+      g_ff.hdma_at = 1000 + 9000; g_ff.hdma_stall = 120;
+      ff_case("scan, HDMA stall", scan, sizeof scan, 1);
+      g_ff.hdma_at = 0; g_ff.hdma_stall = 0;
+      /* The slot loop ($8907-$8920, closed by BNE $8907) is a scan loop too,
+       * as the recompiler emits it: its head inside the pass is a step. */
+      { static const IdleLoopStep wi[] = {
+            { 0x15, 0xCE, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x0081 } };
+        ff_entry_inner(scan, 0x07, 0x1A, 3, wi, 1);
+        static const uint64_t spans[] = {12345, 50003};
+        for (unsigned k = 0; k < sizeof spans / sizeof *spans; k++) {
+            char what[64]; snprintf(what, sizeof what, "scan with its inner loop, deadline +%llu",
+                                    (unsigned long long)spans[k]);
+            g_ff.span = spans[k];
+            ff_case(what, scan, sizeof scan, spans[k] < 20000 ? 2 : 1);
+        }
+        g_ff.span = 50000;
+        ff_entry(scan, sizeof scan, 3, w, 2); }
+      /* A runnable slot ends the scan at the exit, skipped or not. */
+      g_ff_pokes[3].v = 0x04;
+      ff_case("scan, runnable slot", scan, sizeof scan, 0);
+      g_ff_npokes = 0; }
+    { /* A counter that keeps counting: the pass never ends where it began. */
+      static const uint8_t code[] = {0xEE,0xA0,0x00, 0xAD,0x98,0x00, 0xF0,0xF8};
+      static const IdleLoopStep w[] = {
+          { 0, 0xEE, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x00A0 } };
+      ff_entry(code, sizeof code, 3, w, 1);
+      ff_case("scan, growing counter", code, sizeof code, 0); }
+    { /* A pass that reads a device. */
+      static const uint8_t code[] = {0x8D,0x81,0x00, 0xAD,0x40,0x21, 0x4C,0x00,0x89};
+      static const IdleLoopStep w[] = {
+          { 0, 0x8D, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x0081 } };
+      ff_entry(code, sizeof code, 3, w, 1);
+      ff_case("scan, APU port read", code, sizeof code, 0); }
+    { /* A pass that writes a register. */
+      static const uint8_t code[] = {0xAD,0x98,0x00, 0x8D,0x00,0x21, 0x4C,0x00,0x89};
+      static const IdleLoopStep w[] = {
+          { 3, 0x8D, 3, 0, IDLE_STEP_WRITE, 1, SNES_MODE_ABS, 0x2100 } };
+      ff_entry(code, sizeof code, 3, w, 1);
+      ff_case("scan, register write", code, sizeof code, 0); }
 
     printf("[S30] negative: loops the runtime must not skip\n");
     { static const uint8_t code[] = {0xAD,0x40,0x21, 0xD0,0xFB};    /* LDA $2140 / BNE */
@@ -1410,6 +1642,83 @@ static void idle_loop_ff_cases(void) {
       const FfRun ff = ff_run(wait_dp, sizeof wait_dp, 1);
       CHECK(ff_same(&spin, &ff) && ff.skipped == 0, "declared poll: exp the replay alone");
       interp_bridge_clear_idle_polls(); }
+
+    printf("[S30] beam-timed registers: skipped to the clock the flag changes\n");
+    { g_ff.event = 60000;
+      static const uint64_t vb[] = {58000, 58007, 58020, 58033, 90000};
+      for (unsigned k = 0; k < sizeof vb / sizeof *vb; k++) {
+          char what[64];
+          g_test_vblank_at = 1000 + vb[k];
+          { static const uint8_t code[] = {0xAF,0x10,0x42,0x00, 0x10,0xFA, 0x80,0xFE};
+            static const IdleLoopStep st[] = {          /* LDA $004210 / BPL */
+                { 0, 0xAF, 4, 5, 0, 1, SNES_MODE_LONG, 0x4210 },
+                { 4, 0x10, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+            ff_entry(code, 6, 3, st, 2);
+            snprintf(what, sizeof what, "$4210 BPL, vblank +%llu", (unsigned long long)vb[k]);
+            ff_case(what, code, sizeof code, 1); }
+          { static const uint8_t code[] = {0xAF,0x12,0x42,0x00, 0x29,0x80, 0xF0,0xF8, 0x80,0xFE};
+            static const IdleLoopStep st[] = {          /* LDA $004212 / AND #$80 / BEQ */
+                { 0, 0xAF, 4, 5, 0, 1, SNES_MODE_LONG, 0x4212 },
+                { 4, 0x29, 2, 2, 0, 0, SNES_MODE_IMM, 0 },
+                { 6, 0xF0, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+            ff_entry(code, 8, 3, st, 3);
+            snprintf(what, sizeof what, "$4212 AND BEQ, vblank +%llu", (unsigned long long)vb[k]);
+            ff_case(what, code, sizeof code, 1); }
+          { static const uint8_t code[] = {0xAD,0x12,0x42, 0x10,0xFB, 0x80,0xFE};
+            static const IdleLoopStep st[] = {          /* LDA $4212 / BPL: A keeps bit 6 */
+                { 0, 0xAD, 3, 4, 0, 1, SNES_MODE_ABS, 0x4212 },
+                { 3, 0x10, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+            ff_entry(code, 5, 3, st, 2);
+            snprintf(what, sizeof what, "$4212 BPL, vblank +%llu", (unsigned long long)vb[k]);
+            ff_case(what, code, sizeof code, 1); }
+          { static const uint8_t code[] = {0x2C,0x12,0x42, 0x50,0xFB, 0x2C,0x12,0x42, 0x70,0xFB, 0x80,0xF4};
+            static const IdleLoopStep st[] = {          /* wait for H-blank, then for its end */
+                { 0, 0x2C, 3, 4, 0, 1, SNES_MODE_ABS, 0x4212 },
+                { 3, 0x50, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+            ff_entry(code, 5, 3, st, 2);
+            snprintf(what, sizeof what, "$4212 BVC, vblank +%llu", (unsigned long long)vb[k]);
+            ff_case(what, code, sizeof code, 2); }
+      }
+      g_test_vblank_at = 1000 + 58000;
+      { static const uint8_t code[] = {0xAF,0x00,0x20,0x7E, 0xF0,0xFA};
+        static const IdleLoopStep st[] = {              /* under an event deadline */
+            { 0, 0xAF, 4, 5, 0, 1, SNES_MODE_LONG, 0x7E2000 },
+            { 4, 0xF0, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+        ff_entry(code, sizeof code, 3, st, 2);
+        ff_case("high-WRAM poll under an event deadline", code, sizeof code, 1); }
+      { static const uint8_t code[] = {0xA5,0x10, 0xCD,0x12,0x42, 0xD0,0xF9, 0x80,0xFE};
+        static const IdleLoopStep st[] = {              /* the register is not read first */
+            { 0, 0xA5, 2, 3, IDLE_STEP_DP, 1, SNES_MODE_DP, 0x10 },
+            { 2, 0xCD, 3, 4, 0, 1, SNES_MODE_ABS, 0x4212 },
+            { 5, 0xD0, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+        ff_entry(code, 7, 3, st, 3);
+        ff_case("CMP $4212 after a read", code, sizeof code, 0); }
+      { static const uint8_t code[] = {0xAD,0x12,0x42, 0x25,0x11, 0xD0,0xF9, 0x80,0xFE};
+        static const IdleLoopStep st[] = {              /* AND with memory: not judged */
+            { 0, 0xAD, 3, 4, 0, 1, SNES_MODE_ABS, 0x4212 },
+            { 3, 0x25, 2, 3, IDLE_STEP_DP, 1, SNES_MODE_DP, 0x11 },
+            { 5, 0xD0, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+        g_ff_pokes[0].a = 0x11; g_ff_pokes[0].v = 0x02; g_ff_npokes = 1;
+        ff_entry(code, 7, 3, st, 3);
+        ff_case("$4212 AND memory", code, sizeof code, 0);
+        g_ff_npokes = 0; }
+      { static const uint8_t code[] = {0xAD,0x12,0x42, 0x10,0xFB, 0x80,0xFE};
+        static const IdleLoopStep st[] = {
+            { 0, 0xAD, 3, 4, 0, 1, SNES_MODE_ABS, 0x4212 },
+            { 3, 0x10, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+        ff_entry(code, 5, 3, st, 2);
+        g_test_hvbjoy_ticks = true;
+        ff_case("$4212 whose reads move the beam", code, sizeof code, 0);
+        g_test_hvbjoy_ticks = false; }
+      g_ff.event = 0;
+      { static const uint8_t code[] = {0xAF,0x10,0x42,0x00, 0x10,0xFA, 0x80,0xFE};
+        static const IdleLoopStep st[] = {              /* no event deadline: a yield means a wait */
+            { 0, 0xAF, 4, 5, 0, 1, SNES_MODE_LONG, 0x4210 },
+            { 4, 0x10, 2, 3, IDLE_STEP_CLOSING, 0, 255, 0 } };
+        ff_entry(code, 6, 3, st, 2);
+        ff_case("$4210 (the quiescent detector's)", code, sizeof code, 0); }
+      g_test_vblank_at = 0;
+      ff_entry(wait_dp, sizeof wait_dp, 3, wait_dp_steps, 2); }
 
     printf("[S30] the compiled tier's entry: same as spinning from the head\n");
     { g_ff.span = 50003;
@@ -2557,6 +2866,50 @@ int main(int argc, char **argv) {
       interp_bridge_set_irq_deadline(NULL);
       interp_bridge_set_master_deadline(0);
       g_test_resume_count = 0; g_s8r_frame = 0; g_test_irq_latch = 0; }
+
+    /* S8u: a suspended chain continues compiled. (1) A deadline at a child's
+     * first instruction, the child without a variant: the child runs
+     * interpreted, and the root's record, which has no PC until the child
+     * returns, must wait for that return rather than be taken (and lost) at
+     * the child's second instruction, where S is still the child's entry S.
+     * (2) The child has its variant: both resume. (3) The root hands its JSR
+     * back from a `return` call site: the popped slot still names the
+     * variant, and the root resumes where the JSR returns. */
+    { static const struct { int mode; uint8_t a; int child, root; } cases[] = {
+          {1, 0x11, 0, 1}, {2, 0x22, 1, 1}, {3, 0x11, 0, 1} };
+      for (unsigned k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        memset(RAM, 0, MEMSZ); init_cpu(); g_aot_called = 0;
+        g_c.emulation = 0; cpu_mirrors_to_p(&g_c);
+        memset(g_test_entry_fn, 0, sizeof g_test_entry_fn);
+        g_s8u = cases[k].mode; g_s8u_root_resumed = g_s8u_child_resumed = 0;
+        g_test_resume_count = 1;
+        static const uint8_t sched[] = {0x22,0x00,0x81,0x00, 0xAD,0x20,0x00, 0xF0,0xFB};
+        static const uint8_t root[] = {0x20,0x00,0x82, 0xEA, 0x6B};
+        static const uint8_t child[] = {0xA9,0x11, 0x85,0x30, 0x60};
+        load(0x8000, sched, sizeof sched); load(0x8100, root, sizeof root);
+        load(0x8200, child, sizeof child);
+        interp_bridge_set_master_deadline(cases[k].mode == 3 ? 1000000 : 150);
+        int rc = interp_bridge_run_until_quiescent(&g_c, 0x008000);
+        uint32_t pc = 0x008000;
+        if (cases[k].mode != 3) {
+            CHECK(rc == 1 && interp_bridge_lle_resume_pc() == 0x008200 && g_c.S == 0x01FA,
+                  "S8u mode %d suspend: rc=%d resume=$%06X S=%04X exp 1/$008200/01FA",
+                  cases[k].mode, rc, (unsigned)interp_bridge_lle_resume_pc(), g_c.S);
+            pc = 0x008200;
+            interp_bridge_set_master_deadline(1000000);
+            rc = interp_bridge_run_until_quiescent(&g_c, pc);
+        }
+        printf("S8u mode %d: child resumed %d, root resumed %d\n", cases[k].mode,
+               g_s8u_child_resumed, g_s8u_root_resumed);
+        CHECK(g_s8u_child_resumed == cases[k].child && g_s8u_root_resumed == cases[k].root &&
+              RAM[0x30] == cases[k].a && g_c.S == 0x01FF,
+              "S8u mode %d: child %d root %d $30=%02X S=%04X exp %d/%d/%02X/01FF", cases[k].mode,
+              g_s8u_child_resumed, g_s8u_root_resumed, RAM[0x30], g_c.S,
+              cases[k].child, cases[k].root, cases[k].a);
+        interp_bridge_set_master_deadline(0);
+        g_s8u = 0; g_test_resume_count = 0;
+        memset(g_entry_frame_valid, 0, sizeof g_entry_frame_valid);
+      } }
 
     /* S8s: a beam stall (HDMA) inside region-paced compiled code. The
      * interpreter walks the beam after every opcode, so a stall point crossed

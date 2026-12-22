@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <math.h>
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>
@@ -1342,7 +1343,23 @@ bool RtlSaveSnapshot(const char *filename) {
 static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_file,
                                      bool local);
 
+/* RtlStateLoadCount / RtlStateLoadSource (common_rtl.h). */
+enum { kRtlStateLoadUnnoted = -0x7FFF };
+static int s_load_source_note = kRtlStateLoadUnnoted;
+static int s_loading_source = kRtlStateLoadFile;
+static int s_last_load_source = kRtlStateLoadFile;
+static uint64_t s_state_loads;
+void RtlNoteStateLoadSource(int source) { s_load_source_note = source; }
+uint64_t RtlStateLoadCount(void) { return s_state_loads; }
+int RtlStateLoadSource(void) { return s_last_load_source; }
+static void rtl_take_load_source(int unnoted) {
+  s_loading_source = s_load_source_note == kRtlStateLoadUnnoted
+      ? unnoted : s_load_source_note;
+  s_load_source_note = kRtlStateLoadUnnoted;
+}
+
 bool RtlLoadSnapshot(const char *filename) {
+  rtl_take_load_source(kRtlStateLoadFile);
   if (g_rtl_game_info && g_rtl_game_info->snapshot_allowed &&
       !g_rtl_game_info->snapshot_allowed()) return false;
   FILE *f = fopen(filename, "rb");
@@ -1429,10 +1446,12 @@ static bool s_rollback_save;
 bool RtlIsRollbackSave(void) {return s_rollback_save;}
 
 bool RtlLoadSnapshotFromMemory(const void *data, size_t size) {
+  rtl_take_load_source(kRtlStateLoadOther);
   return rtl_load_snapshot_memory(data, size, false, false);
 }
 
 bool RtlLoadSnapshotFromMemoryLocal(const void *data, size_t size) {
+  rtl_take_load_source(kRtlStateLoadOther);
   return rtl_load_snapshot_memory(data, size, false, true);
 }
 
@@ -1510,6 +1529,10 @@ static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_fi
   if (g_rtl_game_info && g_rtl_game_info->on_state_loaded)
     g_rtl_game_info->on_state_loaded(hdr[1]);
   ++s_state_generation;
+  if (!s_rollback_load) {
+    ++s_state_loads;
+    s_last_load_source = s_loading_source;
+  }
   return true;
 }
 
@@ -2201,10 +2224,12 @@ void RtlSaveLoad(int cmd, int slot) {
    * needs to distinguish them without the user remembering. */
   host_report_breadcrumb("savestate %s: %s",
       cmd == kSaveLoad_Save ? "save" : "load", name);
-  if (cmd == kSaveLoad_Save)
+  if (cmd == kSaveLoad_Save) {
     RtlSaveSnapshot(name);
-  else
+  } else {
+    RtlNoteStateLoadSource(slot);
     RtlLoadSnapshot(name);
+  }
 }
 
 
@@ -3208,6 +3233,19 @@ double RtlAudioOutputRate(void) {
   return s_render_output_rate;
 }
 
+/* Feed-forward for a host that deliberately paces the guest off its nominal
+ * rate (RtlAudioSetPaceScale). Read by the consumer under the APU lock. */
+static double s_render_pace_scale = 1.0;
+
+void RtlAudioSetPaceScale(double scale) {
+  if (isnan(scale)) scale = 1.0;
+  else if (scale < 0.25) scale = 0.25;
+  else if (scale > 4) scale = 4;
+  if (g_snes && g_snes->apu) RtlApuLock();
+  s_render_pace_scale = scale;
+  if (g_snes && g_snes->apu) RtlApuUnlock();
+}
+
 static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
   if (frames <= 0) return;
   uint32_t available = dsp_available(dsp);
@@ -3235,7 +3273,8 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
   if (servo > 1.0 + RTL_AUDIO_SERVO_MAX) servo = 1.0 + RTL_AUDIO_SERVO_MAX;
   if (servo < 1.0 - RTL_AUDIO_SERVO_MAX) servo = 1.0 - RTL_AUDIO_SERVO_MAX;
   /* Natives to advance per output frame: the rate ratio, trimmed by the servo. */
-  double ratio = (RTL_AUDIO_NATIVE_RATE / s_render_output_rate) * servo;
+  double ratio = (RTL_AUDIO_NATIVE_RATE / s_render_output_rate) * servo *
+                 s_render_pace_scale;
 
   /* Natives spanned by this request, including the carried phase. The last
    * output frame interpolates between floor(pos) and floor(pos)+1, so one

@@ -93,6 +93,27 @@ int main(void) {
     snes_osd_present_done();
     check(!snes_osd_needs_present(), "which present_done() then satisfies");
 
+    /* The text panel: sized to its text, up until taken down. */
+    check(!snes_osd_panel_image(&px, &w, &h), "no panel by default");
+    snes_osd_set_panel("AB\nCDEF");
+    check(snes_osd_panel_image(&px, &w, &h) && w == (4 + 4 * 8) * 2 && h == (4 + 2 * 9 - 1) * 2,
+          "a panel is as big as its text");
+    int lit = 0;
+    for (int i = 0; px && i < w * h; i++) lit += px[i] == 0xFFFFFFFFu;
+    check(lit > 0, "and has glyphs in it");
+    check(snes_osd_needs_present() && !snes_osd_image(&px, &w, &h),
+          "it asks for presents and is separate from the status line");
+    snes_osd_set_panel("1\n2\n3\n4\n5\n6\n7\n8\n9\n"
+                       "a line far longer than the panel is wide, and then some");
+    check(snes_osd_panel_image(&px, &w, &h) && h == (4 + 8 * 9 - 1) * 2, "extra lines are cut");
+    snes_osd_set_panel("a line far longer than the panel is wide, and then some");
+    check(snes_osd_panel_image(&px, &w, &h) && w == (4 + 28 * 8) * 2, "so are long ones");
+    snes_osd_set_panel(NULL);
+    check(!snes_osd_panel_image(&px, &w, &h) && snes_osd_needs_present(),
+          "NULL takes it down and asks for one clearing present");
+    snes_osd_present_done();
+    check(!snes_osd_needs_present(), "after which nothing is pending");
+
     printf(failures ? "FAILED\n" : "PASSED\n");
     return failures;
 }

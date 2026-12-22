@@ -370,6 +370,18 @@ uint64_t snes_next_refresh(const Snes *snes, uint64_t after);
 /* The first HDMA run point (H=1104, V<225) after master clock `after`. */
 uint64_t snes_next_hdma_master(const Snes *snes, uint64_t after);
 
+/* What a wait loop polling $4212 or $4210 can expect (the idle-loop skip).
+ * snes_hvbjoy_by_clock: $4212 is a function of the read's clock alone (both
+ * exact rules on, no per-read beam tick). Then snes_hvbjoy_at is its driven
+ * bits (7, 6, 0) at a clock, and snes_next_hvbjoy_change the first clock after
+ * the beam's at which one of the `mask` bits may change, never later than the
+ * real change. snes_next_rdnmi_master is where the beam next sets $4210
+ * bit 7. All assume no register write in between. */
+bool snes_hvbjoy_by_clock(const Snes *snes);
+uint8_t snes_hvbjoy_at(const Snes *snes, uint64_t at);
+uint64_t snes_next_hvbjoy_change(const Snes *snes, uint8_t mask);
+uint64_t snes_next_rdnmi_master(const Snes *snes);
+
 /* 40 when a refresh point lies from `start` to `start + lead` (an access
  * `lead` clocks into the instruction that began at `start` follows its stall,
  * which the clock only pays at the instruction's end), else 0. */

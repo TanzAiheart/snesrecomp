@@ -225,12 +225,20 @@ static bool wait_seen(void) {
   return wait_pc_known(s_resume_pc);
 }
 
+static bool np_port_waiting(void);
+
 /* A slice of the field's work ended `deadline`: busy unless it stopped short
- * (the interpreter's quiescent yield, an IRQ) or its end state shows a wait. */
+ * (the interpreter's quiescent yield, an IRQ), the port declares the CPU at
+ * its wait (a wait loop that writes WRAM repeats no state), or its end state
+ * shows a wait. The declaration counts with Native Pace off too, so the
+ * statistics measure lag the same way before and after. */
 static bool slice_busy(uint64_t deadline) {
   if (g_cpu.master_cycles < deadline) return false;
-  if (s_np_holding || g_cpu.master_cycles < s_wait_from || !wait_sampling()) return true;
-  return !wait_seen();
+  if (s_np_holding || g_cpu.master_cycles < s_wait_from || !wait_sampling())
+    return !np_port_waiting();
+  /* Sampled either way: the ring and the learned PCs stay as they were. */
+  const bool seen = wait_seen();
+  return !seen && !np_port_waiting();
 }
 
 /* Parked time: the beam, APU and coprocessors advance; the CPU does not. */

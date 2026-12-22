@@ -744,6 +744,11 @@ extern const unsigned g_aot_resume_count;
 #define IDLE_STEP_INDEX_X 0x04u  /* data read indexed by X */
 #define IDLE_STEP_INDEX_Y 0x08u  /* data read indexed by Y */
 #define IDLE_STEP_CLOSING 0x10u  /* the branch back to the head, taken */
+#define IDLE_STEP_WRITE   0x20u  /* a scan loop's write to a fixed address */
+/* A table loop's steps are its path, ending with IDLE_STEP_CLOSING. A scan
+ * loop's (docs/IDLE_POLL.md, "Scan loops") are its writes, each flagged
+ * IDLE_STEP_WRITE with a direct-page or absolute operand and a width; one
+ * that writes nothing has no steps. */
 typedef struct IdleLoopStep {
     uint8 off;      /* bytes from the head */
     uint8 op;

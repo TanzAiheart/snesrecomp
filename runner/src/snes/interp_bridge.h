@@ -214,6 +214,8 @@ typedef struct InterpIdleFfStats {
     uint64_t cycles;           /* their CPU cycles (also in g_cpu.cycles) */
     uint64_t master_clocks;    /* their master clocks, refresh included */
     uint64_t model_mismatches; /* table cost != interpreted cost: not skipped */
+    uint64_t scan_skips;       /* of `skips`, scan loops' (docs/IDLE_POLL.md) */
+    uint64_t scan_passes;      /* of `iterations`, scan loops' passes */
 } InterpIdleFfStats;
 void interp_bridge_idle_ff_stats(InterpIdleFfStats *out);
 /* Tests only: iterations of room kept before the limit (default 1). */
@@ -296,6 +298,11 @@ size_t interp_bridge_rb_state_size(void);
 bool   interp_bridge_rb_state_valid(const void *in, size_t size);
 void   interp_bridge_rb_state_save(void *out);
 void   interp_bridge_rb_state_load(const void *in);
+/* How many times interp_bridge_rb_state_load has run: every machine-state load
+ * (save slot, rewind, run-ahead and netplay rollbacks). g_cpu.cycles goes back
+ * with a load, so a consumer that tells executions apart by that counter
+ * (mod_hook.c) also compares this. Never saved or restored. */
+extern uint32_t g_interp_bridge_state_loads;
 
 /*
  * Host state for a rollback that returns to the snapshot it just took, in

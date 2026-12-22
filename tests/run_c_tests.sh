@@ -32,12 +32,53 @@ echo "=== bounded audio report windows ==="
     -lm -o "$OUT/audio_report_test"
 "$OUT/audio_report_test"
 
+echo "=== mod audio clips and streaming voices ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" \
+    "$ROOT/tests/mod_audio/mod_audio_test.c" "$ROOT/runner/src/mod_audio.c" \
+    -lm -o "$OUT/mod_audio_test"
+"$OUT/mod_audio_test"
+
 echo "=== slang preset selection and parameters (no GPU, no librashader) ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src/desktop" \
     "$ROOT/tests/host/slang_preset_test.c" "$ROOT/runner/src/desktop/slang_preset.c" \
     -lm -o "$OUT/slang_preset_test"
 "$OUT/slang_preset_test"
+
+echo "=== window-to-field pointer mapping (no SDL) ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src/desktop" \
+    "$ROOT/tests/host/pointer_map_test.c" -o "$OUT/pointer_map_test"
+"$OUT/pointer_map_test"
+
+echo "=== title-registered modal panels (no SDL) ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" \
+    "$ROOT/tests/host/overlay_panel_test.c" "$ROOT/runner/src/snes_overlay_panel.c" \
+    "$ROOT/runner/src/snes_overlay_draw.c" -o "$OUT/overlay_panel_test"
+"$OUT/overlay_panel_test"
+
+echo "=== title HUD layer: anchors, dirty clearing, blit matches the panel blit ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" \
+    "$ROOT/tests/host/hud_test.c" "$ROOT/runner/src/snes_hud.c" \
+    "$ROOT/runner/src/snes_overlay_draw.c" -o "$OUT/hud_test"
+"$OUT/hud_test"
+
+echo "=== overlay title font, Latin-1 fallback font and 9-slice (no SDL) ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" \
+    "$ROOT/tests/host/overlay_font_test.c" "$ROOT/runner/src/snes_overlay_draw.c" \
+    -o "$OUT/overlay_font_test"
+"$OUT/overlay_font_test"
+
+echo "=== present-time colour LUT: vision filters, none is identity ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/host/color_lut_test.c" "$ROOT/runner/src/snes/color_lut.c" \
+    -lm -o "$OUT/color_lut_test"
+"$OUT/color_lut_test"
 
 echo "=== launcher ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
@@ -131,6 +172,57 @@ echo "=== PPU sprite geometry (rectangular sizes, X=-256) ==="
     "$ROOT/runner/src/snes/ppu_legacy.c" \
     -lm -o "$OUT/ppu_sprite_geometry_test"
 "$OUT/ppu_sprite_geometry_test"
+
+echo "=== Smooth motion record and transformed render ==="
+"$CC" -std=c11 -Wall -Wextra -O1 \
+    -DSNESRECOMP_REVERSE_DEBUG=0 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ppu_motion_test.c" "$ROOT/runner/src/snes_motion.c" \
+    "$ROOT/runner/src/render_workers.c" "$ROOT/runner/src/snes/ws_shadow.c" \
+    "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c" \
+    "$ROOT/runner/src/snes/ppu_legacy.c" \
+    -lpthread -lm -o "$OUT/ppu_motion_test"
+"$OUT/ppu_motion_test"
+
+echo "=== Widescreen: side art from a finite picture's own tiles ==="
+"$CC" -std=c11 -Wall -Wextra -O1 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ws_picture_extend_test.c" \
+    "$ROOT/runner/src/snes/ws_picture_extend.c" \
+    -lm -o "$OUT/ws_picture_extend_test"
+"$OUT/ws_picture_extend_test"
+
+echo "=== Widescreen: margin source checked against the screen ==="
+"$CC" -std=c11 -Wall -Wextra -O1 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ws_guard_test.c" "$ROOT/runner/src/snes/ws_guard.c" \
+    -o "$OUT/ws_guard_test"
+"$OUT/ws_guard_test"
+
+echo "=== Widescreen: margins show a source or nothing ==="
+"$CC" -std=c11 -Wall -Wextra -O1 -DSNESRECOMP_REVERSE_DEBUG=0 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ws_require_source_test.c" "$ROOT/runner/src/snes/ws_shadow.c" \
+    "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c" \
+    "$ROOT/runner/src/snes/ppu_legacy.c" \
+    -lm -o "$OUT/ws_require_source_test"
+"$OUT/ws_require_source_test"
+
+echo "=== Widescreen: the middle of a wide line is the 4:3 line ==="
+"$CC" -std=c11 -Wall -Wextra -O1 -DSNESRECOMP_REVERSE_DEBUG=0 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ppu_center_check_test.c" "$ROOT/runner/src/snes/ws_shadow.c" \
+    "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c" \
+    "$ROOT/runner/src/snes/ppu_legacy.c" \
+    -lm -o "$OUT/ppu_center_check_test"
+"$OUT/ppu_center_check_test"
+
+echo "=== Widescreen: rooms that share a map sheet ==="
+"$CC" -std=c11 -Wall -Wextra -O1 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ws_region_test.c" "$ROOT/runner/src/snes/ws_region.c" \
+    -o "$OUT/ws_region_test"
+"$OUT/ws_region_test"
 
 echo "=== PPU modes 4-6 fall back to the compatibility renderer ==="
 "$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_hires_mode_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_hires_mode_test"
@@ -372,7 +464,7 @@ echo "=== Native Pace: hold to the main loop's wait, cap, off unchanged ==="
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
     $GC_SECTIONS_LINKER -lm -o "$OUT/native_pace_test"
-for m in off hostoff env0 on wai flag noflag cap plain; do
+for m in off hostoff env0 on wai flag noflag cap plain lagpc lagnopc; do
   "$OUT/native_pace_test" "$m"
 done
 echo "=== last bus cycle of an instruction (widths, straddles, branches, stack) ==="
@@ -860,6 +952,22 @@ else
     echo "  (skipped: no SDL headers)"
 fi
 
+echo "=== desktop pacing clock (refresh lock, vsync estimate, automatic frame delay) ==="
+# A simulated clock and display: no window, no real waiting.
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 -UNDEBUG \
+    -I "$ROOT/runner/src/desktop" \
+    "$ROOT/tests/host/host_clock_test.c" \
+    "$ROOT/runner/src/desktop/host_clock.c" \
+    -lm -o "$OUT/host_clock_test"
+"$OUT/host_clock_test"
+
+echo "=== frame-time panel numbers ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 -UNDEBUG \
+    -I "$ROOT/runner/src/desktop" \
+    "$ROOT/tests/host/frame_times_test.c" \
+    -lm -o "$OUT/frame_times_test"
+"$OUT/frame_times_test"
+
 echo "=== config.ini round trip (launcher-editable settings) ==="
 # Needs SDL headers for the keycode names config.c resolves [KeyMap] through
 # (no window, no device). Skipped rather than failed where they are absent.
@@ -875,6 +983,28 @@ if [ -n "$KB_SDL_LIBS" ]; then
         "$ROOT/runner/src/util.c" \
         $KB_SDL_LIBS -o "$OUT/config_roundtrip_test"
     ( cd "$OUT" && ./config_roundtrip_test )
+else
+    echo "  (skipped: no SDL headers)"
+fi
+
+echo "=== settings menu pages (sub-lists) ==="
+# SDL headers for the keycode names only. Without pkg-config,
+# SNESRECOMP_TEST_SDL3_INCLUDE=<dir holding SDL3/> supplies them.
+MENU_SDL_FLAGS=""
+if [ -n "$KB_SDL_LIBS" ]; then
+    MENU_SDL_FLAGS="$KB_SDL_DEF $KB_SDL_CFLAGS"
+elif [ -n "${SNESRECOMP_TEST_SDL3_INCLUDE:-}" ]; then
+    MENU_SDL_FLAGS="-DSNESRECOMP_SDL3=1 -I$SNESRECOMP_TEST_SDL3_INCLUDE"
+fi
+if [ -n "$MENU_SDL_FLAGS" ]; then
+    # shellcheck disable=SC2086
+    "$CC" -std=c11 -Wall -Wextra -Werror -O1 -DSDL_MAIN_HANDLED $MENU_SDL_FLAGS \
+        -I "$ROOT/runner/src" \
+        "$ROOT/tests/host/settings_menu_test.c" \
+        "$ROOT/runner/src/snes_settings_menu.c" \
+        "$ROOT/runner/src/snes_overlay_draw.c" \
+        -o "$OUT/settings_menu_test"
+    "$OUT/settings_menu_test"
 else
     echo "  (skipped: no SDL headers)"
 fi

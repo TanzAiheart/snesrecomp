@@ -463,6 +463,29 @@ static bool ParseVSync(const char *value, uint8 *result) {
   return true;
 }
 
+/* [Graphics] FramePacing, kSnesFramePacing_* in config.h. A config.ini that
+ * never had the key stays without it unless the player changes it. */
+static bool s_frame_pacing_key;
+/* [Graphics] ColorFilter / ColorFilterStrength: written back only once a
+ * file has them or the player sets them, like FramePacing. */
+static bool s_color_filter_key, s_color_filter_strength_key;
+bool ParseFramePacing(const char *value, uint8 *result) {
+  if (StringEqualsNoCase(value, "auto") || StringEqualsNoCase(value, "timer") ||
+      StringEqualsNoCase(value, "0"))
+    *result = kSnesFramePacing_Auto;
+  else if (StringEqualsNoCase(value, "lock") || StringEqualsNoCase(value, "1"))
+    *result = kSnesFramePacing_Lock;
+  else if (StringEqualsNoCase(value, "vrr") || StringEqualsNoCase(value, "2"))
+    *result = kSnesFramePacing_Vrr;
+  else
+    return false;
+  return true;
+}
+const char *FramePacingName(uint8 mode) {
+  return mode == kSnesFramePacing_Lock ? "lock" :
+         mode == kSnesFramePacing_Vrr ? "vrr" : "auto";
+}
+
 /* [Controller] SourceP1/SourceP2: which device drives each player, matching
  * the launcher's three-way row -- 0 none, 1 keyboard, 2 gamepad. EnableGamepadN
  * cannot carry this: it has no way to say "player 2 is on the keyboard". */
@@ -626,6 +649,9 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.frame_blend);
     } else if (StringEqualsNoCase(key, "VSync")) {
       return ParseVSync(value, &g_config.vsync);
+    } else if (StringEqualsNoCase(key, "FramePacing")) {
+      s_frame_pacing_key = true;
+      return ParseFramePacing(value, &g_config.frame_pacing);
     } else if (StringEqualsNoCase(key, "Renderer")) {
       snprintf(g_config.renderer, sizeof(g_config.renderer), "%s", value);
       return true;
@@ -670,6 +696,15 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.linear_filtering);
     } else if (StringEqualsNoCase(key, "BlurBorders")) {
       return ParseBool(value, &g_config.blur_borders);
+    } else if (StringEqualsNoCase(key, "ColorFilter")) {
+      s_color_filter_key = true;
+      snprintf(g_config.color_filter, sizeof(g_config.color_filter), "%s", value);
+      return true;
+    } else if (StringEqualsNoCase(key, "ColorFilterStrength")) {
+      long v = strtol(value, (char **)NULL, 10);
+      s_color_filter_strength_key = true;
+      g_config.color_filter_strength = v < 0 ? 0 : v > 100 ? 100 : (int)v;
+      return true;
     } else if (StringEqualsNoCase(key, "IntegerScaling")) {
       return ParseBool(value, &g_config.integer_scaling);
     } else if (StringEqualsNoCase(key, "NoSpriteLimits")) {
@@ -713,8 +748,18 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.retroachievements);
     } else if (StringEqualsNoCase(key, "DisableFrameDelay")) {
       return ParseBool(value, &g_config.disable_frame_delay);
+    } else if (StringEqualsNoCase(key, "TurboSpeed")) {
+      /* 0 = as fast as possible; 2..16 = that many times the guest's rate.
+       * Anything else falls back to 0, the behaviour before the key. */
+      const long v = strtol(value, (char **)NULL, 10);
+      g_config.turbo_speed = (uint8)(v >= 2 && v <= 16 ? v : 0);
+      return true;
     } else if (StringEqualsNoCase(key, "ControllerThread")) {
       return ParseBool(value, &g_config.controller_thread);
+    } else if (StringEqualsNoCase(key, "AutoFrameDelay")) {
+      return ParseBool(value, &g_config.auto_frame_delay);
+    } else if (StringEqualsNoCase(key, "FrameTimePanel")) {
+      return ParseBool(value, &g_config.frame_time_panel);
     } else if (StringEqualsNoCase(key, "EnableSnes9xOracle")) {
       return ParseBool(value, &g_config.enable_snes9x_oracle);
     } else if (StringEqualsNoCase(key, "SkipLauncher")) {
@@ -833,6 +878,11 @@ void ParseConfigFile(const char *filename) {
   g_config.shader_warmup = true;
   g_config.enable_audio = true;
   g_config.vsync = kSnesVSync_On;
+  g_config.frame_pacing = kSnesFramePacing_Auto;
+  s_frame_pacing_key = false;
+  g_config.color_filter[0] = 0;
+  g_config.color_filter_strength = 70;
+  s_color_filter_key = s_color_filter_strength_key = false;
   g_config.coverage_capture = -1;
   g_config.volume = 100;
   /* Audio defaults match the values shipped in config.ini's [Sound]
@@ -1062,11 +1112,7 @@ static int CfgLineIsKey(const char *line, const char *key) {
   return *r == '=';
 }
 
-void WriteConfigFile(const char *filename) {
-  if (filename == NULL)
-    filename = "config.ini";
-
-  static const CfgKV core_kvs[] = {
+static const CfgKV core_kvs[] = {
     { "Graphics", "Mode7Enabled" },
     { "Graphics", "Mode7Scale" },
     { "Graphics", "Mode7Supersample" },
@@ -1089,6 +1135,9 @@ void WriteConfigFile(const char *filename) {
     { "Netplay",    "PlayerName" },
     { "Graphics",   "FrameBlend" },
     { "Graphics",   "VSync" },
+    { "Graphics",   "FramePacing" },
+    { "Graphics",   "ColorFilter" },
+    { "Graphics",   "ColorFilterStrength" },
     { "Graphics",   "Renderer" },
     { "General",    "RunAhead" },
     { "Sound",      "Volume" },
@@ -1121,8 +1170,13 @@ void WriteConfigFile(const char *filename) {
     { "KeyMap",     "VolumeUp" },
     { "KeyMap",     "VolumeDown" },
   };
-  CfgKV kvs[countof(core_kvs)+kConfigExtraBindings];
-  memset(kvs,0,sizeof(kvs));
+enum { kCfgMaxKVs = (int)countof(core_kvs) + kConfigExtraBindings };
+
+/* Every key WriteConfigFile owns, valued from the live configuration (and
+ * the title's bindings) exactly as the writer formats it. A row left `done`
+ * by CfgSkip is one the writer leaves as the file has it. Returns the count. */
+static int CfgBuildKVs(CfgKV *kvs) {
+  memset(kvs,0,sizeof(CfgKV)*kCfgMaxKVs);
   memcpy(kvs,core_kvs,sizeof(core_kvs));
   int N = (int)countof(core_kvs);
   for (int i=0;i<s_binding_count;++i) {
@@ -1170,6 +1224,22 @@ void WriteConfigFile(const char *filename) {
   CfgSet(kvs, N, "Graphics", "VSync", "%s",
          g_config.vsync == kSnesVSync_Adaptive ? "adaptive" :
          g_config.vsync == kSnesVSync_Off ? "0" : "1");
+  if (s_frame_pacing_key || g_config.frame_pacing != kSnesFramePacing_Auto)
+    CfgSet(kvs, N, "Graphics", "FramePacing", "%s",
+           FramePacingName(g_config.frame_pacing));
+  else
+    CfgSkip(kvs, N, "Graphics", "FramePacing");
+  if (s_color_filter_key || (g_config.color_filter[0] &&
+                             !StringEqualsNoCase(g_config.color_filter, "none")))
+    CfgSet(kvs, N, "Graphics", "ColorFilter", "%s",
+           g_config.color_filter[0] ? g_config.color_filter : "none");
+  else
+    CfgSkip(kvs, N, "Graphics", "ColorFilter");
+  if (s_color_filter_strength_key || g_config.color_filter_strength != 70)
+    CfgSet(kvs, N, "Graphics", "ColorFilterStrength", "%d",
+           g_config.color_filter_strength);
+  else
+    CfgSkip(kvs, N, "Graphics", "ColorFilterStrength");
   CfgSet(kvs, N, "Graphics", "Renderer", "%s",
          g_config.renderer[0] ? g_config.renderer : "auto");
   CfgSet(kvs, N, "General", "RunAhead", "%d", g_config.run_ahead);
@@ -1229,7 +1299,17 @@ void WriteConfigFile(const char *filename) {
     CfgSkip(kvs, N, "KeyMap", "VolumeUp");
     CfgSkip(kvs, N, "KeyMap", "VolumeDown");
   }
+  return N;
+}
 
+/* Merge `kvs` into `filename` in place: a key the file has (or has commented
+ * out) is replaced where it stands, the rest go at the end of their section
+ * (or a new one), every other line is kept verbatim. `full` is the whole
+ * writer's pass, which also drops the legacy spellings it re-emitted in
+ * canonical form; a partial merge (snesrecomp_desktop_config_set) leaves
+ * every line it was not given alone. Returns false if the file could not be
+ * written. */
+static bool CfgMergeFile(const char *filename, CfgKV *kvs, int N, bool full) {
   char *data = NULL;
   long sz = 0;
   FILE *f = fopen(filename, "rb");
@@ -1277,13 +1357,13 @@ void WriteConfigFile(const char *filename) {
           matched = 1;
           break;
         }
-      if (!matched && StringEqualsNoCase(cur, "Sound") &&
+      if (!matched && full && StringEqualsNoCase(cur, "Sound") &&
           (CfgLineIsKey(line, "Msu1Enabled") ||
            CfgLineIsKey(line, "Msu1Dir"))) {
         matched = 1;
       }
     }
-    if (!matched && (StringEqualsNoCase(cur, "Video") || StringEqualsNoCase(cur, "Emulation")) &&
+    if (!matched && full && (StringEqualsNoCase(cur, "Video") || StringEqualsNoCase(cur, "Emulation")) &&
         (CfgLineIsKey(line, "FrameBlend") || CfgLineIsKey(line, "Vsync") ||
          CfgLineIsKey(line, "Renderer") || CfgLineIsKey(line, "LinearFilter") ||
          CfgLineIsKey(line, "RunAhead")))
@@ -1308,13 +1388,144 @@ void WriteConfigFile(const char *filename) {
       }
   }
 
+  bool ok = false;
   FILE *o = fopen(filename, "wb");
   if (o) {
-    if (out.p) fwrite(out.p, 1, out.len, o);
-    fclose(o);
+    ok = !out.p || fwrite(out.p, 1, out.len, o) == out.len;
+    if (fclose(o) != 0) ok = false;
   } else {
     fprintf(stderr, "Warning: unable to write config file %s\n", filename);
   }
   free(out.p);
   free(data);
+  return ok;
+}
+
+void WriteConfigFile(const char *filename) {
+  if (filename == NULL)
+    filename = "config.ini";
+  CfgKV kvs[kCfgMaxKVs];
+  const int N = CfgBuildKVs(kvs);
+  (void)CfgMergeFile(filename, kvs, N, true);
+}
+
+/* ---------------------------------------------------------------------------
+ * Title config keys (snesrecomp_desktop_config_set/get, host_main.h;
+ * docs/TITLE_UI_HOOKS.md): one key at a time, applied to the live
+ * configuration the way the parser would apply it, then merged into the file
+ * alone through the writer above.
+ * ------------------------------------------------------------------------- */
+
+static bool CfgNameOk(const char *s, size_t max, bool section) {
+  if (!s || !*s) return false;
+  const size_t n = strlen(s);
+  if (n >= max || s[0] == ' ' || s[0] == '\t' || s[n - 1] == ' ' || s[n - 1] == '\t')
+    return false;
+  if (!section && s[0] == '!') return false;              /* !include */
+  for (const char *p = s; *p; ++p)
+    if (*p == '\r' || *p == '\n' || *p == '#' || *p == '[' || *p == ']' ||
+        (!section && *p == '='))
+      return false;
+  return true;
+}
+
+static bool CfgValueOk(const char *v) {
+  if (!v) return false;
+  const size_t n = strlen(v);
+  if (n >= sizeof(((CfgKV *)0)->val)) return false;
+  if (n && (v[0] == ' ' || v[0] == '\t' || v[n - 1] == ' ' || v[n - 1] == '\t'))
+    return false;                                         /* trimmed on read */
+  for (const char *p = v; *p; ++p)
+    if (*p == '\r' || *p == '\n' || *p == '#') return false;  /* # starts a comment */
+  return true;
+}
+
+int ConfigSetKey(const char *filename, const char *section, const char *key,
+                 const char *value) {
+  if (!CfgNameOk(section, 62, true) || !CfgNameOk(key, 64, false) || !CfgValueOk(value))
+    return 0;
+  if (filename == NULL)
+    filename = "config.ini";
+  char bracketed[66];
+  snprintf(bracketed, sizeof(bracketed), "[%s]", section);
+  const int id = GetIniSection(bracketed);
+  /* Bindings and launcher-owned device profiles are not one-key settings. */
+  if (id == 0 || id == 5 || id == 8)
+    return 0;
+  /* The parser's order: a title binding first, then the engine's own keys.
+   * The copy outlives the call because the engine keeps pointers into what
+   * it parsed (Shader). One small allocation per accepted engine key. */
+  const int extra = ParseExtraConfig(section, key, value);
+  if (extra == 0)
+    return 0;                                   /* the binding refused it */
+  if (extra < 0 && id >= 0 && id != 9) {
+    char *copy = (char *)malloc(strlen(value) + 1);
+    if (!copy) return 0;
+    memcpy(copy, value, strlen(value) + 1);
+    if (!HandleIniConfig(id, key, copy)) {      /* not a key or value the engine takes */
+      free(copy);
+      return 0;
+    }
+  }
+  CfgKV kv;
+  memset(&kv, 0, sizeof(kv));
+  kv.section = section;
+  kv.key = key;
+  snprintf(kv.val, sizeof(kv.val), "%s", value);
+  return CfgMergeFile(filename, &kv, 1, false) ? 1 : -1;
+}
+
+/* The value as the writer would put it there now, if the writer owns it. */
+static bool CfgLiveValue(const char *section, const char *key, char *out, size_t cap) {
+  CfgKV *kvs = (CfgKV *)malloc(sizeof(CfgKV) * kCfgMaxKVs);
+  if (!kvs) return false;
+  const int N = CfgBuildKVs(kvs);
+  bool found = false;
+  for (int i = 0; i < N && !found; ++i)
+    if (!kvs[i].done && StringEqualsNoCase(section, kvs[i].section) &&
+        StringEqualsNoCase(key, kvs[i].key)) {
+      found = true;
+      if (out && cap) snprintf(out, cap, "%s", kvs[i].val);
+    }
+  free(kvs);
+  return found;
+}
+
+/* The last value `filename` gives section/key, read the way the parser reads
+ * it (comments stripped, whitespace trimmed); includes are not followed. */
+static bool CfgFileValue(const char *filename, const char *section, const char *key,
+                         char *out, size_t cap) {
+  char *data = (char *)ReadWholeFile(filename, NULL);
+  if (!data) return false;
+  bool found = false, in_section = false;
+  char *s = data, *p;
+  while ((p = NextLineStripComments(&s)) != NULL) {
+    if (*p == '[') {
+      char *end = strchr(p + 1, ']');
+      if (end) *end = 0;
+      in_section = StringEqualsNoCase(p + 1, section);
+      continue;
+    }
+    if (!in_section || !*p) continue;
+    char *v = SplitKeyValue(p);
+    if (v && StringEqualsNoCase(p, key)) {
+      found = true;
+      if (out && cap) snprintf(out, cap, "%s", v);
+    }
+  }
+  free(data);
+  return found;
+}
+
+int ConfigGetKey(const char *filename, const char *section, const char *key,
+                 char *out, size_t cap) {
+  if (!CfgNameOk(section, 62, true) || !CfgNameOk(key, 64, false)) return 0;
+  if (out && cap) out[0] = 0;
+  if (CfgLiveValue(section, key, out, cap)) return 1;
+  /* Otherwise the files in the order the host parsed them: a key in
+   * config.local.ini wins over config.ini. */
+  bool found = CfgFileValue(filename ? filename : "config.ini", section, key, out, cap);
+  if (!(filename && StringEqualsNoCase(filename, "config.local.ini")))
+    found = CfgFileValue("config.local.ini", section, key, out, cap) || found;
+  return found ? 1 : 0;
 }

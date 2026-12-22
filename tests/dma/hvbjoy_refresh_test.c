@@ -126,6 +126,47 @@ int main(void) {
   s.beamMasterLast = 8004;                                   /* start & 7 = 4 */
   assert(snes_next_refresh(&s, 8004) == 8004 + 534);
 
+  /* What the idle-loop skip asks: $4212's bits at a clock, and the next clock
+   * one of them changes, against the bits themselves clock by clock; the next
+   * RDNMI against the walk. */
+  assert(snes_hvbjoy_by_clock(&s));
+  g_interp_apu_driving = 0;
+  assert(!snes_hvbjoy_by_clock(&s));             /* a read ticks the beam */
+  g_interp_apu_driving = 1;
+  s.autoJoyEnableClock = 0;
+  static const struct { int v, h; bool joy; } from[] = {
+      {10, 0, false}, {10, 3, false}, {10, 4, false}, {10, 1095, false}, {10, 1096, false},
+      {223, 1000, true}, {224, 1363, true}, {225, 0, true}, {225, 100, true}, {225, 700, true},
+      {228, 200, true}, {229, 1300, true}, {240, 1200, false}, {261, 1100, true}, {0, 0, true}};
+  for (unsigned k = 0; k < sizeof from / sizeof *from; k++) {
+    s.vPos = (uint16_t)from[k].v; s.hPos = (uint16_t)from[k].h;
+    s.autoJoyRead = from[k].joy; s.beamMasterLast = 300000 + k * 77;
+    for (unsigned mask = 1; mask < 256; mask <<= 1) {
+      if (!(mask & 0xc1)) continue;
+      const uint64_t next = snes_next_hvbjoy_change(&s, (uint8_t)mask);
+      const uint8_t now = snes_hvbjoy_at(&s, s.beamMasterLast) & mask;
+      uint64_t t = s.beamMasterLast + 1;
+      const uint64_t end = t + 262u * 1364u;
+      while (t < end && (snes_hvbjoy_at(&s, t) & mask) == now) t++;
+      assert(next > s.beamMasterLast && next <= t);
+      if (mask != 1) assert(next == t);          /* bit 0 may be told early */
+    }
+    s_now = s.beamMasterLast + 500;
+    assert((snes_hvbjoy_at(&s, s_now + 20) & 0xc1) == (read_at(&s, s_now) & 0xc1));
+    if (!(from[k].v == 225 && from[k].h == 0)) {
+      Snes w = s;
+      const uint64_t set = snes_next_rdnmi_master(&w);
+      w.rdnmiPending = false;
+      while (w.beamMasterLast + 1000 < set) snes_sync_master_clock(&w, w.beamMasterLast + 1000);
+      snes_sync_master_clock(&w, set - 1);
+      assert(!w.rdnmiPending);
+      snes_sync_master_clock(&w, set);
+      assert(w.rdnmiPending && w.vPos == 225 && w.hPos == 0);
+    }
+  }
+  s.vPos = 225; s.hPos = 0; s.beamMasterLast = 5000;
+  assert(snes_next_rdnmi_master(&s) == 5000);
+
   puts("$4212 at the access: vblank and auto-joypad edges, one read decision; refresh points PASS");
   return 0;
 }

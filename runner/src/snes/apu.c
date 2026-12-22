@@ -182,7 +182,7 @@ void apu_clearPortQueue(Apu* apu) {
 void apu_writePortNow(Apu* apu, uint8_t port, uint8_t val) {
   port &= 3;
   apu->inPorts[port] = val;
-  audio_trace_on_cpu_port_apply(port, val);
+  if (!apu->noAudioTrace) audio_trace_on_cpu_port_apply(port, val);
 }
 
 static void apu_applyPortWrite(Apu* apu, const ApuPortWrite *w) {
@@ -398,6 +398,14 @@ void apu_port_sched_restore(Apu *apu, const ApuPortSched *in) {
   apu->portTimeValid = in->timeValid;
 }
 
+void apu_setAudioTrace(Apu *apu, bool enabled) {
+  if (!apu) return;
+  apu->noAudioTrace = !enabled;
+  if (apu->dsp) apu->dsp->noAudioTrace = !enabled;
+}
+
+bool apu_audioTraceEnabled(const Apu *apu) { return apu && !apu->noAudioTrace; }
+
 void apu_saveload(Apu *apu, SaveLoadInfo *sli) {
   sli->func(sli, apu->ram, offsetof(Apu, pad) + 6 - offsetof(Apu, ram));
   sli->func(sli, apu->timerAhead, sizeof(apu->timerAhead));
@@ -516,7 +524,7 @@ uint8_t apu_cpuRead(Apu* apu, uint16_t adr) {
       }
       uint8_t v = apu->inPorts[adr - 0xf4];
       apu_portLog(apu, 'R', v, adr - 0xf4u);
-      audio_trace_on_spc_port_read((uint8_t)(adr - 0xf4), v);
+      if (!apu->noAudioTrace) audio_trace_on_spc_port_read((uint8_t)(adr - 0xf4), v);
 #if defined(SNESRECOMP_TRACE) && SNESRECOMP_TRACE
       static int s_port_trace = -1;   /* read once: every SPC port read passes here */
       /* SNESRECOMP_SPC_PORT_TRACE (set, trace builds): log SPC reads of ports $F4-$F7 ([spcport] pc, port, value, clock, queue depth), up to 2M lines. */
@@ -631,7 +639,7 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
     case 0xf6:
     case 0xf7: {
       apu_portLog(apu, 'W', val, adr - 0xf4u);
-      audio_trace_on_spc_port_write((uint8_t)(adr - 0xf4), val);
+      if (!apu->noAudioTrace) audio_trace_on_spc_port_write((uint8_t)(adr - 0xf4), val);
       apu->outPorts[adr - 0xf4] = val;
       break;
     }

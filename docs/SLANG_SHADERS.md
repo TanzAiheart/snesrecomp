@@ -142,3 +142,7 @@ this feature.
 - Hooks: `opengl.c` (`LoadShaderFromConfig`, `EndDraw`, `Destroy`),
   `host_main.c` (the SHADER list accepts `.slangp`; the parameter rows), and
   `snesrecomp_target_slang_shader()` in `runner/runner.cmake`.
+- A chain is a `SnesSlangChain` (chain, targets, frame count, parameters), so
+  the split preview can keep a baseline chain beside the live one
+  (`SnesSlang_Detach` / `Attach` / `RenderToTexture`; docs/TITLE_UI_HOOKS.md,
+  "Split preview").

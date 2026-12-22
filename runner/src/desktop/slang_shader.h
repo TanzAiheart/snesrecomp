@@ -45,6 +45,28 @@ int SnesSlang_Render(unsigned src_texture, int src_w, int src_h,
  * value. Dimmed while no slang preset runs. */
 void SnesSlang_RegisterSettings(void);
 
+/* A filter chain with its own targets, frame history and parameter values.
+ * The functions above act on the live one; the presenter's split preview
+ * (opengl.c, docs/TITLE_UI_HOOKS.md) keeps a second one as its baseline.
+ *   Detach: the live chain leaves (NULL if none); no preset then runs and
+ *           the settings rows are dimmed until a Load or an Attach.
+ *   Attach: `c` becomes the live chain (the current one is freed).
+ *   FreeChain: frees a detached chain (NULL is fine).
+ *   ChainUsable: `c` still has a working filter chain.
+ *   RenderToTexture: runs `c` (NULL: the live chain) on the source like
+ *           SnesSlang_Render but skips the final blit; returns the chain's own out_w x out_h output
+ *           texture (GL bottom-left origin, valid until the chain's next
+ *           frame or its release), or 0 when it failed (the chain is then
+ *           released; the live one is unloaded as SnesSlang_Render does).
+ * Built without librashader these are no-ops returning NULL / 0. */
+typedef struct SnesSlangChain SnesSlangChain;
+SnesSlangChain *SnesSlang_Detach(void);
+void SnesSlang_Attach(SnesSlangChain *c);
+void SnesSlang_FreeChain(SnesSlangChain *c);
+int SnesSlang_ChainUsable(const SnesSlangChain *c);
+unsigned SnesSlang_RenderToTexture(SnesSlangChain *c, unsigned src_texture,
+                                   int src_w, int src_h, int out_w, int out_h);
+
 #ifdef __cplusplus
 }
 #endif

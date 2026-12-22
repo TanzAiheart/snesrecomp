@@ -493,8 +493,9 @@ void dsp_cycle(Dsp* dsp) {
       dsp->sampleBuffer[w * 2 + 1] = totalR;
       dsp->sampleWrite++;
     }
-    audio_trace_on_sample((int16_t)totalL, (int16_t)totalR, dropped,
-                          dropped ? fill : fill + 1);
+    if (!dsp->noAudioTrace)
+      audio_trace_on_sample((int16_t)totalL, (int16_t)totalR, dropped,
+                            dropped ? fill : fill + 1);
   }
   dsp->evenCycle = !dsp->evenCycle;
   dsp_commitFallback(dsp);
@@ -529,7 +530,7 @@ static void dsp_handleEcho(Dsp* dsp, int* outputL, int* outputR, bool audit,
   sumL &= ~1;
   sumR &= ~1;
 #if SNESRECOMP_DSP_FORENSICS
-  if (audit) dsp_shadow_verify_echo(dsp->firBufferL, dsp->firBufferR, dsp->firValues,
+  if (audit && !dsp->noAudioTrace) dsp_shadow_verify_echo(dsp->firBufferL, dsp->firBufferR, dsp->firValues,
                          dsp->firBufferIndex, sumL, sumR);
 #else
   (void)audit;
@@ -847,7 +848,7 @@ static void dsp_decodeBrr(Dsp* dsp, int ch) {
   dsp_decodeBrrTail(dsp, (unsigned)ch, block, 0, header);
   dsp->channel[ch].decodeOffset = (uint16_t)(block + 9);
 #if SNESRECOMP_DSP_FORENSICS
-  dsp_shadow_verify_brr(dsp->apu_ram, _brr_blk, _brr_old, _brr_older,
+  if (!dsp->noAudioTrace) dsp_shadow_verify_brr(dsp->apu_ram, _brr_blk, _brr_old, _brr_older,
                         &dsp->channel[ch].decodeBuffer[3]);
 #endif
 }
@@ -904,7 +905,7 @@ void dsp_write(Dsp* dsp, uint8_t adr, uint8_t val) {
   /* Native writes maintain its canonical controls. The clock state is
    * imported only on a miss, then receives every subsequent register write. */
   const uint8_t written = val;
-  audio_trace_on_reg_write(adr, val);
+  if (!dsp->noAudioTrace) audio_trace_on_reg_write(adr, val);
   int ch = adr >> 4;
   switch(adr) {
     case 0x00: case 0x10: case 0x20: case 0x30: case 0x40: case 0x50: case 0x60: case 0x70: {
@@ -1049,7 +1050,8 @@ void dsp_advance(Dsp* dsp, uint32_t natives) {
   if (natives == 0) return;
   uint32_t base = dsp->sampleRead;
   dsp->sampleRead += natives;
-  audio_trace_on_consume(base, natives, dsp->sampleWrite - dsp->sampleRead);
+  if (!dsp->noAudioTrace)
+    audio_trace_on_consume(base, natives, dsp->sampleWrite - dsp->sampleRead);
 }
 
 uint32_t dsp_getSamples(Dsp* dsp, int16_t* sampleData, int frames) {
@@ -1067,7 +1069,8 @@ uint32_t dsp_getSamples(Dsp* dsp, int16_t* sampleData, int frames) {
   }
   if (n != 0) {
     dsp->sampleRead += n;
-    audio_trace_on_consume(base, n, dsp->sampleWrite - dsp->sampleRead);
+    if (!dsp->noAudioTrace)
+      audio_trace_on_consume(base, n, dsp->sampleWrite - dsp->sampleRead);
   }
   return n;
 }

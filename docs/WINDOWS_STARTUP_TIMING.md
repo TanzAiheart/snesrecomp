@@ -85,6 +85,11 @@ or establish whether VRR is engaged. They demonstrate host interval variation,
 not a complete diagnosis of every user-observed hitch or a WAN performance
 certification. Player confirmation and a scanout/VRR comparison remain open.
 
+Follow-up (2026-12-16): [FRAME_PACING.md](FRAME_PACING.md) adds the opt-in
+`[Graphics] FramePacing = lock` (an exact N refreshes per frame on 60/120/
+180/240 Hz displays) and `vrr`, and records DWM vblank times in this CSV so the
+refreshes each frame was held for can be counted.
+
 ## Reusable, low-overhead capture
 
 Set `SNESRECOMP_FRAME_TIMING` to an absolute CSV path and launch normally.

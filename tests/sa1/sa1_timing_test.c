@@ -1,6 +1,7 @@
 /* Timed SA-1 models (SNESRECOMP_SA1_TIMING=accurate or fast; run once per
  * mode). Built against sa1.c itself to see the instruction in progress. */
 #define _POSIX_C_SOURCE 200112L /* setenv */
+#include "../posix_env_compat.h"
 #include "../../runner/src/snes/sa1.c"
 
 #include <stdio.h>

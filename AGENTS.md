@@ -4,6 +4,12 @@
 
 Contributors are not required to create their own fork.
 
+## What the toolkit offers
+
+Before writing a tool, a widescreen helper or a host feature, check
+[What this fork adds](README.md#what-this-fork-adds): it lists every feature and
+tool with its guide, and which ones are on without being asked for.
+
 ## Optimization scope (owner direction, 2026-10-28)
 
 Prioritize game-agnostic mechanisms in the shared snesrecomp engine. Each game

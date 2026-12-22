@@ -2242,6 +2242,22 @@ def emit_function(rom: bytes, bank: int, start: int,
             succs = block.successors
             blk_pc24 = (bank << 16) | (key.pc & 0xFFFF)
             if len(succs) == 1:
+                if pairs and pairs[-1][0].mnem == 'PLP':
+                    # The successor was decoded for the M/X the PHP history
+                    # predicts. A PLP can restore another P: a task switcher
+                    # moves S to the next task's stack first (Demon's Crest
+                    # $80:8295 TCS, PLB, PLP). Going on in this body would then
+                    # run instructions of the wrong length, so continue at the
+                    # next instruction in the live widths instead.
+                    nxt = succs[0]
+                    nxt_pc24 = ((bank & 0xFF) << 16) | (nxt.pc & 0xFFFF)
+                    lines.append(f"if ((cpu->m_flag & 1) != {nxt.m & 1} || "
+                                 f"(cpu->x_flag & 1) != {nxt.x & 1}) {{")
+                    lines.append(
+                        f"  return interp_tier_dispatch_tail(cpu, "
+                        f"{_transfer_target_expr(nxt_pc24, False)}, "
+                        f"0x{nxt_pc24:06X}u, _entry_s, _hrv); /* PLP restored other widths */")
+                    lines.append("}")
                 lines.append(_goto_or_return(succs[0], source_pc24=blk_pc24)
                              + " /* implicit fall-through */")
             elif (len(succs) > 1 and pairs
@@ -2311,6 +2327,12 @@ def emit_function(rom: bytes, bank: int, start: int,
     src.append(f'  extern const char *g_last_recomp_func;')
     src.append(f'  g_last_recomp_func = "{func_name}";')
     src.append(f'  RecompStackPush("{func_name}");')
+    if aot_resume and region_paced and not has_lle_memory_poll and not entry_s_offset:
+        # The frame's variant before the entry deadline check below: a deadline
+        # there suspends the frame at its first instruction, and it resumes in
+        # this variant instead of running interpreted to its return. (With an
+        # entry-S offset the slot's seeded entry S is not the frame's.)
+        src.append(f'  if (g_recomp_stack_top >= 1) g_cpu_entry_fn[g_recomp_stack_top - 1] = {func_name};')
     src.append(f'  cpu_dbg_funcname("{func_name}");')
     # Trace ring: function entry (carries name hash) — first entry per call.
     fn_entry_pc = (bank << 16) | (start & 0xFFFF)

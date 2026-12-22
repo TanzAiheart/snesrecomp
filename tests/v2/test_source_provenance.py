@@ -269,3 +269,45 @@ def test_materialized_buffer_preserves_cartridge_bound_proof():
     assert not build_source_graph(**args)['nodes'][key]['whole_image']
     native['nodes'][key]['bounds'] = [['buffer', 9, False]]
     assert build_source_graph(**args)['nodes'][key]['whole_image']
+
+
+def test_unproven_call_and_uncalled_inline_entry_stay_span_certified(tmp_path):
+    # Breath of Fire's stat helpers, reduced. Root calls a force_lle routine
+    # that never gets an exit fact, so Root's graph ends at that call and the
+    # inline-argument helper after it is decoded by no published graph; the
+    # helper is a cfg entry of its own. The certificate must replay the
+    # analyzer's final probe rule (nothing past an unproven call) and the
+    # analyzer must probe each entry's own inline count, or both nodes fall
+    # back to whole-image dependencies.
+    blobs = {0x8000: bytes.fromhex('20 00 90 22 00 E0 00 EA EA EA 60'),
+             0x9000: bytes.fromhex('A9 01 60'), 0xE000: INLINE}
+    cfg = ('func Root 8000 entry_mx:1,1\nfunc Inline E000 entry_mx:1,1\n'
+           'force_lle 009000\n')
+    image = make_lorom_bank0(blobs)
+    before = generate(image, cfg, tmp_path / 'before')
+    graph = json.loads((before / 'source_reads.json').read_text())
+    assert not any(row['reasons'] for row in graph['nodes'].values()), \
+        {k: row['reasons'] for k, row in graph['nodes'].items() if row['reasons']}
+    assert '{ 0x00E000u,' in (before / 'dispatch_v2.c').read_text()
+    assert re.search(r'\{ 0x00E000u, \{[^}]+\}, 3 \}',
+                     (before / 'dispatch_v2.c').read_text())
+    # A data-only edit inside the LLE routine is covered by its producer row.
+    mutated = bytearray(image)
+    mutated[0x1001] = 2
+    after = generate(bytes(mutated), cfg, tmp_path / 'after')
+    check_mutation(before, after, [0x1001])
+
+
+def test_direct_exit_of_graph_without_equation_is_span_certified(tmp_path):
+    # The callee's unresolved indirect jump leaves it without an exit
+    # equation, but the analyzer still publishes the exit of its direct
+    # returns. The replay derives that exit from reproduced facts alone.
+    blobs = {0x8000: bytes.fromhex('20 00 90 60'),
+             0x9000: bytes.fromhex('F0 03 6C 10 00 60')}
+    cfg = 'func Root 8000 entry_mx:1,1\nfunc Callee 9000 entry_mx:1,1\n'
+    out = generate(make_lorom_bank0(blobs), cfg, tmp_path / 'project')
+    manifest = json.loads((out / 'program_manifest.json').read_text())
+    assert manifest['exit_modes'].get('009000:M1X1') == {'m': 1, 'x': 1}
+    graph = json.loads((out / 'source_reads.json').read_text())
+    assert not any(row['reasons'] for row in graph['nodes'].values()), \
+        {k: row['reasons'] for k, row in graph['nodes'].items() if row['reasons']}

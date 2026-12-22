@@ -24,7 +24,12 @@
  *   noflag   =1, the same loop without the flag: only the cap ends the hold.
  *   cap      =1 with SNESRECOMP_NATIVE_PACE_CAP=100 and 2.5 fields of work:
  *            each hold stops after 100 lines, and the NMI lands in the work.
- *   plain    "on" under the plain driver (SNESRECOMP_BEAM_EXACT=0). */
+ *   plain    "on" under the plain driver (SNESRECOMP_BEAM_EXACT=0).
+ *   lagpc    off, SNESRECOMP_LAGSTAT on, half a field of work and a wait
+ *            loop that writes WRAM, declared with set_native_pace_wait_pc:
+ *            no field ends busy.
+ *   lagnopc  the same without the declaration: every field ends busy (the
+ *            statistics cannot see a writing loop as a wait). */
 #define SNESRECOMP_TEST_OWN_NATIVE_PACE 1
 #define main hdma_harness_main
 #include "../dma/hdma_timing_test.c"
@@ -168,7 +173,10 @@ static const SnesBeamFrameHooks s_test_hooks = { .nmi_taken = on_nmi, .frame_sta
 
 int main(int argc, char **argv) {
   const char *mode = argc > 1 ? argv[1] : "on";
-  const bool off = !strcmp(mode, "off") || !strcmp(mode, "hostoff") || !strcmp(mode, "env0");
+  const bool lag = !strncmp(mode, "lag", 3);
+  const bool off = lag || !strcmp(mode, "off") || !strcmp(mode, "hostoff") || !strcmp(mode, "env0");
+  if (lag) setenv("SNESRECOMP_LAGSTAT", "1", 1);
+  else unsetenv("SNESRECOMP_LAGSTAT");
   setenv("SNESRECOMP_BEAM_EXACT", strcmp(mode, "plain") ? "1" : "0", 1);
   setenv("SNESRECOMP_REFRESH_AT_BEAM", "0", 1);
   setenv("SNESRECOMP_SHORT_LINE", "0", 1);
@@ -182,6 +190,8 @@ int main(int argc, char **argv) {
   if (!strcmp(mode, "wai")) s_wait_kind = WAIT_WAI;
   if (!strcmp(mode, "flag") || !strcmp(mode, "noflag")) s_wait_kind = WAIT_FLAG;
   if (!strcmp(mode, "flag")) snes_beam_frame_driver_set_native_pace_wait_flag(FLAG, 0x80, 0x80);
+  if (lag) s_wait_kind = WAIT_FLAG;  /* the RNG spin, no flag declared */
+  if (!strcmp(mode, "lagpc")) snes_beam_frame_driver_set_native_pace_wait_pc(WAIT_PC, WAIT_PC);
 
   static Snes snes;
   static Dma dma;
@@ -195,7 +205,7 @@ int main(int argc, char **argv) {
   snes_beam_frame_driver_set_position(WORK_PC, false);
 
   /* 1.3 fields of work per logical frame (2.5 in "cap"). */
-  s_work = !strcmp(mode, "cap") ? FIELD * 5u / 2u : FIELD * 13u / 10u;
+  s_work = !strcmp(mode, "cap") ? FIELD * 5u / 2u : lag ? FIELD / 2u : FIELD * 13u / 10u;
   /* The machine starts at a field boundary with the main loop at its wait. */
   s_waiting = true;
   s_pc = WAIT_PC;
@@ -232,7 +242,16 @@ int main(int argc, char **argv) {
 
   printf("native pace (%s): %d fields, %d logical steps, %d lag NMIs, %d holds, %d refresh restarts\n",
          mode, fields, s_steps, s_lag_nmis, s_apu_holds, s_refresh_exempts);
-  if (off) {
+  if (lag) {
+    /* Half a field of work: every field ends in the wait loop, so a field
+     * ends busy only if the statistics mistake the writing loop for work. */
+    printf("native pace (%s): %llu of %llu fields busy\n", mode,
+           (unsigned long long)s_lag.total_busy, (unsigned long long)s_lag.total_fields);
+    assert(s_apu_holds == 0 && s_lag_nmis == 0);
+    assert(s_lag.total_fields == (uint64_t)fields);
+    if (!strcmp(mode, "lagpc")) assert(s_lag.total_busy == 0);
+    else assert(s_lag.total_busy >= (uint64_t)fields - 1);
+  } else if (off) {
     /* Off: the driver never holds, and the work lags. 1.3 fields a step:
      * every other NMI lands in the work. */
     assert(s_apu_holds == 0);

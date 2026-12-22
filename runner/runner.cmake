@@ -498,6 +498,8 @@ set(SNESRECOMP_RUNNER_SOURCES
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_runahead.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_savestate_menu.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_settings_menu.c
+    ${SNESRECOMP_RUNNER_ROOT}/src/snes_overlay_panel.c
+    ${SNESRECOMP_RUNNER_ROOT}/src/snes_hud.c
     # The facade supplies offline stubs unless this target enables netplay.
     # Shared menus must link even without snesrecomp_enable_recomp_net().
     ${SNESRECOMP_RUNNER_ROOT}/src/netplay/snes_netplay.c
@@ -550,6 +552,9 @@ set(SNESRECOMP_RUNNER_SOURCES
     ${SNESRECOMP_RUNNER_ROOT}/src/snes/sa1.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes/sdd1.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes/ws_shadow.c
+    ${SNESRECOMP_RUNNER_ROOT}/src/snes/ws_picture_extend.c
+    ${SNESRECOMP_RUNNER_ROOT}/src/snes/ws_guard.c
+    ${SNESRECOMP_RUNNER_ROOT}/src/snes/ws_region.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes/snes.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes/snes_other.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes/spc.c
@@ -1392,6 +1397,7 @@ function(snesrecomp_target_retroachievements target)
     message(STATUS "${target}: RetroAchievements network backend: ${_backend}")
 endfunction()
 
+include("${CMAKE_CURRENT_LIST_DIR}/render_workers.cmake")
 function(snesrecomp_target_desktop_host target)
     find_package(Threads REQUIRED)
     target_link_libraries(${target} PRIVATE Threads::Threads)
@@ -1413,7 +1419,11 @@ function(snesrecomp_target_desktop_host target)
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/frame_views.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/secondary_views.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/presentation_history.c
-        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/host_relaunch.c)
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/host_relaunch.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/snes_motion.c)
+    # Smooth motion's transformed render fans its phases out to the shared
+    # render workers (snes_motion.c); they sleep unless a title draws one.
+    snesrecomp_target_render_workers(${target})
     target_sources(${target} PRIVATE
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/widescreen_mod.c)
     target_sources(${target} PRIVATE ${SNESRECOMP_RUNNER_ROOT}/src/desktop/settings_mod.c)
