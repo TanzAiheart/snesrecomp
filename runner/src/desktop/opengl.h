@@ -24,6 +24,9 @@ void snesrecomp_opengl_set_vsync(int interval);
  * after every swap for a host whose pacing comes from vsync itself. */
 int snesrecomp_opengl_swap_interval(void);
 void snesrecomp_opengl_set_hard_sync(int enabled);
+/* Non-NULL: glFinish just before each swap, then this call, so a host can time
+ * the frame's rendering apart from the wait for the display. NULL: neither. */
+void snesrecomp_opengl_set_before_swap(void (*before_swap)(void));
 void snesrecomp_opengl_capture_frame(uint32_t frame);
 void snesrecomp_opengl_set_viewport(void (*compute)(int, int, int, int,
                                                    SnesDisplayViewport *));

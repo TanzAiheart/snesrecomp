@@ -386,3 +386,141 @@ double snes_host_vsync_margin(double margin, double period, double scanout,
   else margin -= 0.000005;   /* 1 ms back down over 200 presents */
   return fmax(lo, fmin(hi, margin));
 }
+
+/* ---- Automatic frame delay ---------------------------------------------- */
+
+bool snes_host_frame_delay_rate_ok(double refresh_hz, double simulation_hz) {
+  return snes_host_refresh_lock(refresh_hz, simulation_hz,
+                                SNES_HOST_REFRESH_LOCK_TOLERANCE, 1) == 1;
+}
+
+void snes_host_frame_delay_reset(SnesHostFrameDelay *d, double margin) {
+  *d = (SnesHostFrameDelay){
+      .margin = margin > 0 ? margin : SNES_HOST_FRAME_DELAY_MARGIN,
+      .frames = d->frames, .missed = d->missed, .given_up = d->given_up,
+      .delay_sum = d->delay_sum};
+}
+
+void snes_host_frame_delay_idle(SnesHostFrameDelay *d) {
+  d->scanout = d->target = d->owed = 0;
+}
+
+/* The whole refreshes the next frame waits for: guest periods run so far that
+ * have not had one. At least one, so a frame never shares a refresh. */
+static double frame_delay_refreshes(const SnesHostFrameDelay *d) {
+  return fmax(1, floor(d->owed + 0.5));
+}
+
+/* A present returns "early" when it is back well before the vblank it was
+ * aimed at: nothing made it wait. */
+static double frame_delay_early(const SnesHostFrameDelay *d, const SnesHostVblankEstimator *e) {
+  return fmax(0.5 * d->margin, 4 * e->jitter);
+}
+
+bool snes_host_frame_delay_plan(SnesHostFrameDelay *d, const SnesHostVblankEstimator *e,
+                                double now, double *start_at) {
+  double p = snes_host_vblank_period(e);
+  d->target = 0;
+  if (!(p > 0) || !e->fitted || !(d->scanout > 0) || now < d->off_until ||
+      d->waited_run < SNES_HOST_FRAME_DELAY_WAITED)
+    return false;
+  /* A fit that wanders, or disagrees with the display's own rate, is not
+   * vblanks (a timer-paced present that never waits fits its own timer). */
+  if (e->jitter > 0.05 * p || (e->hint > 0 && fabs(p / e->hint - 1) > 0.005)) return false;
+  double n = frame_delay_refreshes(d);
+  if (now > d->scanout + (n + 2) * p) return false;       /* a pause, a stall */
+  double target = snes_host_vblank_next(e, fmax(d->scanout + (n - 0.5) * p, now));
+  d->target = target;
+  *start_at = target - p + d->delay;
+  return true;
+}
+
+/* How long before its vblank a frame like this one must start. One longer than
+ * a refresh misses whatever the delay; what matters then is that the delay
+ * does not cost it another refresh, so whole refreshes do not count. */
+static double frame_delay_lead(double work, double margin, double p) {
+  double need = work + margin;
+  return need > p ? need - p * (ceil(need / p) - 1) : need;
+}
+
+static void frame_delay_note_work(SnesHostFrameDelay *d, double work) {
+  d->work[d->work_head] = fmax(0, work);
+  d->work_head = (d->work_head + 1) % SNES_HOST_FRAME_DELAY_WORK_FRAMES;
+  if (d->work_count < SNES_HOST_FRAME_DELAY_WORK_FRAMES) ++d->work_count;
+}
+
+void snes_host_frame_delay_presented(SnesHostFrameDelay *d, SnesHostVblankEstimator *e,
+                                     double started_at, double swap_at,
+                                     double returned_at, double periods) {
+  const double target = d->target;
+  d->target = 0;
+  double p = snes_host_vblank_period(e);
+  frame_delay_note_work(d, swap_at - started_at);
+  d->owed = target > 0 ? d->owed - frame_delay_refreshes(d) : 0;
+  d->owed = fmax(-0.5, d->owed) + (periods > 0 ? periods : 1);
+
+  if (!(target > 0)) {
+    /* Not in force: learn. A present that came straight back did not wait
+     * for the display, so its return says nothing about vblanks. */
+    if (returned_at - swap_at < 0.001) {
+      d->waited_run = 0;
+      d->scanout = 0;
+      return;
+    }
+    ++d->waited_run;
+    snes_host_vblank_note(e, returned_at);
+    d->scanout = returned_at;
+  } else {
+    ++d->frames;
+    d->delay_sum += d->delay;
+    if (returned_at < target - frame_delay_early(d, e)) {
+      /* Did not wait. Keep to the predicted grid, or the estimate would
+       * chase the game's own presents and speed up; after a few, let the
+       * timer pace and try again later. */
+      snes_host_vblank_note(e, target);
+      d->scanout = target;
+      if (++d->early_run >= SNES_HOST_FRAME_DELAY_EARLY) {
+        d->off_hold = snes_host_pacing_backoff(d->off_hold, returned_at - d->on_since);
+        d->off_until = d->on_since = returned_at + d->off_hold;
+        ++d->given_up;
+        d->delay = d->scanout = 0;
+        d->waited_run = d->early_run = 0;
+        snes_host_vblank_reset(e, e->hint);
+        return;
+      }
+    } else {
+      d->early_run = 0;
+      bool slow = swap_at > target, missed = slow || returned_at > target + 0.25 * p;
+      snes_host_vblank_note(e, returned_at);
+      d->scanout = missed ? snes_host_vblank_next(e, returned_at - 0.5 * p) : target;
+      if (missed) {
+        ++d->missed;
+        const bool again = d->missed_at > 0 &&
+                           returned_at - d->missed_at < SNES_HOST_PACING_STABLE;
+        d->missed_at = returned_at;
+        /* Too slow: the lead this frame needed. Swapped in time and still
+         * missed (the GPU or compositor needed longer): half as much again. */
+        double lead = fmin(p - d->delay, target - started_at);
+        double need = slow ? frame_delay_lead(swap_at - started_at, d->margin, p) : 1.5 * lead;
+        /* A display shows a missed frame at a later vblank, so a real miss
+         * returns on the grid. Off it, this thread was only woken late. One
+         * slow frame alone is a hiccup: the last frames' peak covers it. */
+        bool on_grid = fabs(returned_at - d->scanout) < 0.001 + 4 * e->jitter;
+        if (slow ? again : on_grid) {
+          bool held = d->held_until > returned_at;
+          d->held_lead = held ? fmax(d->held_lead, need) : need;
+          if (!held) d->hold = snes_host_pacing_backoff(d->hold, returned_at - d->released_at);
+          d->held_until = d->released_at = returned_at + d->hold;
+        }
+      }
+    }
+  }
+
+  double lead = 0;
+  for (unsigned i = 0; i < d->work_count; ++i) lead = fmax(lead, frame_delay_lead(d->work[i], d->margin, p));
+  if (d->held_until > returned_at) lead = fmax(lead, d->held_lead);
+  double want = fmax(0, p - lead);
+  if (!(target > 0)) d->delay = 0;         /* start from nothing, and climb */
+  else if (want < d->delay) d->delay = want;
+  else d->delay = fmin(want, d->delay + SNES_HOST_FRAME_DELAY_RESTORE);
+}

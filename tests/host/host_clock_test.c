@@ -11,6 +11,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 #include "host_clock.h"
 
@@ -258,9 +259,211 @@ static void vsync_aligned_presentation(void) {
   assert(s.sim_frames >= 598 && s.sim_frames <= 602);
 }
 
+/* ---- Automatic frame delay ----------------------------------------------- */
+
+/* A lockstep game with vsync on, driven the way the host's main loop does it,
+ * against a simulated display. The frame reads its input when it starts, runs
+ * for the CPU cost, swaps, and the swap returns at the first vblank at least
+ * `gpu` after it. No driver queue is modelled, with or without the delay. */
+typedef struct DelayCase {
+  const char *what;
+  double hz, hint_hz, wander;      /* real rate; reported rate; slow drift, relative */
+  double work, work_jitter;        /* s; plus 0..work_jitter, uniform */
+  double spike, spike_every;       /* a frame this long, this often; s */
+  double gpu, wake_late;           /* s; 0..wake_late timer overshoot */
+  bool unblocked;                  /* swaps return at once */
+  bool lag;                        /* one frame in 50 spans two periods */
+} DelayCase;
+typedef struct DelayResult {
+  double mean, p95, max, fps;      /* input to vblank, s; game frames a second */
+  unsigned frames, missed;         /* refreshes that got no new frame */
+
+} DelayResult;
+
+static int by_value(const void *a, const void *b) {
+  double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+
+static DelayResult run_delay(const DelayCase *c, bool on, double seconds, double count_from,
+                             SnesHostFrameDelay *out) {
+  static double seen[20000];
+  const double sim = SNES_HOST_NTSC_HZ;
+  g_rng = 0x9e3779b97f4a7c15ull;
+  SnesHostClock clock;
+  SnesHostVblankEstimator e;
+  SnesHostFrameDelay d = {0};
+  snes_host_clock_reset(&clock, 0, sim, sim);
+  snes_host_vblank_reset(&e, 1 / c->hint_hz);
+  snes_host_frame_delay_reset(&d, 0);
+  DelayResult r = {0};
+  double now = 0, vblank = 0.004, next_spike = c->spike_every > 0 ? c->spike_every : INFINITY;
+  double planned = 0, last_shown = 0, sum = 0, first = 0, owed_periods = 1;
+  while (now < seconds) {
+    double start_at = 0;
+    bool forced = on && snes_host_frame_delay_plan(&d, &e, now, &start_at);
+    if (forced ? start_at > now : !snes_host_clock_simulation_due(&clock, now)) {
+      now = (forced ? start_at : clock.next_simulation) + rnd() * c->wake_late;
+      planned = forced ? start_at : 0;
+      continue;
+    }
+    double input_at = now, periods = c->lag && rnd() < 0.02 ? 2 : 1;
+    double work = c->work + rnd() * c->work_jitter;
+    if (now >= next_spike) { work = c->spike; next_spike += c->spike_every; }
+    now += work;
+    double swap_at = now, shown;
+    /* Vblanks: a period that wanders by +-wander over 20 s. */
+    while (vblank < swap_at + c->gpu)
+      vblank += (1 + c->wander * sin(vblank * 6.283185307 / 20)) / c->hz;
+    shown = vblank;
+    now = c->unblocked ? swap_at + 0.0001
+                       : shown + 0.0001 + rnd() * 0.0002 + (rnd() < 0.01 ? 0.001 : 0);
+    if (on) {
+      snes_host_frame_delay_presented(&d, &e, planned > 0 ? planned : input_at, swap_at, now, periods);
+      assert(d.delay >= 0 && d.delay <= 1 / c->hz);
+    }
+    planned = 0;
+    if (forced)
+      clock.next_simulation = d.scanout > 0 ? d.scanout - 1 / c->hz : input_at;
+    snes_host_clock_simulation_done_from_start(&clock, input_at, swap_at, false, periods);
+    if (input_at >= count_from && r.frames < 20000) {
+      if (first == 0) first = input_at;
+      else r.missed += (unsigned)fmax(0, floor((shown - last_shown) * c->hz + 0.5) - owed_periods);
+      seen[r.frames++] = shown - input_at;
+      sum += shown - input_at;
+    }
+    owed_periods = periods;
+    last_shown = shown;
+  }
+  assert(r.frames > 100);
+  r.fps = (r.frames - 1) / (last_shown - first);
+  r.mean = sum / r.frames;
+  qsort(seen, r.frames, sizeof(seen[0]), by_value);
+  r.p95 = seen[(unsigned)(0.95 * (r.frames - 1))];
+  r.max = seen[r.frames - 1];
+  if (out) *out = d;
+  return r;
+}
+
+static void automatic_frame_delay(void) {
+  assert(snes_host_frame_delay_rate_ok(60, SNES_HOST_NTSC_HZ));
+  assert(snes_host_frame_delay_rate_ok(60000.0 / 1001, SNES_HOST_NTSC_HZ));
+  assert(snes_host_frame_delay_rate_ok(50, 50.007));                       /* PAL */
+  const double others[] = {0, 48, 50, 61, 74.97, 75, 100, 120, 144, 165, 240};
+  for (unsigned i = 0; i < sizeof(others) / sizeof(others[0]); ++i)
+    assert(!snes_host_frame_delay_rate_ok(others[i], SNES_HOST_NTSC_HZ));
+
+  /* Nothing is known at the start, and after a pause nothing is assumed. */
+  SnesHostFrameDelay d = {0};
+  SnesHostVblankEstimator e;
+  double at = 0;
+  snes_host_frame_delay_reset(&d, 0);
+  snes_host_vblank_reset(&e, 1.0 / 60);
+  assert(!snes_host_frame_delay_plan(&d, &e, 1, &at));
+
+  static const DelayCase cases[] = {
+    {"light, 60.000 Hz", 60, 60, 0, 0.002, 0.001, 0, 0, 0.0002, 0.0005, false, false},
+    {"light, 59.94 Hz", 60000.0 / 1001, 60, 0, 0.002, 0.001, 0, 0, 0.0002, 0.0005, false, false},
+    {"medium, 60 Hz", 60, 60, 0, 0.005, 0.002, 0, 0, 0.0002, 0.0005, false, false},
+    {"heavy, 60 Hz", 60, 60, 0, 0.012, 0.002, 0, 0, 0.0002, 0.0005, false, false},
+    {"refresh drifts +-0.1%", 60, 60, 0.001, 0.003, 0.001, 0, 0, 0.0002, 0.0005, false, false},
+    {"12 ms frame every 5 s", 60, 60, 0, 0.003, 0.001, 0.012, 5, 0.0002, 0.0005, false, false},
+    {"25 ms frame every 5 s", 60, 60, 0, 0.003, 0.001, 0.025, 5, 0.0002, 0.0005, false, false},
+    {"6 ms unseen GPU work", 60, 60, 0, 0.003, 0.001, 0, 0, 0.006, 0.0005, false, false},
+    {"lag frames, 2 periods", 60, 60, 0, 0.003, 0.001, 0, 0, 0.0002, 0.0005, false, true},
+  };
+  for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    const DelayCase *c = &cases[i];
+    const double seconds = 130, from = 10;
+    DelayResult off = run_delay(c, false, seconds, from, NULL);
+    DelayResult on = run_delay(c, true, seconds, from, &d);
+    printf("frame delay (SIMULATED) %-22s input to vblank mean/p95/max: off %5.2f/%5.2f/%5.2f ms, "
+           "on %5.2f/%5.2f/%5.2f ms; vblanks missed %u -> %u of %u; %.3f -> %.3f fps\n", c->what,
+           off.mean * 1000, off.p95 * 1000, off.max * 1000, on.mean * 1000, on.p95 * 1000,
+           on.max * 1000, off.missed, on.missed, on.frames, off.fps, on.fps);
+    assert(d.frames > 0.95 * on.frames && d.given_up == 0);
+    assert(on.mean < off.mean);
+    if (i < 6) assert(on.mean < c->work + c->work_jitter + 0.0045 || c->spike > 0);
+    assert(on.missed <= off.missed + 8);
+    assert(fabs(on.fps - off.fps) < 0.2);
+  }
+
+  /* A slow frame cuts the delay before the next one; it comes back slowly. */
+  {
+    const double p = 1.0 / 60;
+    snes_host_frame_delay_reset(&d, 0);
+    snes_host_vblank_reset(&e, p);
+    double t = 0;
+    for (int i = 0; i < 1000; ++i) {       /* 3 ms frames until settled */
+      bool on = snes_host_frame_delay_plan(&d, &e, t, &at);
+      double start = on && at > t ? at : t;
+      t += p;
+      snes_host_frame_delay_presented(&d, &e, start, start + 0.003, t, 1);
+    }
+    const double settled = d.delay;
+    assert(fabs(settled - (p - 0.003 - SNES_HOST_FRAME_DELAY_MARGIN)) < 1e-6);
+    assert(snes_host_frame_delay_plan(&d, &e, t, &at));
+    t += p;                                 /* one 4.4 ms frame: still in time */
+    snes_host_frame_delay_presented(&d, &e, at, at + 0.0044, t, 1);
+    assert(d.missed == 0 && fabs(settled - d.delay - 0.0014) < 1e-6);
+    for (int i = 0; i < 64 + 10; ++i) {
+      const double before = d.delay;
+      assert(snes_host_frame_delay_plan(&d, &e, t, &at));
+      t += p;
+      snes_host_frame_delay_presented(&d, &e, at, at + 0.003, t, 1);
+      assert(d.delay - before <= SNES_HOST_FRAME_DELAY_RESTORE + 1e-12);
+    }
+    assert(d.delay > settled - 0.0014 && d.delay < settled);
+    /* A menu: the frame after it is not delayed; nor is one after a stall. */
+    assert(!snes_host_frame_delay_plan(&d, &e, t + 0.2, &at));
+    snes_host_frame_delay_idle(&d);
+    assert(!snes_host_frame_delay_plan(&d, &e, t, &at));
+  }
+
+  /* Swaps that never wait (vsync forced off in the driver, a hidden window):
+   * never in force, and the timer's own rate. */
+  DelayCase free_run = cases[0];
+  free_run.unblocked = true;
+  DelayResult loose = run_delay(&free_run, true, 60, 5, &d);
+  assert(d.frames == 0 && fabs(loose.fps - SNES_HOST_NTSC_HZ) < 0.05);
+
+  /* Swaps stop waiting while the delay is in force: it gives up within a few
+   * frames, never runs the game faster, and retries only after a hold. */
+  {
+    const double p = 1.0 / 60;
+    snes_host_vblank_reset(&e, p);
+    d = (SnesHostFrameDelay){0};
+    snes_host_frame_delay_reset(&d, 0);
+    double t = 0;
+    for (int i = 0; i < 600; ++i) {
+      bool on = snes_host_frame_delay_plan(&d, &e, t, &at);
+      double start = on && at > t ? at : t;
+      t += p;
+      snes_host_frame_delay_presented(&d, &e, start, start + 0.003, t, 1);
+    }
+    const double from = t;
+    int n = 0;
+    while (snes_host_frame_delay_plan(&d, &e, t, &at)) {
+      if (at > t) t = at;
+      snes_host_frame_delay_presented(&d, &e, t, t + 0.003, t + 0.0031, 1);
+      t += 0.0031;
+      assert(++n <= SNES_HOST_FRAME_DELAY_EARLY);
+    }
+    assert(d.given_up == 1 && t - from > (n - 1) * p);
+    assert(d.off_until > t + 9);
+  }
+
+  /* The reported rate is wrong for the display: not trusted. */
+  DelayCase wrong = cases[0];
+  wrong.hz = 59;
+  run_delay(&wrong, true, 30, 5, &d);
+  assert(d.frames == 0);
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
   vsync_aligned_presentation();
+  automatic_frame_delay();
   /* Slow CPU work and serial guest/presentation work must run at their real
    * capacity; re-anchoring after completion adds an artificial idle period. */
   completed_work_is_not_idle(0.018,0);

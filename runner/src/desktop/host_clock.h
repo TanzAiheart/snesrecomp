@@ -263,6 +263,76 @@ bool snes_host_vsync_presented(SnesHostVblankEstimator *e, double dispatched_at,
 double snes_host_vsync_margin(double margin, double period, double scanout,
                               double returned_at);
 
+
+/* ---- Automatic frame delay ([General] AutoFrameDelay) ---------------------
+ *
+ * With vsync pacing the game, a present returns at a vblank, the next frame
+ * reads its input at once, finishes a few milliseconds later and then waits
+ * most of a refresh to be seen. The frame delay moves that wait in front of
+ * the input: start the frame at
+ *     next vblank - (longest recent frame + margin)
+ * so the picture is the same but the input it shows is newer.
+ *
+ * It needs to know when vblanks happen (SnesHostVblankEstimator, fed by the
+ * returns of blocking presents) and how long frames take (the longest of the
+ * last WORK_FRAMES, from the planned start to the buffer swap). A slow or
+ * missed frame cuts the delay before the very next frame; it comes back by
+ * RESTORE seconds per frame. Repeated misses (or one the CPU time does not
+ * explain) also set a floor under the lead, for a hold that doubles while
+ * misses keep coming
+ * (snes_host_pacing_backoff), so a game with a regular heavy frame settles on
+ * a delay that fits it rather than missing once per spike.
+ *
+ * Only for one refresh per game frame: a display within
+ * SNES_HOST_REFRESH_LOCK_TOLERANCE of the game's rate. On any other display
+ * the timer paces the game and input is already read right after its wait.
+ * Every frame still aims at its own vblank, so the game cannot run faster
+ * than the display while the delay is in force. */
+#define SNES_HOST_FRAME_DELAY_WORK_FRAMES 64
+#define SNES_HOST_FRAME_DELAY_MARGIN 0.0015     /* swap this long before the vblank */
+#define SNES_HOST_FRAME_DELAY_RESTORE 0.00005   /* 50 us a frame: 3 ms a second */
+#define SNES_HOST_FRAME_DELAY_WAITED 16         /* blocking presents before trusting */
+#define SNES_HOST_FRAME_DELAY_EARLY 8           /* early returns before giving up */
+
+typedef struct SnesHostFrameDelay {
+  double margin;
+  double work[SNES_HOST_FRAME_DELAY_WORK_FRAMES];
+  unsigned work_count, work_head;
+  double delay;            /* start this long after a vblank, s */
+  double scanout;          /* vblank of the last present, 0 none */
+  double target;           /* vblank the frame in progress aims at, 0: not in force */
+  double owed;             /* guest periods not yet given a refresh */
+  unsigned waited_run, early_run;
+  double held_lead, held_until;      /* lead floor after a miss */
+  double hold, released_at;          /* its length; when it last ran out */
+  double missed_at;
+  double off_until, off_hold, on_since;   /* presents did not wait: give up a while */
+  uint64_t frames, missed, given_up;
+  double delay_sum;        /* over `frames`, for the mean */
+} SnesHostFrameDelay;
+
+/* One refresh per game frame on this display? */
+bool   snes_host_frame_delay_rate_ok(double refresh_hz, double simulation_hz);
+/* Forget everything but the counters. margin 0: the default. */
+void   snes_host_frame_delay_reset(SnesHostFrameDelay *d, double margin);
+/* The frame chain was broken (a menu, a pause, a frame not presented): the
+ * next frame is not delayed. What was learned about work stays. */
+void   snes_host_frame_delay_idle(SnesHostFrameDelay *d);
+/* When the next frame should read its input and start. False: the delay is
+ * not in force (no trustworthy vblank estimate, no recent present) and the
+ * caller paces as usual. True with *start_at <= now: run now. May be called
+ * again after the wait. */
+bool   snes_host_frame_delay_plan(SnesHostFrameDelay *d, const SnesHostVblankEstimator *e,
+                                  double now, double *start_at);
+/* After the frame's present. `started_at`: the planned start if the caller
+ * waited for it (a late wake-up is then counted as work), else when the frame
+ * really started. `swap_at`: the buffer swap was called, rendering done.
+ * `returned_at`: it returned. `periods`: guest periods the frame spanned.
+ * Feeds the estimator. */
+void   snes_host_frame_delay_presented(SnesHostFrameDelay *d, SnesHostVblankEstimator *e,
+                                       double started_at, double swap_at,
+                                       double returned_at, double periods);
+
 #ifdef __cplusplus
 }
 #endif

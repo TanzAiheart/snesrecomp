@@ -75,6 +75,102 @@ This is the "sync to exact content framerate" option found in emulators.
   timed for the refresh they are seen on: see
   [SMOOTH_MOTION.md](SMOOTH_MOTION.md).
 
+## Automatic frame delay (less input lag with vsync)
+
+With vsync pacing the game, a present returns at a vblank and the next frame
+starts at once: it reads its input, runs, draws, and then waits most of a
+refresh to be shown. The input on screen is always about one refresh old,
+however fast the machine is.
+
+`[General] AutoFrameDelay = 1` (default 0) moves that wait in front of the
+input. The host waits until
+
+    next vblank - (longest of the last 64 frames + 1.5 ms)
+
+then reads input, runs the frame and presents it for the same vblank.
+`SNESRECOMP_AUTO_FRAME_DELAY=0|1` overrides the setting for one run. It is
+not `DisableFrameDelay`, which turns pacing off. Only the time at which input
+is read changes. The guest runs the same frames.
+
+**Rules** (`SnesHostFrameDelay` in `host_clock.h`):
+
+- A slow frame shortens the delay before the next frame starts. The delay
+  comes back by 0.05 ms per frame, about 3 ms a second.
+- A second miss within a minute, or a miss that the CPU time does not explain
+  (the GPU or the compositor needed longer), also keeps the delay short for
+  10 s. That hold doubles, up to 240 s, while a miss follows the end of each
+  hold within a minute. A game with a regular heavy frame therefore settles on a delay
+  that fits it. A sudden frame slower than anything recent can still miss one
+  vblank that it would have made without the delay. That is the price of the
+  feature.
+- The vblank time comes from the returns of blocking presents
+  (`SnesHostVblankEstimator`). There is no delay until 16 presents in a row
+  have waited and fit the display's reported rate within 0.5%. If presents
+  stop waiting, the delay is dropped after 8 of them and tried again later.
+- While the delay is in force, `glFinish` runs before and after each OpenGL
+  swap. The first tells the host how long the GPU needed. The second keeps
+  the driver from queuing frames. SDL's other renderers do not report GPU
+  time, so they use a 3 ms margin and wait for the Windows compositor.
+
+**When it is not used.** The log says which of these applies
+(`auto frame delay: not in force: ...`): Turbo, `--unpaced`,
+`DisableFrameDelay`, capture, netplay, a playing replay, a scripted run,
+dummy or offscreen video, the software renderer, vsync off, a game with its
+own presentation rate, and any display outside 0.4% of the game's rate.
+
+| Display | What happens |
+| --- | --- |
+| 60 or 59.94 Hz, vsync on or `FramePacing = lock` | The delay applies. |
+| 75, 120, 144, 165, 240 Hz | No delay. In `auto` the host's timer paces these with vsync off, so input is already read after the wait. `lock` at 120 Hz and up does leave a wait after the input; the delay does not cover it. |
+| VRR (G-Sync, FreeSync) above 60 Hz | No delay, for the same reason: the frame is shown when it is presented. |
+| VRR with the desktop at 60 Hz | Treated as a fixed 60 Hz display. `FramePacing = vrr` turns the delay off. |
+
+### Simulated results
+
+These are simulations, not measurements of a display. The first table is
+`tests/host/host_clock_test.c`: a simulated clock and vblank, 120 s per case
+after 10 s to settle,
+a frame timer that wakes up to 0.5 ms late, swaps that return 0.1 to 0.3 ms
+after the vblank, and no driver queue in either column. "Work" is the CPU
+time from reading input to the swap. Times are from reading input to the
+vblank that shows the frame.
+
+| Case (simulated) | Off, mean / p95 | On, mean / p95 | Vblanks missed, off / on |
+| --- | --- | --- | --- |
+| 2–3 ms work, 60.000 Hz | 16.4 / 16.6 ms | 4.4 / 4.7 ms | 0 / 0 |
+| 2–3 ms work, 59.94 Hz | 16.5 / 16.6 ms | 4.4 / 4.7 ms | 0 / 0 |
+| 5–7 ms work | 16.4 / 16.6 ms | 8.4 / 8.7 ms | 0 / 0 |
+| 12–14 ms work | 16.4 / 16.6 ms | 15.4 / 15.7 ms | 0 / 0 |
+| 3–4 ms work, refresh drifting ±0.1% | 16.4 / 16.6 ms | 5.4 / 5.7 ms | 0 / 0 |
+| 3–4 ms work, one 12 ms frame every 5 s | 16.5 / 16.6 ms | 12.8 / 13.6 ms | 0 / 3 |
+| 3–4 ms work, one 25 ms frame every 5 s | 16.5 / 16.6 ms | 9.8 / 10.0 ms | 23 / 23 |
+| 3–4 ms work, plus 6 ms of GPU time the host cannot see | 16.4 / 16.6 ms | 14.6 / 15.0 ms | 0 / 3 |
+| 3–4 ms work, 2% lag frames | 12.3 / 16.5 ms | 5.4 / 5.7 ms | 2 / 0 |
+
+The second is a real game and the real host loop, waiting on a simulated
+60 Hz vblank (`SNESRECOMP_FRAME_DELAY_SIM_HZ=60`, dummy video, a 2,645-frame
+script). Two pairs of runs, off and on side by side, on a machine busy
+compiling other things: the mean time from reading input to the present's
+return fell from 15.1 to 10.0 ms and from 16.1 to 12.1 ms. Off missed 4
+vblanks in both runs; on missed 5 and 4. The per-frame WRAM and CPU register
+trace was identical unpaced, with the delay off, and with it on.
+
+`SNESRECOMP_FRAME_DELAY_SIM_HZ=<hz>` makes every paced present wait for the
+next tick of a clock at that rate, and lets the delay run in a scripted or
+unseen run. It is a test aid: do not set it for play. At exit the log has the
+delay's totals (`auto frame delay: ...`).
+
+**Still to check on a real display, by a person:**
+
+1. A 60 Hz display, `VSync = 1`, `AutoFrameDelay = 1`. The log should say
+   `auto frame delay: on`, and at exit `delayed_frames` should be close to
+   the frame count, with few `missed_vblanks` and `given_up=0`.
+2. Scrolling must stay as even as with the setting off, with no tearing.
+   Repeat in fullscreen, in a window, and with a heavy shader.
+3. The lag itself: film the controller and the screen at 240 fps or more, or
+   use a photodiode tester, with the setting off and on.
+4. The same with `Renderer = direct3d11`, whose GPU time the host cannot see.
+
 ## Half speed on a 60 Hz display
 
 On a display within 1.5 Hz of the game's rate the saved VSync choice is kept

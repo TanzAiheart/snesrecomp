@@ -159,6 +159,11 @@ typedef struct Config {
    * thread (SDL3 desktop builds). SNESRECOMP_CONTROLLER_THREAD overrides.
    * pad_poller.h. */
   bool controller_thread;
+  /* [General] AutoFrameDelay (default 0): with vsync on a display at about the
+   * game's rate, wait before reading input instead of after drawing, so input
+   * reaches the screen sooner. Host timing only; not DisableFrameDelay, which
+   * turns pacing off. SNESRECOMP_AUTO_FRAME_DELAY overrides. host_clock.h. */
+  bool auto_frame_delay;
 
   // Boot straight to the game, skipping the GUI launcher, on subsequent runs.
   // Set from the launcher's dashboard checkbox. Force the launcher back with the

@@ -727,14 +727,8 @@ static bool WaitUntilNative(double deadline) { (void)deadline; return false; }
 static void CloseDeadlineTimer(void) {}
 #endif
 
-static void WaitUntil(double deadline) {
-  HostProfileToken profile_start = ProfileStart();
-  if (HostObservationEnabled()) HostObserve(SNES_HOST_EVENT,kProfileWait,
-      profile_start.wall,0,-1,deadline-profile_start.wall,"pacing request");
-  if (WaitUntilNative(deadline)) {
-    ProfileEnd(kProfileWait, profile_start);
-    return;
-  }
+static void SleepUntil(double deadline) {
+  if (WaitUntilNative(deadline)) return;
   /* Short deadline wait: a fixed 1ms sleep on every presentation-only
    * iteration unnecessarily overshoots near deadlines. */
   double now = MonotonicSeconds();
@@ -746,6 +740,12 @@ static void WaitUntil(double deadline) {
       SDL_Delay(0);
     now = MonotonicSeconds();
   }
+}
+static void WaitUntil(double deadline) {
+  HostProfileToken profile_start = ProfileStart();
+  if (HostObservationEnabled()) HostObserve(SNES_HOST_EVENT,kProfileWait,
+      profile_start.wall,0,-1,deadline-profile_start.wall,"pacing request");
+  SleepUntil(deadline);
   ProfileEnd(kProfileWait, profile_start);
 }
 /* FramePacing = vrr: sleep to a millisecond before the deadline, then spin.
@@ -872,12 +872,133 @@ static double g_vsync_last_scanout;  /* predicted scanout of the last present, 0
  * kept in the per-present timing record. */
 static double g_present_scanout;
 
-/* glFinish after each swap while a refresh lock or vsync-aligned
- * presentation is in force: the swap then returns at the flip, which is the
- * vblank both of them measure. */
+/* ── Automatic frame delay ([General] AutoFrameDelay; host_clock.h) ──
+ * The rules live in host_clock.c. Here: when it may run at all, the times it
+ * is fed, and what it did, for the log. */
+static int VSyncInterval(void);
+static bool g_scripted_run;    /* --script, --input-script or an exit frame */
+static SnesHostFrameDelay g_frame_delay;
+static SnesHostVblankEstimator g_frame_delay_vblank;
+static double g_swap_at;       /* the last buffer swap was called, 0 unknown */
+static struct { double sum, maximum; uint64_t frames; } g_input_latency;
+static void NoteSwapStarted(void) { g_swap_at = MonotonicSeconds(); }
+
+static bool FrameDelayWanted(void) {
+  static int env = -2;
+  if (env == -2) {
+    /* SNESRECOMP_AUTO_FRAME_DELAY=0|1: overrides [General] AutoFrameDelay for one run
+     * (docs/FRAME_PACING.md). */
+    env = SnesHostEnvSwitch(HostGetenv("AUTO_FRAME_DELAY"));
+  }
+  return env >= 0 ? env != 0 : g_config.auto_frame_delay;
+}
+
+/* The simulated display's rate, 0 for none (the normal case). */
+static double FrameDelaySimulatedHz(void) {
+  static double hz = -1;
+  if (hz < 0) {
+    /* SNESRECOMP_FRAME_DELAY_SIM_HZ=<hz>: measurement only. Every paced present waits for
+     * the next tick of a clock at this rate, as a vsync'd one waits for its vblank, so the
+     * frame delay and its latency can be tested without a window (docs/FRAME_PACING.md). */
+    const char *v = HostGetenv("FRAME_DELAY_SIM_HZ");
+    hz = v ? atof(v) : 0;
+    if (!(hz >= 20 && hz <= 1000)) hz = 0;
+  }
+  return hz;
+}
+
+/* NULL when the delay may be used now, else why not. The main loop also
+ * requires paced_realtime (no turbo, --unpaced, DisableFrameDelay, capture). */
+static const char *FrameDelayRefusal(void) {
+  const double simulated = FrameDelaySimulatedHz();
+  if (g_turbo || g_unpaced || g_config.disable_frame_delay) return "turbo or an unpaced run";
+  if (g_netplay_session) return "netplay";
+  if (PresentationDecoupled()) return "the game has its own presentation rate";
+  if (g_game->replay_session && SnesReplaySessionPlaying()) return "a replay is playing";
+  if (!snes_host_frame_delay_rate_ok(simulated > 0 ? simulated : DisplayRefreshPrecise(),
+                                     g_simulation_hz))
+    return "the display does not run at the game's rate";
+  if (simulated > 0) return NULL;
+  if (g_scripted_run || g_present_unseen) return "a scripted or unseen run";
+  if (FramePacingMode() == kSnesFramePacing_Vrr) return "FramePacing = vrr";
+  if (g_config.output_method == kOutputMethod_SDLSoftware) return "the software renderer";
+  if (VSyncInterval() == 0) return "vsync is off";
+  return NULL;
+}
+static bool FrameDelayAllowed(void) { return FrameDelayWanted() && !FrameDelayRefusal(); }
+
+/* Say once per change whether a delay that was asked for can work here. */
+static void ReportFrameDelay(void) {
+  static const char *reported = "";
+  if (!FrameDelayWanted()) return;
+  const char *why = FrameDelayRefusal();
+  if (why == reported) return;
+  reported = why;
+  if (why) host_report_breadcrumb("auto frame delay: not in force: %s", why);
+  else host_report_breadcrumb("auto frame delay: on");
+}
+
+/* OpenGL reports GPU time through the finish before the swap. The SDL
+ * renderers do not, so they get twice the margin. */
+static void ResetFrameDelay(void) {
+  const double simulated = FrameDelaySimulatedHz();
+  const double refresh = simulated > 0 ? simulated : DisplayRefreshPrecise();
+  snes_host_frame_delay_reset(&g_frame_delay,
+      g_config.output_method == kOutputMethod_OpenGL || simulated > 0
+          ? 0 : 2 * SNES_HOST_FRAME_DELAY_MARGIN);
+  snes_host_vblank_reset(&g_frame_delay_vblank, refresh > 1 ? 1.0 / refresh : 0);
+}
+
+/* After a lockstep present: wait for the simulated vblank if there is one,
+ * tell the controller, and note how old the shown input is. */
+static void FrameDelayPresented(bool allowed, double started_at, double input_at, double periods) {
+  const double simulated = FrameDelaySimulatedHz();
+  double returned = MonotonicSeconds();
+  const double swap_at = g_swap_at > 0 && simulated <= 0 ? g_swap_at : returned;
+  if (simulated > 0) {
+    SleepUntil(ceil(returned * simulated + 1e-6) / simulated);
+    returned = MonotonicSeconds();
+  } else if (allowed && g_config.output_method != kOutputMethod_OpenGL) {
+    /* SDL's renderers queue the frame and come straight back: wait for the
+     * compositor, whose tick is then the vblank sample (see PresentAligned). */
+    const double target = g_frame_delay.target;
+    if (target > 0 ? returned < target - 0.5 * g_frame_delay.margin : returned - swap_at < 0.001)
+      if (WaitForCompositor()) returned = MonotonicSeconds();
+  }
+  if (allowed)
+    snes_host_frame_delay_presented(&g_frame_delay, &g_frame_delay_vblank, started_at,
+                                    swap_at, returned, periods);
+  const double latency = returned - input_at;
+  g_input_latency.sum += latency;
+  g_input_latency.maximum = fmax(g_input_latency.maximum, latency);
+  ++g_input_latency.frames;
+}
+
+static void ReportFrameDelayTotals(void) {
+  const SnesHostFrameDelay *d = &g_frame_delay;
+  if (!FrameDelayWanted() && FrameDelaySimulatedHz() <= 0) return;
+  host_report_breadcrumb("auto frame delay: %s; delayed_frames=%llu mean_delay_ms=%.3f "
+      "last_delay_ms=%.3f missed_vblanks=%llu given_up=%llu",
+      FrameDelayWanted() ? "on" : "off", (unsigned long long)d->frames,
+      d->frames ? d->delay_sum / (double)d->frames * 1000 : 0, d->delay * 1000,
+      (unsigned long long)d->missed, (unsigned long long)d->given_up);
+  if (g_input_latency.frames)
+    host_report_breadcrumb("auto frame delay: input read to present return, %s: "
+        "mean_ms=%.3f max_ms=%.3f frames=%llu",
+        FrameDelaySimulatedHz() > 0 ? "SIMULATED display" : "as the host sees it",
+        g_input_latency.sum / (double)g_input_latency.frames * 1000,
+        g_input_latency.maximum * 1000, (unsigned long long)g_input_latency.frames);
+}
+
+/* glFinish after each swap while a refresh lock, vsync-aligned presentation
+ * or the automatic frame delay is in force: the swap then returns at the
+ * flip, which is the vblank all of them measure. The delay also drains the
+ * GPU before the swap, to know how long the frame took. */
 static void ApplyPresentHardSync(void) {
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
-  snesrecomp_opengl_set_hard_sync(g_lock_refreshes != 0 || PresentationAligned());
+  const bool delay = FrameDelayAllowed();
+  snesrecomp_opengl_set_hard_sync(g_lock_refreshes != 0 || PresentationAligned() || delay);
+  snesrecomp_opengl_set_before_swap(delay ? NoteSwapStarted : NULL);
 #endif
 }
 
@@ -1113,6 +1234,7 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
         host_report_breadcrumb("frame pacing: vsync back on after %.0f s off", g_vsync_fallback.backoff);
     UpdateFramePacingLock(now);
     ApplyPresentHardSync();
+    ReportFrameDelay();
     {
         static int reported = -1;
         int aligned = PresentationAligned();
@@ -5910,7 +6032,10 @@ static void SdlRenderer_EndDraw(void) {
   ProfileEnd(SNES_HOST_BLIT,phase);
   if (HeadlessCapture_FrameWanted(g_present_frame))
     CaptureSdlFrame(g_present_frame);
-  phase=ProfileStart();SDL_RenderPresent(g_renderer);ProfileEnd(SNES_HOST_SWAP,phase);
+  phase=ProfileStart();
+  if (FrameDelayWanted()) NoteSwapStarted();
+  SDL_RenderPresent(g_renderer);
+  ProfileEnd(SNES_HOST_SWAP,phase);
 }
 
 /* SDL_Renderer re-activates its own context on every call, so only the
@@ -7819,6 +7944,7 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
     const char *video = SDL_GetCurrentVideoDriver();
     const bool unseen = video && (!strcmp(video, "dummy") || !strcmp(video, "offscreen"));
     const bool scripted = args.exit_at_frame >= 0 || args.input_script || script_file;
+    g_scripted_run = scripted;
     if (unseen && scripted && !capture_mode && !g_unpaced && !g_config.disable_frame_delay)
       fprintf(stderr, "[pacing] this headless scripted run is paced to real time. For "
                       "tests and gates pass --unpaced (or DisableFrameDelay = 1): same "
@@ -8266,7 +8392,12 @@ error_reading:;
   int review_refresh = 0;
   HostObserve(SNES_HOST_SESSION,0,MonotonicSeconds(),0,-1,-1,NULL);
   double observation_iteration=0, observation_cpu=-1;
+  bool delay_allowed = false;
+  double delay_planned = 0;   /* the start time the last pass waited for */
   while (running && !HeadlessCapture_Failed()) {
+    /* When this pass drains events: the age of the input its frame reads. */
+    const bool time_input = delay_allowed || FrameDelaySimulatedHz() > 0;
+    const double input_at = time_input ? MonotonicSeconds() : 0;
     if (HostObservationEnabled()) {
       double now=MonotonicSeconds(),cpu=ThreadCpuSeconds();
       if (observation_iteration) HostObserve(SNES_HOST_ITERATION,0,now,
@@ -8682,15 +8813,38 @@ error_reading:;
       }
       /* Another display or a mode change: a new period, a new phase. */
       snes_host_vblank_set_hint(&g_vblank, RefreshPeriodHint());
+      if (delay_allowed && FrameDelaySimulatedHz() <= 0)
+        snes_host_vblank_set_hint(&g_frame_delay_vblank, RefreshPeriodHint());
       next_display_check = video_now + 0.25;
     }
     if (g_reset_clock) {
       snes_host_clock_reset(&video_clock, video_now, PacingHz(), presentation_hz);
       g_reset_clock = false;
     }
+    /* Automatic frame delay: when it is in force the frame starts when its
+     * vblank needs it to, not when the timer says; events are drained again
+     * after the wait. */
+    bool delay_in_force = false;
+    if (FrameDelayWanted() || delay_allowed) {
+      const bool allowed = paced_realtime && FrameDelayAllowed();
+      if (allowed != delay_allowed) {
+        delay_allowed = allowed;
+        ResetFrameDelay();
+        ApplyPresentHardSync();
+        g_reset_clock = true;
+      }
+      double start_at = 0;
+      delay_in_force = allowed && snes_host_frame_delay_plan(
+          &g_frame_delay, &g_frame_delay_vblank, MonotonicSeconds(), &start_at);
+      if (delay_in_force && MonotonicSeconds() < start_at) {
+        delay_planned = start_at;
+        WaitUntil(start_at);
+        continue;
+      }
+    }
     SnesHostVsyncPlan vsync_plan = {0};
     if (paced_aligned) vsync_plan = PlanAlignedPresent();
-    if ((paced_realtime || paced_turbo) &&
+    if (!delay_in_force && (paced_realtime || paced_turbo) &&
         !snes_host_clock_simulation_due(&video_clock,
             paced_aligned ? vsync_plan.scanout : MonotonicSeconds())) {
       if (paced_aligned) {
@@ -9011,6 +9165,11 @@ error_reading:;
                                  RtlLastFramePeriods());
     } else if (paced_realtime && !stalled) {
       bool keep_debt = game->keep_pacing_debt && game->keep_pacing_debt();
+      if (keep_debt) snes_host_frame_delay_idle(&g_frame_delay);
+      /* Keep the timer on the delay's vblank grid, ready to take over. */
+      if (g_frame_delay.target > 0)
+        video_clock.next_simulation = g_frame_delay.target -
+            snes_host_vblank_period(&g_frame_delay_vblank);
       snes_host_clock_simulation_done_from_start(&video_clock, guest_start,
                                       MonotonicSeconds(), keep_debt,
                                       RtlLastFramePeriods());
@@ -9029,12 +9188,21 @@ error_reading:;
       double presented_at = MonotonicSeconds();
       g_present_alpha = paced_custom && presentation_hz != g_simulation_hz
           ? snes_host_clock_alpha(&video_clock, presented_at) : 1;
+      g_swap_at = 0;
       DrawPpuFrameWithPerf();
+      if (paced_realtime && !paced_custom && input_at > 0) {
+        /* A late wake-up is the timer's doing, so it counts as work. */
+        const bool waited = delay_planned > 0 && input_at - delay_planned < 0.005;
+        FrameDelayPresented(delay_allowed, waited ? fmin(delay_planned, input_at) : input_at,
+                            input_at, RtlLastFramePeriods());
+      }
+      delay_planned = 0;
       ++presentations;
       NotePresentTiming(presented_at, MonotonicSeconds(), false, false, false);
       snes_host_clock_presentation_done(&video_clock, presented_at);
       if (paced_realtime) NoteFramePacingPresent(MonotonicSeconds(), RtlLastFramePeriods());
     }
+    else if (delay_allowed) snes_host_frame_delay_idle(&g_frame_delay);
     if (review_refresh) { review_refresh = 0; g_paused = true; }
     if (run_frames && frameCtr >= run_frames) {
       running = false;
@@ -9188,6 +9356,7 @@ error_reading:;
           g_timings[i].count ? g_timings[i].total * 1000 / g_timings[i].count : 0,
           g_timings[i].maximum * 1000, g_timings[i].maximum_frame);
   }
+  ReportFrameDelayTotals();
   MotionReport(g_profile);
   SnesMotionShutdown();
 

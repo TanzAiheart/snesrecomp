@@ -952,6 +952,15 @@ else
     echo "  (skipped: no SDL headers)"
 fi
 
+echo "=== desktop pacing clock (refresh lock, vsync estimate, automatic frame delay) ==="
+# A simulated clock and display: no window, no real waiting.
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 -UNDEBUG \
+    -I "$ROOT/runner/src/desktop" \
+    "$ROOT/tests/host/host_clock_test.c" \
+    "$ROOT/runner/src/desktop/host_clock.c" \
+    -lm -o "$OUT/host_clock_test"
+"$OUT/host_clock_test"
+
 echo "=== config.ini round trip (launcher-editable settings) ==="
 # Needs SDL headers for the keycode names config.c resolves [KeyMap] through
 # (no window, no device). Skipped rather than failed where they are absent.

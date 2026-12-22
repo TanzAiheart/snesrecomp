@@ -216,6 +216,8 @@ int snesrecomp_opengl_swap_interval(void) {
  * runs more than one frame ahead of the display. */
 static bool g_hard_sync;
 void snesrecomp_opengl_set_hard_sync(int enabled) { g_hard_sync = enabled != 0; }
+static void (*g_before_swap)(void);
+void snesrecomp_opengl_set_before_swap(void (*before_swap)(void)) { g_before_swap = before_swap; }
 /* The shader path that is loaded (or that failed to load), so Reconfigure
  * reloads only when the setting actually changed. */
 static char g_shader_path[1024];
@@ -972,6 +974,10 @@ static void OpenGLRenderer_EndDraw(void) {
       g_screenshot_flash_start_time = -1.0;
   }
 
+  if (g_before_swap) {
+    glFinish();
+    g_before_swap();
+  }
   SDL_GL_SwapWindow(g_window);
   if (g_hard_sync) glFinish();
 }

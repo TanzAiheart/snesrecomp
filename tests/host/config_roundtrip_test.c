@@ -461,6 +461,9 @@ static void test_title_config_keys(void) {
   g_config.turbo_speed = 0;
   CHECK(ConfigSetKey(kPath, "General", "TurboSpeed", "4") == 1 && g_config.turbo_speed == 4,
         "TurboSpeed not live: %d", g_config.turbo_speed);
+  CHECK(!g_config.auto_frame_delay, "AutoFrameDelay is not off by default");
+  CHECK(ConfigSetKey(kPath, "General", "AutoFrameDelay", "1") == 1 && g_config.auto_frame_delay,
+        "AutoFrameDelay not live");
   CHECK(ConfigSetKey(kPath, "Graphics", "Fullscreen", "1") == 1 && g_config.fullscreen == 1,
         "Fullscreen not live");
   CHECK(ConfigGetKey(kPath, "Graphics", "Fullscreen", v, sizeof(v)) == 1 && !strcmp(v, "1"),
@@ -493,9 +496,11 @@ static void test_title_config_keys(void) {
   WriteConfigFile(kPath);
   s_title_level = 0;
   g_config.turbo_speed = 0;
+  g_config.auto_frame_delay = false;
   ParseConfigFile(kPath);
   CHECK(s_title_level == 9, "binding lost: %d", s_title_level);
   CHECK(g_config.turbo_speed == 4, "TurboSpeed lost: %d", g_config.turbo_speed);
+  CHECK(g_config.auto_frame_delay, "AutoFrameDelay lost");
   CHECK(ConfigGetKey(kPath, "MyTitle", "Flavour", v, sizeof(v)) == 1 && !strcmp(v, "lime"),
         "free key lost: %s", v);
   CHECK(ConfigGetKey(kPath, "MyTitle", "Jukebox", v, sizeof(v)) == 1 && !strcmp(v, "on"),
