@@ -956,6 +956,7 @@ echo "=== desktop pacing clock (refresh lock, vsync estimate, automatic frame de
 # A simulated clock and display: no window, no real waiting.
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 -UNDEBUG \
     -I "$ROOT/runner/src/desktop" \
+    -I "$ROOT/external/shared-cores/recomp-presentation-core/include" \
     "$ROOT/tests/host/host_clock_test.c" \
     "$ROOT/runner/src/desktop/host_clock.c" \
     -lm -o "$OUT/host_clock_test"

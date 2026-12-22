@@ -21,15 +21,22 @@ each game keeps its own release and validation status.
 porting guide, with no AI required. **[Choose a game](#games)** to play an
 existing port with your own ROM.
 
-**[Features and tools](#features-and-tools)** — what a port can turn on and
-what helps while porting, each with its guide.
+**[What this fork adds](#what-this-fork-adds)** — every feature and tool that is
+not in the official version, with its guide.
 
 Windows source builds use MinGW GCC/G++; MSVC is rejected at configure time.
 Titles use the engine's [shared build and packaging commands](docs/TITLE_BUILD.md).
 
-## Features and tools
+## What this fork adds
 
-**On** means a project created with the scaffolder gets it without
+This is [rages4calm's fork](https://github.com/rages4calm/snesrecomp) of
+[RetroPortingToolKit/snesrecomp](https://github.com/RetroPortingToolKit/snesrecomp).
+Everything below is in this fork and was not in the official main branch when
+this list was checked (2026-12-21, official commit `ef5c51ca`). This fork
+includes the official branch up to that commit. Some of these features are open
+as pull requests there. The rest of this page describes the shared project.
+
+**On** means a project created with this fork's scaffolder gets it without
 doing anything. **Opt-in** means the port or the player turns it on.
 
 ### Speed
@@ -37,7 +44,7 @@ doing anything. **Opt-in** means the port or the player turns it on.
 | Feature | Default | Guide |
 |---|---|---|
 | Wait loops are skipped to the next event instead of being spun through, including waits on the screen registers `$4210` and `$4212`; the result is the same as spinning | On | [Idle loops](docs/IDLE_POLL.md) |
-| Per-block timing and compiled resume, so code cut off at the end of a frame continues compiled. A whole suspended call chain resumes | On | [Building any ROM](docs/BUILD_ROM.md) |
+| Per-block timing and compiled resume, so code cut off at the end of a frame continues compiled. The official version has both as options; here new ports start with them, and a whole suspended call chain resumes | On | [Building any ROM](docs/BUILD_ROM.md) |
 | Per-instruction timing work is skipped where it can change nothing | On | [`timing_horizon.h`](runner/src/timing_horizon.h) |
 | Link-time optimization | On for optimized Clang + ld.lld builds | [Performance](docs/PERFORMANCE.md) |
 | Profile-guided optimization (`SNESRECOMP_PGO`) | Opt-in | [Performance](docs/PERFORMANCE.md) |

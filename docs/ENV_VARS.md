@@ -2343,7 +2343,7 @@ SNESRECOMP_WS_CENTER=1: check every wide line's middle 256 columns against the s
 - Values (inferred from the read): values `0`
 - Read as: `const char *on = getenv("SNESRECOMP_WS_CENTER");`
 - Read at: [runner/src/snes/ppu_center_check.inc:78](../runner/src/snes/ppu_center_check.inc#L78)
-- Mentioned in: [docs/WIDESCREEN_PATTERNS.md](../docs/WIDESCREEN_PATTERNS.md)
+- Mentioned in: [README.md](../README.md), [docs/WIDESCREEN_PATTERNS.md](../docs/WIDESCREEN_PATTERNS.md)
 
 ### `SNESRECOMP_WS_CENTER_LOG`
 
@@ -3889,7 +3889,7 @@ SNESREF_HEADLESS: non-0 runs without SDL video or live input, unpaced; scripted 
 
 For reproducible gameplay, set `SNESREF_INPUT_FILE` to a text file containing `start-frame:duration:hex-mask`, one event per line. The mask layout is `B,Y,Select,Start,Up,Down,Left,Right,A,X,L,R` from bit 0 through bit 11. Frame dumps are controlled by `SNESREF_FRAME_DUMP_DIR` and the optional `SNESREF_FRAME_DUMP_FROM`, `_TO`, and `_STEP` variables.
 
-- Description from: first doc mention, [README.md:464](../README.md#L464)
+- Description from: first doc mention, [README.md:468](../README.md#L468)
 - Read as: `{ const char* input = getenv("SNESREF_INPUT_FILE");`
 - Read at: [tools/snesref/frontend.cpp:1243](../tools/snesref/frontend.cpp#L1243)
 - Mentioned in: [README.md](../README.md)
