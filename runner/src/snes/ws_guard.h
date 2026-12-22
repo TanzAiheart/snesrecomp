@@ -20,8 +20,9 @@
  *    VRAM: an opened door, a lowered bridge. The guard remembers them by world
  *    cell and answers with them when they leave the screen, for as long as the
  *    provider still says what it said there (once the map itself changes, the
- *    map is believed). A run-time tile the player has not seen yet is not
- *    known to it; that still needs the title's own patch data.
+ *    map is believed). A run-time tile the player has not seen yet is known
+ *    only if the game drew it while its cell was in the margins and
+ *    offscreen_writes is on; otherwise it needs the title's own patch data.
  *
  * Presentation only: guest state is never read apart from VRAM and the PPU's
  * registers, and never written. */
@@ -33,11 +34,16 @@ typedef struct WsGuardConfig {
                         visible cells in disagreement */
   int keep_percent;  /* an accepted one is refused above this share */
   int start_frames;  /* frames in a row start_percent must hold (>= 1) */
+  bool offscreen_writes; /* also remember what the game draws into the map past
+                            the screen edges (a bridge that extends before the
+                            player has seen it); off by default. Needs a map
+                            512 pixels wide or more. */
 } WsGuardConfig;
 
 typedef struct WsGuardStats {
   uint64_t frames, accepted, refusals; /* refusals: accepted -> refused */
   uint64_t remembered;                 /* margin answers served from memory */
+  uint64_t offscreen;                  /* cells learnt from offscreen writes */
   int cells, misses;                   /* last check */
   int stored;                          /* cells in memory now */
 } WsGuardStats;
