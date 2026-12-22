@@ -85,6 +85,15 @@ void msu1_init(void);
  * When false, msu1_read returns 0 and msu1_write / msu1_mix are no-ops. */
 bool msu1_enabled(void);
 
+/* Whether the GUEST sees the chip at $2000-$2007 (default true). Pass false
+ * when only host code drives it through msu1_read / msu1_write, for a game
+ * with no MSU-1 driver of its own: guest reads then return open bus and guest
+ * writes go nowhere, as on the console without the chip, while the host's own
+ * calls and the audio keep working. Survives msu1_init. */
+void msu1_set_guest_port(bool connected);
+/* msu1_enabled(), and the guest's port is connected. */
+bool msu1_guest_port(void);
+
 /* Supply the loaded ROM's path so an "auto" base can be derived (strips
  * the directory-preserving extension: foo/game.sfc -> foo/game).
  * Ignored when an explicit base path was given to the env var, or on opt-out. Optional —

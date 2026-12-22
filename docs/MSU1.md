@@ -53,6 +53,16 @@ override a saved Off choice. Developer environment selections remain supported:
 The mod runtime clears `SNESRECOMP_MSU1` at commit only when it set it itself
 for a pack that has since been deselected; a value the user exported survives.
 
+## Packs driven by the host
+
+A port can play a pack from its own code (`msu1_write` in a mod hook) for a
+game that has no MSU-1 driver. Such a game may read `$2000-$2007` as open bus
+and get the chip's registers instead: Breath of Fire II decodes 40 bytes of
+one map differently that way. Call `msu1_set_guest_port(false)` once at start.
+The guest then sees open bus there and its writes are ignored, while the
+host's own calls, the mix and save states work as before. The default is on,
+for games patched with a driver.
+
 ## Save states
 
 A user save state (not rewind, rollback, netplay or replay blobs) carries an

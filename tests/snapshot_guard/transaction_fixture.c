@@ -16,6 +16,9 @@
 
 /* MSU-1 is off here: no trailer is written, and a file load notes its absence. */
 bool msu1_enabled(void) { return false; }
+bool msu1_guest_port(void) { return false; }
+uint8 *g_sram;
+int g_sram_size;
 
 static Snes machine;
 static Cpu cpu;

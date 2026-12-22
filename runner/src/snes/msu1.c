@@ -264,6 +264,10 @@ bool msu1_enabled(void) {
     return g.armed && g.have_base;
 }
 
+static bool s_guest_port = true;   /* a title's choice: not cleared by msu1_init */
+void msu1_set_guest_port(bool connected) { s_guest_port = connected; }
+bool msu1_guest_port(void) { return s_guest_port && msu1_enabled(); }
+
 /* ── audio track loading ─────────────────────────────────────────────── */
 
 static void msu_close_track(void) {

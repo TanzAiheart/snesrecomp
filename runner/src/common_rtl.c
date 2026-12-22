@@ -2369,7 +2369,7 @@ void WriteReg(uint16 reg, uint8 value) {
   }
   if (reg >= 0x2000 && reg < 0x2008) {
     if (s_guest_scope_active) return;
-    if (msu1_enabled()) msu1_write(reg, value);
+    if (msu1_guest_port()) msu1_write(reg, value);
     debug_server_on_reg_write(reg, value);
     return;
   }
@@ -2429,7 +2429,7 @@ uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
     return sa1_cpu_read(g_snes->cart->sa1, 0, reg, open_bus);
   }
   if (reg >= 0x2000 && reg < 0x2008) {
-    return !s_guest_scope_active && msu1_enabled() ? msu1_read(reg) : open_bus;
+    return !s_guest_scope_active && msu1_guest_port() ? msu1_read(reg) : open_bus;
   }
   /* The beam at the instruction's start, where the interpreter leaves it
    * (it syncs after every opcode): the H/V latch, PPU reads during rendering
