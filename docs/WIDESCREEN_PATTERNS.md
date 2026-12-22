@@ -466,6 +466,25 @@ presentation plus spawn/cull bounds.
 before and after the work and diff them. Use the PPU frame-diff tooling; disable
 widescreen and any sprite-limit removal for the comparison.
 
+**With widescreen ON, the middle must still be the 4:3 picture.** Two runs cannot be
+compared once a port widens its object windows, so the engine compares one machine
+state with itself: with `SNESRECOMP_WS_CENTER=1` every wide line is drawn again at
+4:3 and the 256 native columns are compared, also in a slid view (P2d). It names the
+layers that differ and keeps those a setting is meant to move (status bar bands,
+opened windows) apart from the wrong ones. Over many save states:
+
+    python tools/ws_center_check.py --exe port.exe --rom game.sfc \
+        --script walk.txt --env MYPORT_WS=1 states/*.sav
+
+It exits 1 when a layer is wrong. `--allow BG3` accepts a wanted difference. It
+checks the PPU's own lines: not what a port paints over the finished frame, and not
+lines drawn apart from it (smooth motion, a zoomed-out view). A frame takes about
+three times as long to draw while it is on.
+
+**The top row.** `snes_beam_frame_driver_draw_ppu_frame_observed` calls the port after
+each line is drawn. A port that decides to widen on line 1 has to draw that line once
+more (`ppu_renderRasterLine`), or the first row keeps black sides.
+
 ---
 
 ## Order of work

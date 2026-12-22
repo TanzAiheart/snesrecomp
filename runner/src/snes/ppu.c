@@ -272,10 +272,13 @@ void ppu_rb_residue_set(Ppu *ppu, const PpuRollbackResidue *in) {
 // never affects guest state. Unset/0xff = all layers (normal).
 uint8_t g_snes_ppu_dbg_layer_mask = 0xff;
 
+#include "ppu_center_check.inc"
+
 void PpuBeginDrawing(Ppu *ppu, uint8_t *pixels, size_t pitch, uint32_t render_flags) {
   static bool mask_init;
   if (!mask_init) {
     mask_init = true;
+    CenterInitFromEnv();
     const char *m = getenv("SNESRECOMP_LAYER_MASK");
     if (m && *m)
       g_snes_ppu_dbg_layer_mask = (uint8_t)strtoul(m, NULL, 0);
@@ -1098,6 +1101,9 @@ static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
     PpuDrawFineFixedLine(ppu, line, live);
   else
     PpuDrawLinePixels(ppu, line, live);
+  if (s_center.on && !s_detached_line_depth && !s_guest_scope &&
+      (ppu->extraLeftCur | ppu->extraRightCur))
+    CenterCheckLine(ppu, line);
   if (ppu->hdFrame && !s_detached_line_depth)
     SnesHdFrameCaptureLine(ppu->hdFrame, (unsigned)line - 1, ppu,
                             (unsigned)line, 0, false);

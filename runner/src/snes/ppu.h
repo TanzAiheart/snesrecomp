@@ -650,6 +650,31 @@ void PpuDrawDetachedLine(Ppu *ppu, int line);
 void PpuSetDetachedWsShadow(bool on);
 bool PpuDetachedWsShadow(void);
 
+/* Centre check (docs/WIDESCREEN_PATTERNS.md, P16): does widescreen leave the
+ * game's own picture alone? While it is on, every line drawn with live side
+ * margins is drawn again from a private copy of the PPU, at the same moment,
+ * with all widescreen settings and the WS shadow off, and the 256 native
+ * columns are compared. One machine state, so a port that widens its object
+ * windows can use it. The native columns are found through the frame origin, so
+ * a slid view (PpuSetWidescreenViewAnchor) compares like any other.
+ *
+ * Where they differ, each layer is drawn alone both ways to name the ones at
+ * fault. A layer that a setting on that line is meant to move (HUD split,
+ * anchor, elastic and stretch bands, HUD sprites, scaled or opened windows)
+ * counts as moved, any other as wrong. Index 0..3 BG1..BG4, 4 OBJ, 5 "mix": no
+ * single layer differs (colour maths, or a line enhancer).
+ *
+ * It judges the PPU's own lines: not what a host paints over the finished
+ * frame, and not detached lines (smooth motion, a zoomed-out view). It changes
+ * no pixel. SNESRECOMP_WS_CENTER=1 turns it on and prints a summary at exit;
+ * tools/ws_center_check.py runs that over save states. */
+typedef struct PpuCenterCheckStats {
+  uint64_t lines, differ;      /* wide lines checked; those that differ */
+  uint64_t wrongFrames[6], movedFrames[6];
+} PpuCenterCheckStats;
+void PpuCenterCheckEnable(bool on); /* also clears the counts */
+void PpuGetCenterCheckStats(PpuCenterCheckStats *out);
+
 /* Host-only observer of the live picture: called with the live machine's Ppu
  * just before each visible line (1..240) of its picture is drawn with pixels,
  * on the replay path (ppu_renderRasterLine) and the line-owned one
