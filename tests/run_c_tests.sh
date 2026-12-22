@@ -257,6 +257,15 @@ echo "=== PPU mosaic source grid at clipped window edges ==="
     -lm -o "$OUT/ppu_mosaic_window_test"
 "$OUT/ppu_mosaic_window_test"
 
+echo "=== PPU vertical mosaic counter (both renderers, copied registers) ==="
+"$CC" -std=c11 -Wall -Wextra -O1 -DSNESRECOMP_REVERSE_DEBUG=0 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/ppu/ppu_mosaic_vertical_test.c" \
+    "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu_legacy.c" \
+    "$ROOT/runner/src/execution_mode.c" \
+    -lm -o "$OUT/ppu_mosaic_vertical_test"
+"$OUT/ppu_mosaic_vertical_test"
+
 echo "=== PPU sprite priority against BG1/BG2 in modes 1-3 ==="
 "$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_obj_priority_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" "$ROOT/runner/src/execution_mode.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_obj_priority_test"
 "$OUT/ppu_obj_priority_test"
@@ -522,6 +531,24 @@ echo "=== interpreter and bridge ==="
     "$ROOT/runner/src/snes/cx4.c" \
     -lm -o "$OUT/bridge_test"
 "$OUT/bridge_test"
+# Frameless entry (build option SNESRECOMP_AOT_FRAMELESS): one resumable variant, on and off.
+for frameless in 1 0; do
+"$CC" -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 \
+    -D_POSIX_C_SOURCE=200809L -DSNESRECOMP_TIER2_TEST=1 -DBRIDGE_TEST_FRAMELESS=1 \
+    -DSNESRECOMP_AOT_FRAMELESS=$frameless \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/interp816/bridge_test.c" \
+    "$ROOT/runner/src/snes/interp816.c" \
+    -I "$ROOT/external/shared-cores/recomp-mod-core/include" \
+    "$ROOT/external/shared-cores/recomp-mod-core/src/rmod_sha256.c" \
+    "$ROOT/external/shared-cores/recomp-mod-core/src/rmod_crc32.c" \
+    "$OUT/mod_core_runtime.o" $MOD_CXX_LIB \
+    "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
+    "$ROOT/runner/src/snes/interp_bridge.c" \
+    "$ROOT/runner/src/snes/cx4.c" \
+    -lm -o "$OUT/bridge_test_frameless_$frameless"
+"$OUT/bridge_test_frameless_$frameless" --frameless
+done
 
 echo "=== DSP-1 bus/core shell ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
@@ -717,6 +744,7 @@ echo "=== unmapped cartridge reads return open bus ==="
     -ffunction-sections -fdata-sections \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" -I "$ROOT/tests/cart" \
     "$ROOT/tests/cart/cart_unmapped_read_test.c" \
+    "$ROOT/runner/src/snes/snes_other.c" \
     "$ROOT/runner/src/cpu_state.c" \
     "$ROOT/runner/src/snes/cart.c" \
     $GC_SECTIONS_LINKER -o "$OUT/cart_unmapped_read_test"
@@ -968,6 +996,19 @@ echo "=== frame-time panel numbers ==="
     "$ROOT/tests/host/frame_times_test.c" \
     -lm -o "$OUT/frame_times_test"
 "$OUT/frame_times_test"
+
+echo "=== save-state panel: every slot, by pad and by keyboard ==="
+if [ -n "$KB_SDL_LIBS" ]; then
+    "$CC" -std=c11 -Wall -Wextra -O1 -DSDL_MAIN_HANDLED $KB_SDL_DEF $KB_SDL_CFLAGS \
+        -I "$ROOT/runner/src" -I "$ROOT/recompiler/runtime" \
+        "$ROOT/tests/host/savestate_menu_test.c" \
+        "$ROOT/runner/src/snes_savestate_menu.c" \
+        "$ROOT/runner/src/snes_overlay_draw.c" \
+        $KB_SDL_LIBS -o "$OUT/savestate_menu_test"
+    ( cd "$OUT" && ./savestate_menu_test )
+else
+    echo "  (skipped: no SDL headers)"
+fi
 
 echo "=== config.ini round trip (launcher-editable settings) ==="
 # Needs SDL headers for the keycode names config.c resolves [KeyMap] through

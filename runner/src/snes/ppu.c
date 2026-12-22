@@ -227,6 +227,7 @@ void PpuResetWidescreenOamHistory(Ppu *ppu) {
   F(vramPointer) F(vramReadBuffer) F(vramIncrementOnHigh) F(vramRemapMode) \
   F(vramIncrement) F(cgramPointer) F(cgramSecondWrite) F(cgramBuffer) \
   F(scrollPrev) F(scrollPrev2) F(m7prev) F(mosaicStartLine) \
+  F(mosaicVcounter) F(mosaicVoffset) \
   F(m7startX) F(m7startY) F(hCount) F(vCount) F(hCountSecond) \
   F(vCountSecond) F(countersLatched) F(timeOver) F(rangeOver) F(evenFrame) \
   F(frameOverscan) F(frameInterlace) F(ppu1Mdr) F(ppu2Mdr)
@@ -1017,6 +1018,8 @@ static void PpuUpdateMosaicTable(Ppu *ppu) {
 
 static void PpuPrepareMosaic(Ppu *ppu) {
   PpuUpdateMosaicTable(ppu);
+  ppu->mosaicVcounter = 0;
+  ppu->mosaicVoffset = 0;
   ppu->mosaicStartLine = 1;
 }
 
@@ -1064,9 +1067,36 @@ void PpuSetPictureLinePalette(PpuPictureLinePalette *hook, void *context) {
   s_line_palette_context = hook ? context : NULL;
 }
 
+/* Vertical mosaic follows the hardware counter (ares sfc/ppu/mosaic.cpp):
+ * it starts on line 1 and reloads with the CURRENT $2106 size when it runs
+ * out, instead of re-deriving the source row from the scanline number.
+ * Re-deriving from y (the old mosaicModulo[y] for rows) made a mid-field
+ * size change by HDMA shift rows that were already inside a block, which
+ * tore the picture during Star Ocean's battle transition. The horizontal
+ * table keeps its per-line rebuild when the size changes.
+ * Called once per visible line from PpuDrawVisibleLine, which every line
+ * producer (live, beam replay, captured and detached) funnels through. */
+static void PpuAdvanceMosaic(Ppu *ppu, int line) {
+  const int size = PPU_mosaicSize(ppu);
+  if (!(ppu->mosaic & 0x0f)) {
+    /* Enabling reloads the counter, so its value while off is never seen.
+     * Clearing it makes a copied register file (raster image, a title's own
+     * Ppu) that turns mosaic on without ppu_write start a fresh block too. */
+    ppu->mosaicVcounter = 0;
+    ppu->mosaicVoffset = 0;
+    return;
+  }
+  if (line == 1 || !ppu->mosaicVcounter)
+    ppu->mosaicVcounter = size + 1;
+  if (!--ppu->mosaicVcounter)
+    ppu->mosaicVcounter = size;
+  ppu->mosaicVoffset = size - ppu->mosaicVcounter;
+}
+
 static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
   /* Frame-model and detached callers can start directly on a visible line. */
   PpuUpdateMosaicTable(ppu);
+  PpuAdvanceMosaic(ppu, line);
   // Cache the brightness computation.
   if (s_detached_line_depth && ppu->fineBrightness) {
     PpuFineBrightnessTable(ppu);
@@ -1847,7 +1877,7 @@ static void PpuDrawBackgroundBig(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y,
   IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer, y)
                                       : PpuWindows_Clear(&win, ppu, layer, y);
   PpuWindows_ClipWorld(&win, ppu, layer, (int)y);
-  const int sy = (int)(mosaic ? ppu->mosaicModulo[y] : y) + ppu->vScroll[layer];
+  const int sy = (int)(mosaic ? (int)y - ppu->mosaicVoffset : y) + ppu->vScroll[layer];
   const int tileadr = PPU_bgTileAdr(ppu, layer);
   const int words = (bpp == 4) ? 16 : 8;          /* vram words per 8x8 char */
   const unsigned pal_shift = (bpp == 4) ? 6 : 8;
@@ -2291,7 +2321,7 @@ static void PpuDrawBackground_4bpp_mosaic(Ppu *ppu,
     return;  // layer is completely hidden
   PpuWindows win;
   IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer, y) : PpuWindows_Clear(&win, ppu, layer, y);
-  y = ppu->mosaicModulo[y] + ppu->vScroll[layer];
+  y = (uint)((int)y - ppu->mosaicVoffset) + ppu->vScroll[layer];
   int sc_offs = PPU_bgTilemapAdr(ppu, layer) + (((y >> 3) & 0x1f) << 5);
   if ((y & 0x100) && PPU_bgTilemapHigher(ppu, layer))
     sc_offs += PPU_bgTilemapWider(ppu, layer) ? 0x800 : 0x400;
@@ -2613,7 +2643,7 @@ static void PpuDrawBackground_2bpp_mosaic(Ppu *ppu, PpuPixelPrioBufs *dstbuf, in
     return;  // layer is completely hidden
   PpuWindows win;
   IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer, y) : PpuWindows_Clear(&win, ppu, layer, y);
-  y = ppu->mosaicModulo[y] + ppu->vScroll[layer];
+  y = (uint)((int)y - ppu->mosaicVoffset) + ppu->vScroll[layer];
   int sc_offs = PPU_bgTilemapAdr(ppu, layer) + (((y >> 3) & 0x1f) << 5);
   if ((y & 0x100) && PPU_bgTilemapHigher(ppu, layer))
     sc_offs += PPU_bgTilemapWider(ppu, layer) ? 0x800 : 0x400;
@@ -2689,7 +2719,7 @@ static void PpuDrawBackground_mode7(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y, 
   clippedV = (clippedV & 0x2000) ? (clippedV | ~1023) : (clippedV & 1023);
   uint8 mosaic_enabled = PPU_mosaicEnabled(ppu, 0);
   if (mosaic_enabled)
-    y = ppu->mosaicModulo[y];
+    y = (uint)((int)y - ppu->mosaicVoffset);
   uint32 ry = PPU_m7yFlip(ppu) ? 255 - y : y;
   uint32 m7startX = (ppu->m7matrix[0] * clippedH & ~63) + (ppu->m7matrix[1] * ry & ~63) +
     (ppu->m7matrix[1] * clippedV & ~63) + (xCenter << 8);
@@ -4236,28 +4266,60 @@ void ppu_rasterReset(void) {
   s_raster_memory = 0;
 }
 
+static bool raster_recording(uint16_t reg) {
+  return !s_guest_scope && s_raster_armed && !s_raster_rendering && g_ppu_wlog_src != kPpuWlogReplay &&
+         raster_reg_journaled(reg, s_raster_memory);
+}
+
 void ppu_rasterRecord(uint16_t reg, uint16_t line, uint8_t val) {
-  if(s_guest_scope)return;
   PpuRasterField *f;
-  if (!s_raster_armed || s_raster_rendering || !raster_reg_journaled(reg, s_raster_memory))
-    return;
-  if (g_ppu_wlog_src == kPpuWlogReplay)
+  if (!raster_recording(reg))
     return;
   f = &s_field[s_raster_cur];
   if (f->count >= PPU_RASTER_MAX) {
     f->dropped++;
     return;
   }
-  f->e[f->count].key = raster_key(line);
-  f->e[f->count].reg = reg;
-  f->e[f->count].val = val;
-  f->count++;
+  /* Beam order: the CPU may write at line 90 before the walk has run the HDMA
+   * of lines 80 to 89, and the replay stops at the first entry not yet due. */
+  uint16_t key = raster_key(line);
+  int at = f->count++;
+  /* Vblank after this field's lines: behind them, not ahead of line 1. */
+  if (!key && at > 0) key = f->e[at - 1].key;
+  for (; at > 0 && f->e[at - 1].key > key; at--) f->e[at] = f->e[at - 1];
+  f->e[at].key = key;
+  f->e[at].reg = reg;
+  f->e[at].val = val;
+}
+
+/* First master clock of a line's picture (dot 22). */
+#define PPU_PICTURE_START_CLOCK 88
+
+/* The line an access to journal register `reg` is filed under; it shows from the
+ * next line on. The exact beam at the access decides, not Snes::vPos: that is
+ * the last synchronization, behind by up to an instruction or a DMA's wait.
+ * An access before the picture of its line starts still reaches that line
+ * (an HBlank DMA that ends by turning the screen back on), so it counts to
+ * the line before. Past the last line while the walk has not cut the field
+ * yet, it is behind this field's picture and in the next one's baseline.
+ * Through vblank nothing is drawn and any line will do. HDMA runs inside the
+ * walk, which holds its line; the CPU's clock may already be past it. */
+static uint16_t raster_access_line(uint16_t reg) {
+  const uint16_t held = g_snes->vPos;
+  uint16_t h, v;
+  if (!raster_recording(reg) || g_ppu_wlog_src == kPpuWlogHdma || (held > 225 && held < 260) || !g_snes->ppuBeamState || !g_ppu_beam_hook ||
+      !g_ppu_beam_hook((uint16_t)(0x2100u | (reg & 0xffu)), &h, &v))
+    return held;
+  if (v >= 225 && held < 225) return 224;
+  if (v >= 1 && v <= 224 && h < PPU_PICTURE_START_CLOCK) return (uint16_t)(v - 1);
+  return v;
 }
 
 static void raster_note_read(Ppu *ppu, uint8_t adr, bool vram_busy) {
-  if (s_raster_memory && ppu == raster_machine_ppu() && adr >= 0x38 && adr <= 0x3b)
-    ppu_rasterRecord((uint16_t)(0xa100u | adr | (vram_busy ? RASTER_VRAM_BUSY : 0u)),
-                     g_snes->vPos, 0);
+  if (s_raster_memory && ppu == raster_machine_ppu() && adr >= 0x38 && adr <= 0x3b) {
+    const uint16_t reg = (uint16_t)(0xa100u | adr | (vram_busy ? RASTER_VRAM_BUSY : 0u));
+    ppu_rasterRecord(reg, raster_access_line(reg), 0);
+  }
 }
 
 static void raster_note_line0(Ppu *ppu) {
@@ -4521,9 +4583,10 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
    * raster journal must see; recording here rather than in one caller is
    * what makes that true. */
   const bool vram_busy = adr >= 0x16 && adr <= 0x19 && ppu_vramBusy(ppu, adr);
-  if (ppu == raster_machine_ppu())
-    ppu_rasterRecord((uint16_t)(0x2100u | adr | (vram_busy ? RASTER_VRAM_BUSY : 0u)),
-                     g_snes->vPos, val);
+  if (ppu == raster_machine_ppu()) {
+    const uint16_t reg = (uint16_t)(0x2100u | adr | (vram_busy ? RASTER_VRAM_BUSY : 0u));
+    ppu_rasterRecord(reg, raster_access_line(reg), val);
+  }
 //  if (adr != 24 && adr != 25)
 //    printf("ppu_write(%d, %d)\n", adr, val);
   switch(adr) {
@@ -4579,10 +4642,16 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
     case BGMODE & 0xff:
       ppu->bgmode = val;
       break;
-    case MOSAIC & 0xff:
+    case MOSAIC & 0xff: {
+      const bool was_enabled = (ppu->mosaic & 0x0f) != 0;
       ppu->mosaic = val;
       ppu->mosaicStartLine = 0;// ppu->snes->vPos;
+      /* ares io.cpp: the vertical counter reloads when mosaic becomes
+       * enabled, so the next drawn line starts a fresh block. */
+      if (!was_enabled && (val & 0x0f) != 0)
+        ppu->mosaicVcounter = PPU_mosaicSize(ppu) + 1;
       break;
+    }
     case BG1SC & 0xff:
     case BG2SC & 0xff:
     case BG3SC & 0xff:

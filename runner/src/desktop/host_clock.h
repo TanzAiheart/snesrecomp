@@ -63,6 +63,12 @@ void snes_host_clock_simulation_done_from_start(SnesHostClock *c,
  * bursts. (A reset makes the next frame due at once.) */
 void   snes_host_clock_set_simulation_hz(SnesHostClock *c, double simulation_hz);
 bool   snes_host_clock_presentation_due(const SnesHostClock *c, double now);
+/* A picture is due that belongs before the next simulated frame, even if that
+ * frame is due too. */
+bool   snes_host_clock_presentation_first(const SnesHostClock *c, double now);
+/* The display deadline of the picture drawn at `now`. Pass it to alpha: the
+ * display shows pictures evenly however unevenly their drawing starts. */
+double snes_host_clock_presentation_time(const SnesHostClock *c, double now);
 /* A new display rate starts a fresh presentation cadence at `now`. */
 void   snes_host_clock_set_presentation_hz(SnesHostClock *c, double now,
                                            double presentation_hz);

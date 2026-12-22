@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+#include "posix_env_compat.h"
 #include "../runner/src/common_rtl.c"
 
 /* The fork's timing horizon hears refresh-rule changes; not linked here. */

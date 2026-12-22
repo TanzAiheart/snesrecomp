@@ -213,6 +213,19 @@ PresentationStepBack (Ctrl+F7). These controls freeze pictures and do not
 rewind the simulation. They are unavailable during netplay and compile to
 no-ops in player builds. Save states and rewind are separate controls.
 
+Every title has the same state keys: F1-F4 load slots 1-4, Shift+F1-F4 save
+them, F7 opens the save-state panel and F8 opens rewind. Slots 5 and up have no
+hotkeys, on the keyboard or a pad; the panel loads and saves every slot. States in
+slots 14 to 20, saved with keys a player once added by hand, are listed too. F5, F6
+and F9-F12 have no default; leave F12 free, Steam takes its screenshots with it.
+Players can rebind these keys in the `[KeyMap]` section of `config.ini`.
+
+An older file is read like this: entries after the fourth on its `Load` and
+`Save` lines are ignored, with one log line. A panel or rewind key that an earlier
+version shipped (F11, F12, and the title's own `old_rewind_key`) becomes F7 or F8,
+once; the host then writes `KeyMapVersion = 2`, and any key set after that stays.
+Every other key in the file is the player's and stays.
+
 Declared `content_helpers` entries in `title.json` name a Python content extractor
 (`name`, `entry`, optional `exclude` and `notices` arrays). The shared build freezes
 it with the build environment's PyInstaller; the shared packager verifies its
@@ -258,3 +271,26 @@ declares `run_ahead_unsupported` or `frame_blend_unsupported`; the host hides
 those controls and applies the capability without overwriting saved choices.
 Foreign-controller trace storage follows `SNESRECOMP_DEBUG_RINGS` and is absent
 from release player builds.
+
+### Plain ExHiROM cartridges
+
+Use a linear image in cartridge order. For modes $25 and $35 the extended
+header and the reset vector are in the second ROM chip at file offsets
+$40FFC0 and $40FFFC, respectively, after removing any copier prefix.
+System banks $00–$3F and full banks $40–$7D select this chip. System
+banks $80–$BF and full banks $C0–$FF select the first chip. System
+banks expose ROM from $8000 and banks $7E–$7F remain WRAM.
+
+The mode byte identifies the ROM layout. Two boards with that layout
+decode different SRAM windows. When SRAM is populated, the default board
+maps $6000–$7FFF in banks $20–$3F and $A0–$BF. A title adapter for a
+verified SHVC-LJ3M-01 PCB can set the following field in its existing
+initialize callback, after cartridge loading and before reset.
+
+```c
+g_snes->cart->exhiromBoard = EXHIROM_BOARD_LJ3M_01;
+```
+
+This PCB decodes $6000–$7FFF in banks $80–$BF. Loading another cartridge
+restores the default. Cartridge types $00–$02 are covered by this plain
+mapper. Boards with a Sharp RTC need an additional peripheral.

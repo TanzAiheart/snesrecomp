@@ -219,6 +219,18 @@ def _live_operand(insn, ops: List[IROp]) -> List[IROp]:
     return [Read(seg=seg, width=first.width, out=first.out)] + list(ops[1:])
 
 
+def _fetch_latch(rom, insn) -> str:
+    # Fold the instruction fetch into its last byte. Data accesses that
+    # follow still update the latch through the normal bus helpers.
+    pc = (insn.addr + insn.length - 1) & 0xFFFF
+    offset = rom_offset(insn.addr >> 16, pc)
+    # When DMA is pending, the first opcode fetch is a distinct guest bus
+    # cycle. Its value reaches the MDR before DMA owns the bus. A later
+    # operand fetch replaces the DMA latch only for multi-byte instructions.
+    operands = "true" if insn.length > 1 else "false"
+    return f"cpu_aot_fetch(cpu, 0x{insn.addr & 0xffff:04X}u, 0x{rom[offset]:02X}u, {operands});"
+
+
 def _block_cycle_const(pairs) -> int:
     """Static (gen-time) 65816 CPU-cycle cost of a block's instructions.
 
@@ -1573,6 +1585,14 @@ def emit_function(rom: bytes, bank: int, start: int,
                 prefix=prefix,
             )
 
+        from v2.codegen import _is_invalid_lorom_call_target
+        if _is_invalid_lorom_call_target(target_pc24):
+            # Code the game copied to RAM: the interpreter runs it.
+            return _lle_tail_stmt(
+                target_pc24, src_pc24,
+                f"/* jump to ${target_pc24:06X}, outside the ROM -> "
+                "interpreter */", prefix=prefix)
+
         # Unresolvable cross-function jump.
         #
         # With the inline-cross-fn-blocks model (2026-05-02), the decoder
@@ -1582,7 +1602,6 @@ def emit_function(rom: bytes, bank: int, start: int,
         # labels above. Anything that reaches HERE is one of:
         #   - a cross-BANK jump (JML/long-JMP — the decoder doesn't decode
         #     other banks; out of scope for in-bank inlining),
-        #   - a target outside [0x8000, 0xFFFF] (data/header region),
         #   - a pathological cfg setup we couldn't import.
         #
         # We do NOT auto-promote the target into a separate C function:
@@ -1775,6 +1794,8 @@ def emit_function(rom: bytes, bank: int, start: int,
                         f"inlined into synthesized dispatch below */"
                     )
                 continue
+            if not region_paced:
+                lines.append(_fetch_latch(rom, di_insn))
             # Axis-2 step C dynamics: charge runtime-only modifiers (D.l != 0,
             # abs,X/Y and (dp),Y read page-cross) for this instruction before
             # its effect.
@@ -1932,65 +1953,59 @@ def emit_function(rom: bytes, bank: int, start: int,
                             src_pc24 = blk_pc24
                             tgt_str = (f"0x{target_pc24:06X}"
                                        if target_pc24 is not None else "0x000000")
+                            from v2.codegen import (
+                                register_call_demand,
+                                _is_invalid_lorom_call_target,
+                                get_name_for_pc,
+                                has_exact_variant)
                             if (target_pc24 is not None
+                                    and _is_invalid_lorom_call_target(target_pc24)
+                                    and get_name_for_pc(target_pc24) is None):
+                                # Code the game copied to RAM (or an operand
+                                # decoded from data, which never runs). There is
+                                # no body to compile: the interpreter runs it.
+                                tgt_bank = (target_pc24 >> 16) & 0xFF
+                                lines.append(
+                                    f"cpu->PB = 0x{tgt_bank:02X}; /* JML "
+                                    f"into bank ${tgt_bank:02X} */")
+                                lines.append(_lle_tail_stmt(
+                                    target_pc24, insn.addr,
+                                    f"/* JML to ${target_pc24:06X}, outside "
+                                    f"the ROM -> interpreter */"))
+                            elif (target_pc24 is not None
                                     and ((target_pc24 >> 16) & 0xFF) != bank):
                                 jml_m = getattr(insn, 'm_flag', key.m) & 1
                                 jml_x = getattr(insn, 'x_flag', key.x) & 1
-                                from v2.codegen import (
-                                    register_call_demand,
-                                    _is_invalid_lorom_call_target,
-                                    get_name_for_pc,
-                                    has_exact_variant)
-                                if (_is_invalid_lorom_call_target(target_pc24)
-                                        and get_name_for_pc(target_pc24)
-                                        is None):
-                                    # Cross-bank JML to a non-code address
-                                    # (beyond ROM extent or < $8000 RAM):
-                                    # the decoder followed a garbage operand
-                                    # past an RTS — data decoded as code.
-                                    # Don't auto-promote a function at a
-                                    # non-code target; emit a no-op return,
-                                    # mirroring _emit_call's skip for this
-                                    # exact class. (Would crash on real HW
-                                    # too — never reached in correct play.)
-                                    lines.append(
-                                        f"return RECOMP_RETURN_NORMAL; "
-                                        f"/* cross-bank JML to "
-                                        f"${target_pc24:06X} skipped — not a "
-                                        f"valid LoROM code address (decoder "
-                                        f"followed garbage operand past an "
-                                        f"RTS) */")
+                                register_call_demand(target_pc24,
+                                                     jml_m, jml_x)
+                                exact_aot = has_exact_variant(
+                                    target_pc24, jml_m, jml_x)
+                                sib_suffix = _variant_suffix(jml_m, jml_x)
+                                tgt_bank = (target_pc24 >> 16) & 0xFF
+                                tgt16 = target_pc24 & 0xFFFF
+                                synth_name = (
+                                    f"bank_{tgt_bank:02X}_{tgt16:04X}"
+                                )
+                                lines.append(
+                                    f"cpu->PB = 0x{tgt_bank:02X}; /* JML "
+                                    f"into bank ${tgt_bank:02X} */"
+                                )
+                                if exact_aot:
+                                    lines.append(_tail_call_stmt(
+                                        f"{synth_name}{sib_suffix}(cpu)",
+                                        f"/* tail-call cross-bank into "
+                                        f"{synth_name}{sib_suffix} at "
+                                        f"${target_pc24:06X} "
+                                        f"(auto-promoted via Call "
+                                        f"demand) */",
+                                        nlr_info,
+                                    ))
                                 else:
-                                    register_call_demand(target_pc24,
-                                                         jml_m, jml_x)
-                                    exact_aot = has_exact_variant(
-                                        target_pc24, jml_m, jml_x)
-                                    sib_suffix = _variant_suffix(jml_m, jml_x)
-                                    tgt_bank = (target_pc24 >> 16) & 0xFF
-                                    tgt16 = target_pc24 & 0xFFFF
-                                    synth_name = (
-                                        f"bank_{tgt_bank:02X}_{tgt16:04X}"
-                                    )
-                                    lines.append(
-                                        f"cpu->PB = 0x{tgt_bank:02X}; /* JML "
-                                        f"into bank ${tgt_bank:02X} */"
-                                    )
-                                    if exact_aot:
-                                        lines.append(_tail_call_stmt(
-                                            f"{synth_name}{sib_suffix}(cpu)",
-                                            f"/* tail-call cross-bank into "
-                                            f"{synth_name}{sib_suffix} at "
-                                            f"${target_pc24:06X} "
-                                            f"(auto-promoted via Call "
-                                            f"demand) */",
-                                            nlr_info,
-                                        ))
-                                    else:
-                                        lines.append(_lle_tail_stmt(
-                                            target_pc24, insn.addr,
-                                            f"/* cross-bank JML missing exact "
-                                            f"M{jml_m}X{jml_x} body -> "
-                                            f"authoritative LLE */"))
+                                    lines.append(_lle_tail_stmt(
+                                        target_pc24, insn.addr,
+                                        f"/* cross-bank JML missing exact "
+                                        f"M{jml_m}X{jml_x} body -> "
+                                        f"authoritative LLE */"))
                             else:
                                 # Account the hit, then abandon balanced —
                                 # the bare `return ..._goto_trap(...)` this
@@ -2417,7 +2432,13 @@ def emit_function(rom: bytes, bank: int, start: int,
             f'cpu, {_transfer_target_expr(fn_entry_pc, False)}, 0x{fn_entry_pc:06X}u, _entry_s, _hrv, false); }}')
     src.append(f'  uint32 _host_return_pc24 = 0xFFFFFFFFu;')
     if region_paced:
-        src.append('  if (cpu->emulation || (cpu->S >= 0x1FFBu && cpu->S < 0x6005u)) { RecompStackPop();')
+        # The prologue samples the paired return frame (_entry_s + 1 up to
+        # + _hrv) with plain, unpaced reads: fall back only when those bytes
+        # reach the I/O window. Every compiled instruction that touches the
+        # stack carries its own guard (region_pacing.mmio_guard), so a stack
+        # near $1FFF alone does not send the whole body to the interpreter.
+        src.append('  if (cpu->emulation || ((_hrv == 2 || _hrv == 3) && (uint16)(_entry_s + _hrv) >= 0x2000u && '
+                   '(uint16)(_entry_s + 1u) < 0x6000u)) { RecompStackPop();')
         if resume:
             # A resumed frame goes on at the instruction it stopped at, not at
             # the variant's entry, which it has already run past.
@@ -2547,6 +2568,7 @@ def emit_function(rom: bytes, bank: int, start: int,
         # code-region speed) into cpu->master_cycles, which paces the SPC700.
         _cyc_const = _block_cycle_const(block_per_insn_ir.get(key, []))
         _paced_plan = None
+        _io = None
         if region_paced:
             from v2.region_pacing import plan, mmio_guard
             _pairs = block_per_insn_ir.get(key, [])
@@ -2567,11 +2589,25 @@ def emit_function(rom: bytes, bank: int, start: int,
                 src.append('    ' + _prefix_line.replace('@FALLBACK@', _pointer_fallback))
             _guard = mmio_guard(_insn)
             if _guard:
+                from v2.region_pacing import io_fetch, mmio_guards
+                _wrap, _io_terms = mmio_guards(_insn)
+                _fetch = io_fetch(_insn, _paced_plan[1]) if _io_terms else None
+                if _fetch is not None:
+                    # A word whose high byte crosses $xx:FFFF keeps the
+                    # interpreter (the accessors form it inside the bank);
+                    # only the I/O window runs compiled, on the bridge's bus,
+                    # and only while a bridge owns this code (_begin says so).
+                    _io = f'_io_{_label_for(key)}'
+                    if _wrap:
+                        src.append(f'    if ({_wrap}) {{ {_pointer_fallback} }} /* word crosses a bank: LLE */')
+                    src.append(f'    const int {_io} = {_io_terms};')
+                    src.append(f'    if ({_io} && !interp_bridge_aot_io_begin(cpu, {_fetch}, {_insn.length}u)) {{ '
+                               f'{_pointer_fallback} }} /* I/O: timed as interpreted, else LLE */')
+            if _guard and _io is None:
                 src.append(f'    if ({_guard}) {{ RecompStackPop();')
                 src.append(f'      return interp_tier_dispatch_tail(cpu, {_transfer_target_expr(block_pc24, False)}, '
                            f'0x{block_pc24:06X}u, _entry_s, _hrv); }} /* MMIO remains authoritative LLE */')
-            _fetch_last = rom_offset(bank, (_insn.addr + _insn.length - 1) & 0xFFFF)
-            src.append(f'    cpu->open_bus = 0x{rom[_fetch_last]:02X}u; /* last opcode/operand fetch */')
+            src.append('    ' + _fetch_latch(rom, _insn))
             # Compiled from here on: reported as the interpreter reports each
             # instruction (the bridge's PC hook).
             src.append(f'    cpu_aot_insn_begin(cpu, 0x{block_pc24 & 0xFFFF:04X}u);')
@@ -2584,7 +2620,11 @@ def emit_function(rom: bytes, bank: int, start: int,
                 src.append(f'    cpu->master_cycles += {_cyc_const * _spd_const};')
             else:
                 src.append(f'    cpu->master_cycles += {_cyc_const} * {_spd_expr};')
+        _io_open = _paced_plan is not None and _io is not None
         for ln in (_paced_plan[1] if _paced_plan is not None else block_lines[key]):
+            if _io_open and ln.strip().startswith('goto '):
+                src.append(f'    if ({_io}) interp_bridge_aot_io_end(cpu);')
+                _io_open = False
             # Inject a stack-auditor pop before any return so the shadow
             # stack stays balanced. An LLE yield unwind is NOT a return: the
             # bounce site resumes the interpreter mid-routine with pushed
@@ -2597,6 +2637,8 @@ def emit_function(rom: bytes, bank: int, start: int,
                         else "RecompStackPop")
                 src.append(f"    {_pop}();")
             src.append(f"    {ln}")
+        if _io_open:
+            src.append(f'    if ({_io}) interp_bridge_aot_io_end(cpu);')
     # Defensive trailing return so a missing terminator doesn't fall off
     # the end of the function in the C compiler's view.
     src.append("  RecompStackPop();")
