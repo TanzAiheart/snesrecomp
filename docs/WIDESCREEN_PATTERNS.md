@@ -261,11 +261,18 @@ palette cycling, fades and flashes reach the sides too.
 1. When the picture is up and its colours are loaded, compare
    `WsPictureLayerKey` with the last one; extend again only when it changed.
 2. Register a `WsShadowSetWorldProvider` that answers side columns from
-   `WsPictureExtensionEntry` with `kWsShadowMarginOverride`.
+   `WsPictureExtensionEntry` with `kWsShadowOverride`, and pass
+   `nativeOverrides = true`. A screen shake moves the picture a few pixels, and
+   the tile across the native edge is then a side tile; with
+   `kWsShadowMarginOverride` it is read from VRAM and leaves an 8-pixel gap.
 3. Check `score[0]` (left) and `score[1]` (right). Keep the plain border on a
    side that scores badly; `PpuSetExtraSideSpace` takes each side separately.
-
-4. Optional: `WsPictureExtensionSave` writes the sides as a text file of tile
+4. Accept the picture on the main or the sub screen when testing whether it is
+   up: a spell can move it to the sub screen for colour maths.
+5. When an effect turns the picture off for a few frames (lightning, a flash),
+   keep the side space open with the layers clamped, so the backdrop colour
+   fills the sides instead of the border flickering in.
+6. Optional: `WsPictureExtensionSave` writes the sides as a text file of tile
    numbers, and `WsPictureExtensionTouchUp` lays an edited one back over the
    made sides. Fix the few bad pictures by hand and keep the rest automatic.
 
