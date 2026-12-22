@@ -97,6 +97,31 @@ void WsShadowSetWestKeep(int layer, int tiles);
  * pixel-identical to no-history at all. */
 void WsShadowSetEastKeep(int layer, int tiles);
 
+/* No wrapped VRAM in the margins of these layers, this frame
+ * (docs/WIDESCREEN_PATTERNS.md, P2g). needs: bit L = BG(L+1) shows a place, so
+ * its margins need a source. Leave out layers whose own tilemap is right past
+ * the edge (a repeating backdrop).
+ *
+ *  - A layer nobody registered a source for this frame stays inside the
+ *    native 256 columns (it is added to the PPU's layer clamp).
+ *  - It opens again once the source has been there for more than settleFrames
+ *    frames in a row, so a source that comes and goes gives one change and not
+ *    a flicker, as long as settleFrames is at least the gap between two
+ *    failures. Too small is worse than none: every failure then also shows
+ *    closed sides for settleFrames more frames. 30 (half a second) is a safe
+ *    start. A layer that never lacked its source opens at once.
+ *  - In an open layer, a margin tile that no source answers is left empty.
+ *
+ * Call once per drawn frame, after WsShadowFrame (or in its place, when the
+ * port has nothing to register) and after PpuSetWidescreenLayerClamp. Returns
+ * the layers it closed: with the main layer among them a port may prefer to
+ * close the sides altogether (PpuSetExtraSideSpace).
+ *
+ * Also closed, because WsShadow cannot serve them: BG3 and BG4, BG1 in mode 3,
+ * 8x8 tiles in mode 0, and a layer without an empty character to leave a tile
+ * empty with. */
+uint8_t WsShadowRequireSource(struct Ppu *ppu, uint8_t needs, int settleFrames);
+
 /* Always-on margin lookup accounting, split by side. Cumulative since process
  * start; never armed. Without this, "the gutter looks unchanged" cannot be
  * told apart from "history was never consulted" or "consulted and missed". */
@@ -113,6 +138,7 @@ typedef struct WsShadowMarginStat {
   uint64_t westFold, eastFold;
   uint64_t westBlank, eastBlank;
   uint64_t westRawFallback, eastRawFallback;
+  uint64_t westHidden, eastHidden; /* left empty by WsShadowRequireSource */
 } WsShadowMarginStat;
 void WsShadowGetMarginStats(int layer, WsShadowMarginStat *out);
 

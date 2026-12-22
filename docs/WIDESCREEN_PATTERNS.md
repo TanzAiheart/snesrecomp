@@ -267,6 +267,33 @@ is animation a step out of phase). Tiles at places not seen yet stayed at 6,201:
 the guard cannot know a bridge the player has never seen, so a port still needs
 the game's own patch data for those. Cost: about 0.1 ms a layer per drawn frame.
 
+### P2g. A margin shows a real source or nothing
+
+**Defect:** when a layer has no accepted source on some frame, or its source does
+not know a cell, the margin falls back to the tilemap in VRAM. Past the native edge
+that map holds the far side of itself: another room, or old tiles.
+
+**Fix:** name the layers that show a place, once per drawn frame, after
+`WsShadowFrame` and `PpuSetWidescreenLayerClamp`:
+
+    closed = WsShadowRequireSource(ppu, needs, 30);
+
+A named layer without a source stays inside the native 256 columns. A cell its
+source does not know is left empty. The return value is the closed layers; when the
+main layer is one of them a port may prefer to close the sides altogether.
+
+- Leave out a layer whose own map is right past the edge (a repeating backdrop).
+- The layer opens again after the source has lasted more than 30 frames in a row.
+  Make that number at least the gap between two failures. Measured on Breath of
+  Fire with the source taken away one frame in eight, over 304 frames: 75 changes
+  of the sides without the call, 75 with 2 frames (and three times as many closed
+  frames), one with 16.
+- BG3, BG4, BG1 in mode 3 and 8x8 tiles in mode 0 never ask `WsShadow` for a tile, so
+  naming one of those keeps it closed.
+
+No measurable cost. The debug server's `ws_shadow_stats` counts the cells left empty
+as `westHidden` and `eastHidden`.
+
 ### P3. Periodic layers fold; world-anchored layers use history
 
 **Defect:** treating a horizontally periodic layer (sky, repeating city glow) as

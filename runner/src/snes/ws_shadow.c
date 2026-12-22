@@ -80,6 +80,14 @@ typedef struct WsShadowLayer {
     uint8_t natCol;
     uint8_t period;
   } foldRow[32];
+  /* WsShadowRequireSource. fresh: registered for this frame. hiddenPlus1:
+   * the empty tile drawn where no source answers (0 = off, per frame).
+   * emptyChar: where that tile was found last. settle: frames the source
+   * must still last before the layer opens; survives WsShadowReset. */
+  bool fresh;
+  int hiddenPlus1;
+  int emptyChar;
+  int settle;
 } WsShadowLayer;
 
 static WsShadowLayer s_layers[kLayers];
@@ -301,6 +309,8 @@ void WsShadowReset(void) {
     layer->validCount = 0;
     layer->registered = false;
     layer->active = false;
+    layer->fresh = false;
+    layer->hiddenPlus1 = 0;
     layer->fold = false;
     layer->worldSet = false;
     layer->haveWorldAnchor = false;
@@ -374,6 +384,8 @@ void WsShadowUseVram(int layerIndex) {
   if (layerIndex < 0 || layerIndex >= kLayers) return;
   WsShadowLayer *layer = &s_layers[layerIndex];
   layer->active = layer->registered = layer->worldSet = layer->fold = false;
+  layer->fresh = false;
+  layer->hiddenPlus1 = 0;
   layer->provider = NULL;
   layer->providerContext = NULL;
   layer->providerNativeOverrides = false;
@@ -390,7 +402,7 @@ void WsShadowUseFilteredVram(int layerIndex, const Ppu *ppu,
   layer->tileShift = PPU_bigTiles(ppu, layerIndex) ? 4 : 3;
   layer->vramMarginFilter = filter;
   layer->vramMarginContext = context;
-  layer->active = true;
+  layer->active = layer->fresh = true;
 }
 
 void WsShadowSetScroll(int layerIndex, uint32_t scrollX, uint32_t scrollY) {
@@ -1137,7 +1149,8 @@ void WsShadowFrame(const struct Ppu *ppu) {
     WsShadowLayer *layer = &s_layers[i];
     layer->vramMarginFilter = NULL;
     layer->vramMarginContext = NULL;
-    layer->active = layer->registered;
+    layer->active = layer->fresh = layer->registered;
+    layer->hiddenPlus1 = 0;
     layer->registered = false;
     /* Under mosaic (block size > 1) a native cell is not its tile: a frame
      * with it on is not part of a run (FFMQ's battle transition writes
@@ -1577,6 +1590,15 @@ static uint16_t WsShadowTileImpl(int layerIndex, int screenX,
     s_tileSource = kWsAuditBlank;
     return (uint16_t)(layer->blankTilePlus1 - 1);
   }
+  if (layer->hiddenPlus1) {
+    /* The tile the native edge cuts is the game's own on both sides of it. */
+    if (native) return realTile;
+    if (screenX < 0)
+      s_marginStats[layerIndex].westHidden++;
+    else
+      s_marginStats[layerIndex].eastHidden++;
+    return (uint16_t)(layer->hiddenPlus1 - 1); /* claims nothing: no audit */
+  }
   if (screenX < 0)
     s_marginStats[layerIndex].westRawFallback++;
   else
@@ -1690,6 +1712,61 @@ uint16_t WsShadowTile(int layerIndex, int screenX, uint32_t wrappedY,
                                         hScroll, mapWordAdr, realTile);
   AuditTile(layerIndex, screenX, wrappedY, hScroll, realTile, out);
   return out;
+}
+
+/* Whether the renderer asks WsShadowTile about this layer's tiles. The 2bpp
+ * 8x8 and the 8bpp drawers do not, nor does the compatibility renderer. */
+static bool RendererAsks(const Ppu *ppu, int layerIndex) {
+  const int mode = PPU_mode(ppu);
+  return mode == 1 || mode == 2 || (mode == 3 && layerIndex == 1) ||
+         (mode == 0 && PPU_bigTiles(ppu, layerIndex));
+}
+
+static bool EmptyChar(const Ppu *ppu, int layerIndex, int c) {
+  const int words = PPU_mode(ppu) == 0 ? 8 : 16;
+  const int parts = PPU_bigTiles(ppu, layerIndex) ? 4 : 1;
+  static const uint8_t part[4] = {0, 1, 16, 17};
+  const uint16_t *vram = PpuRenderVram(ppu);
+  for (int p = 0; p < parts; p++) {
+    const int adr = PPU_bgTileAdr(ppu, layerIndex) + ((c + part[p]) & 0x3ff) * words;
+    for (int w = 0; w < words; w++)
+      if (vram[(adr + w) & 0x7fff]) return false;
+  }
+  return true;
+}
+
+uint8_t WsShadowRequireSource(struct Ppu *ppu, uint8_t needs, int settleFrames) {
+  if (!ppu) return 0;
+  uint8_t closed = needs & 0x0f & (uint8_t)~((1u << kLayers) - 1u);
+  for (int i = 0; i < kLayers; i++) {
+    WsShadowLayer *layer = &s_layers[i];
+    const bool fresh = layer->fresh;
+    layer->fresh = false;
+    layer->hiddenPlus1 = 0;
+    if (!(needs & (1u << i))) {
+      layer->settle = 0;
+      continue;
+    }
+    int empty = -1;
+    if (fresh && WsShadowLayerActive(i) && RendererAsks(ppu, i)) {
+      if (EmptyChar(ppu, i, layer->emptyChar)) empty = layer->emptyChar;
+      for (int c = 0; c < 1024 && empty < 0; c++)
+        if (EmptyChar(ppu, i, c)) empty = c;
+    }
+    if (empty < 0) {
+      layer->settle = settleFrames > 0 ? settleFrames : 0;
+      closed |= (uint8_t)(1u << i);
+      continue;
+    }
+    layer->emptyChar = empty;
+    layer->hiddenPlus1 = empty + 1;
+    if (layer->settle > 0) {
+      layer->settle--;
+      closed |= (uint8_t)(1u << i);
+    }
+  }
+  ppu->wsLayerClamp |= closed;
+  return closed;
 }
 
 bool WsShadowLayerActive(int layerIndex) {

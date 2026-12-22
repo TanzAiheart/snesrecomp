@@ -3028,7 +3028,7 @@ static void cmd_resume_ring(const char *args) {
  * was never consulted" or "consulted and missed". */
 static void cmd_ws_shadow_stats(const char *args) {
     (void)args;
-    char buf[1024];
+    char buf[2048];
     int pos = snprintf(buf, sizeof(buf), "{\"layers\":[");
     for (int l = 0; l < 2; l++) {
         WsShadowMarginStat st;
@@ -3041,7 +3041,8 @@ static void cmd_ws_shadow_stats(const char *args) {
             "\"prefillSeed\":%llu,\"prefillRefresh\":%llu,"
             "\"westFold\":%llu,\"eastFold\":%llu,"
             "\"westBlank\":%llu,\"eastBlank\":%llu,"
-            "\"westRawFallback\":%llu,\"eastRawFallback\":%llu}",
+            "\"westRawFallback\":%llu,\"eastRawFallback\":%llu,"
+            "\"westHidden\":%llu,\"eastHidden\":%llu}",
             l ? "," : "", l, WsShadowLayerActive(l) ? "true" : "false",
             (unsigned)WsShadowWorldX(l), (unsigned)WsShadowWorldY(l),
             (unsigned)WsShadowScrollX(l), (unsigned)WsShadowScrollY(l),
@@ -3054,7 +3055,9 @@ static void cmd_ws_shadow_stats(const char *args) {
             (unsigned long long)st.westBlank,
             (unsigned long long)st.eastBlank,
             (unsigned long long)st.westRawFallback,
-            (unsigned long long)st.eastRawFallback);
+            (unsigned long long)st.eastRawFallback,
+            (unsigned long long)st.westHidden,
+            (unsigned long long)st.eastHidden);
     }
     pos += snprintf(buf + pos, sizeof(buf) - pos, "]}");
     send_line(buf);
