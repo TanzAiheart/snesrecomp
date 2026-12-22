@@ -1710,7 +1710,7 @@ enum {
   kScriptZeroFrame = kScriptUntil | kScriptDump | kScriptQuit | kScriptHostControl,
 };
 static int g_script_quit;        // quit reached: the main loop exits
-static int g_script_failed;      // an until timed out: exit code 3
+static int g_script_failed;      // 1 = an until timed out, 2 = a bad line: exit code 3
 /* `script-pads human`: scripted presses join the word title_inputs sees. */
 static bool g_script_pads_human;
 
@@ -1935,7 +1935,7 @@ static void LoadScript(const char *path) {
       if (sscanf(line, "%*s %63s", arg1) != 1 ||
           (strcmp(arg1, "on") != 0 && strcmp(arg1, "off") != 0)) {
         fprintf(stderr, "script: expected 'turbo on' or 'turbo off': %s", line);
-        g_script_failed = g_script_quit = 1;
+        g_script_failed = 2, g_script_quit = 1;
         continue;
       }
       ScriptEntry *e = NewScriptEntry(&cap);
@@ -1951,7 +1951,7 @@ static void LoadScript(const char *path) {
     } else if (strcmp(cmd, "renderer") == 0) {
       if (sscanf(line, "%*s %63s", arg1) != 1 || strcmp(arg1, "toggle")) {
         fprintf(stderr, "script: expected 'renderer toggle': %s", line);
-        g_script_failed = g_script_quit = 1;
+        g_script_failed = 2, g_script_quit = 1;
         continue;
       }
       ScriptEntry *e = NewScriptEntry(&cap);
@@ -2023,6 +2023,7 @@ static void LoadScript(const char *path) {
       if (matched < 3 || addr + (unsigned)width > 0x20000u ||
           (strcmp(op, "==") != 0 && strcmp(op, "!=") != 0)) {
         fprintf(stderr, "script: bad %s line: %s", cmd, line);
+        g_script_failed = 2, g_script_quit = 1;
         continue;
       }
       ScriptEntry *e = NewScriptEntry(&cap);
@@ -2046,7 +2047,7 @@ static void LoadScript(const char *path) {
       if (!ParseScriptMouse(line, e)) {
         fprintf(stderr, "script: bad mouse line: %s", line);
         g_script_count--;
-        g_script_failed = g_script_quit = 1;
+        g_script_failed = 2, g_script_quit = 1;
         continue;
       }
       e->mask = kScriptHostControl;
@@ -2056,7 +2057,7 @@ static void LoadScript(const char *path) {
       if (sscanf(line, "%*s %63s", arg1) != 1 ||
           (strcmp(arg1, "human") != 0 && strcmp(arg1, "after") != 0)) {
         fprintf(stderr, "script: expected 'script-pads human' or 'script-pads after': %s", line);
-        g_script_failed = g_script_quit = 1;
+        g_script_failed = 2, g_script_quit = 1;
         continue;
       }
       g_script_pads_human = strcmp(arg1, "human") == 0;
@@ -2084,7 +2085,7 @@ static void LoadScript(const char *path) {
       }
       if (is_key ? code == 0 : code < 0) {
         fprintf(stderr, "script: unknown %s '%s'\n", cmd, name);
-        g_script_failed = g_script_quit = 1;
+        g_script_failed = 2, g_script_quit = 1;
         continue;
       }
       ScriptEntry *e = NewScriptEntry(&cap);
@@ -3679,6 +3680,24 @@ static void PumpOverlayEvents(bool *running, void (*key_down)(int key, int repea
   PumpOverlayEventsEx(running, key_down, NULL);
 }
 
+/* Keys that fired a hotkey with Alt, Ctrl or Shift held (Alt+Return for full
+ * screen). The game does not see them until they are let go, or the hotkey
+ * would press the button bound to the same key (Return is Start). */
+static uint8_t g_hotkey_keys[SDL_SCANCODE_COUNT];
+static bool g_hotkey_keys_any;
+
+static const uint8_t *KeysForGame(const uint8_t *keys) {
+  static uint8_t seen[SDL_SCANCODE_COUNT];
+  if (!g_hotkey_keys_any) return keys;
+  g_hotkey_keys_any = false;
+  for (int i = 0; i < SDL_SCANCODE_COUNT; ++i) {
+    if (!keys[i]) g_hotkey_keys[i] = 0;
+    g_hotkey_keys_any |= g_hotkey_keys[i] != 0;
+    seen[i] = g_hotkey_keys[i] ? 0 : keys[i];
+  }
+  return seen;
+}
+
 /* True when `key` is the physical key keybinds.ini gives one of player 1's
  * SNES buttons while the keyboard plays player 1: the pad word then already
  * carries it, and a panel must not act on the key event a second time. */
@@ -3957,7 +3976,7 @@ static uint16_t PollTitleActions(void) {
   /* The pad driving player 1 (seat 0 feeds g_pad_buttons whatever
    * SourceP1 says), so its extra buttons are seen too. */
   SeatPadRead(seat, &buttons, axes);
-  const uint8_t *keys = snesrecomp_sdl_get_keyboard_state();
+  const uint8_t *keys = KeysForGame(snesrecomp_sdl_get_keyboard_state());
   uint16_t actions = 0;
   for (int i = 0; i < g_game->input_action_count && i < SNES_INPUT_ACTION_COUNT; ++i) {
     const bool key = (g_game->quick_state_actions || g_config.player_src[0] == 1) && keybinds_binding_down(
@@ -9184,7 +9203,8 @@ error_reading:;
     NoteTurboChange(game);
     if (g_script_quit) {
       running = false;
-      exit_reason = g_script_failed ? "script until timed out" : "script quit";
+      exit_reason = g_script_failed == 2 ? "script has a line it cannot run"
+                  : g_script_failed ? "script until timed out" : "script quit";
       break;
     }
     inputs |= debug_server_get_controller_inputs();
@@ -9637,6 +9657,7 @@ error_reading:;
  * player who pressed the key saw two counters that disagreed. */
 
 static void PollLocalControls(const uint8_t *keys) {
+  keys = KeysForGame(keys);
   /* Replace the whole keyboard word so changing a seat to Gamepad/None also
    * releases keys held under its previous assignment. Hotkeys remain separate. */
   uint32 p1 = g_config.player_src[0] == 1
@@ -9790,6 +9811,11 @@ static void HandleInput(int keyCode, int keyMod, bool pressed) {
         return; /* The shared quick action owns this key, ahead of slot keys. */
   }
   int j = FindCmdForSdlKey(keyCode, (SDL_Keymod)keyMod);
+  if (pressed && j != 0 && ConfigSeatForControl(j) < 0 && (keyMod & (KMOD_ALT | KMOD_CTRL | KMOD_SHIFT))) {
+    const SDL_Scancode sc = snesrecomp_sdl_scancode_from_key((SDL_Keycode)keyCode);
+    if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT)
+      g_hotkey_keys[sc] = 1, g_hotkey_keys_any = true;
+  }
   if (j != 0)
     HandleCommand(j, pressed);
 }
