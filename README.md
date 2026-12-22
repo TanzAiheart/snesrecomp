@@ -80,6 +80,7 @@ doing anything. **Opt-in** means the port or the player turns it on.
 | In-game settings menu over the frozen game, with pages, previews and the title's own rows | Opt-in per game | [Settings menu](docs/SETTINGS_MENU.md) |
 | RetroAchievements (casual mode) | Opt-in | [`snes_ra.h`](runner/src/achievements/snes_ra.h) |
 | Mouse in the game's menus, title panels, HUD layer and fonts | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
+| Loading a save state keeps the saves made in the game | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md#keeping-in-game-saves-when-a-state-is-loaded) |
 | Capped turbo speed (`TurboSpeed`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
 | Saves and settings kept outside the install folder (`--data-dir`) | Opt-in | [External launchers](docs/LAUNCHER_DESIGN.md#external-launchers---data-dir) |
 

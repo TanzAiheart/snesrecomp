@@ -103,6 +103,28 @@ The count and source live in the runtime (`RtlStateLoadCount`,
 names it first with `RtlNoteStateLoadSource(slot)`, as `RtlSaveLoad` and the
 savestate menu do.
 
+## Keeping in-game saves when a state is loaded
+
+```c
+bool (*battery_has_save)(const uint8_t *sram, size_t size);   /* RtlGameInfo */
+```
+
+A save state carries the whole battery save from the moment it was made, and
+the host writes battery memory to disk at exit. So a slot loaded by accident
+can put an old or empty save over the player's real ones (the `.bak` beside the
+file holds only the revision before the last write). Set this hook and a slot
+load keeps the saves the player has now.
+
+It is asked before each slot load. Return true when `sram` holds a save, found
+by whatever the game itself checks: a marker, a checksum. When it returns false
+the state's copy is used, so a state still works on a fresh install. Slots and
+the quick slot only: a state file by path, rewind, netplay and rollback restore
+everything, as before.
+
+Opt-in, because it is wrong for a cartridge that also works in that memory
+(Super FX and many SA-1 games, or a game that keeps live data beside its
+saves): the state would resume with memory from another moment.
+
 ## Colour filter (colour-blind daltonization)
 
 ```c

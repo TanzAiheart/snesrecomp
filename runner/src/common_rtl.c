@@ -1441,6 +1441,26 @@ bool RtlLoadSnapshotFromMemoryLocal(const void *data, size_t size) {
   return rtl_load_snapshot_memory(data, size, false, true);
 }
 
+/* RtlGameInfo.battery_has_save (common_cpu_infra.h): the battery save to put
+ * back after this load, or NULL when the state's own copy is to stay. */
+static uint8 *battery_keep_before_load(void) {
+  if (s_rollback_load || s_loading_source < 0 || !g_sram || g_sram_size <= 0 ||
+      !g_rtl_game_info || !g_rtl_game_info->battery_has_save ||
+      !g_rtl_game_info->battery_has_save(g_sram, (size_t)g_sram_size)) return NULL;
+  uint8 *kept = malloc((size_t)g_sram_size);
+  if (kept) memcpy(kept, g_sram, (size_t)g_sram_size);
+  else fprintf(stderr, "[saves] out of memory: the state's battery save is used\n");
+  return kept;
+}
+static void battery_keep_after_load(uint8 *kept) {
+  if (!kept) return;
+  if (memcmp(g_sram, kept, (size_t)g_sram_size) != 0) {
+    memcpy(g_sram, kept, (size_t)g_sram_size);
+    fprintf(stderr, "[saves] the state holds another battery save; the in-game saves were kept\n");
+  }
+  free(kept);
+}
+
 static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_file,
                                      bool local) {
   if (!data || size > RTL_SAV_MAX_SIZE) return false;
@@ -1481,7 +1501,9 @@ static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_fi
     { &memory_sli_func, &memory_sli_peek }, (uint8 *)data, size, sizeof hdr, false, false
   };
   snes_saveload_set_version(hdr[1]);
+  uint8 *battery = battery_keep_before_load();
   snes_saveload(g_snes, &memory.base);
+  battery_keep_after_load(battery);
   /* Match file load: only consume a game chunk when trailing bytes remain.
    * Always calling state_load_extra at EOF zero-fills the chunk (short-read
    * sets error on MemorySli, but games that memset-then-read still see
