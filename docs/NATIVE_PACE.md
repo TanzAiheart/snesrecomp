@@ -48,7 +48,7 @@ Any of these ends a hold:
 ## Keeping held time invisible
 
 - **Beam, PPU, HDMA, raster IRQs:** `snes_beam_hold` freezes the beam at the
-  hold point; the IRQ deadline is cleared for the hold. After it, the CPU's
+  hold point, and no raster IRQ is latched during the hold. After it, the CPU's
   clock is set back to the field end (the time past it is dropped), so the
   beam resumes exactly at V=225.
 - **APU (SPC700/DSP):** the master-clock APU derives SPC time from the CPU
@@ -94,6 +94,11 @@ finishes in fewer fields than before.
 
 - **It changes game timing on purpose.** Loads get shorter, and RNG or
   frame-counted logic that depended on lag frames behaves differently.
+- **A game may need one of its lag frames: test its menus as well as the busy
+  scenes.** In Breath of Fire II the field in which a shop's Sell list opens
+  is late on the original. On time, the list opens without its first message
+  and A is ignored until the cursor moves. That port turns Native Pace on
+  only in battles, with `set_native_pace` as the scene changes.
 - **Recordings made without it do not replay with it** (and the reverse).
   That is why a replay turns the host setting off.
 - **RetroAchievements hardcore** may treat it as an enhancement that is not
@@ -101,6 +106,10 @@ finishes in fewer fields than before.
 - A wait loop that writes WRAM is not recognised without the port's signal:
   each field then holds to the cap. Check `SNESRECOMP_NATIVE_PACE_STAT` for
   cap hits outside loads and declare a flag or PC range.
+- A declared PC range counts as waiting whenever the CPU is in it. A scheduler
+  that scans its task slots also passes through its scan between two ready
+  tasks, so a hold can end there with a task still to run. No fault has been
+  seen from this; the field then ends as it would without the rest of the hold.
 - The host does not become faster: held time is still executed, just not
   counted, so a field can cost up to cap + 1 fields of CPU work.
 
