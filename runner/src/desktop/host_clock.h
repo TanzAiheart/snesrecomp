@@ -58,6 +58,10 @@ void   snes_host_clock_simulation_done(SnesHostClock *c, double now,
  * above retains its existing policy for legacy callers without dispatch time. */
 void snes_host_clock_simulation_done_from_start(SnesHostClock *c,
     double started_at, double now, bool preserve_debt, double elapsed_periods);
+/* Change the guest rate and keep the frame that is already due where it is:
+ * the frames after it follow at the new rate, so a switch neither waits nor
+ * bursts. (A reset makes the next frame due at once.) */
+void   snes_host_clock_set_simulation_hz(SnesHostClock *c, double simulation_hz);
 bool   snes_host_clock_presentation_due(const SnesHostClock *c, double now);
 /* A new display rate starts a fresh presentation cadence at `now`. */
 void   snes_host_clock_set_presentation_hz(SnesHostClock *c, double now,

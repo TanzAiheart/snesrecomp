@@ -82,6 +82,7 @@ doing anything. **Opt-in** means the port or the player turns it on.
 | Mouse in the game's menus, title panels, HUD layer and fonts | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
 | Loading a save state keeps the saves made in the game | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md#keeping-in-game-saves-when-a-state-is-loaded) |
 | Capped turbo speed (`TurboSpeed`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
+| A speed-up the game asks for itself, such as faster battles | Opt-in per game | [Frame pacing](docs/FRAME_PACING.md#title-speed) |
 | Saves and settings kept outside the install folder (`--data-dir`) | Opt-in | [External launchers](docs/LAUNCHER_DESIGN.md#external-launchers---data-dir) |
 
 ### For porting

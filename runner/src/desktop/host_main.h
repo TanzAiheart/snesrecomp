@@ -392,7 +392,7 @@ typedef struct SnesDesktopHostGame {
    * as it would have. NULL (or zero) pauses the device, as before. */
   int (*settings_menu_audio)(void);
   /* Fast-forward (the Turbo hotkey, a script's `turbo on|off`, the host
-   * clearing it) went on (1) or off (0). Called once per change on the main
+   * clearing it, a title speed in force) went on (1) or off (0). Called once per change on the main
    * thread, at a frame boundary before the next frame runs, so the first
    * fast frame already sees it. Presentation only: guest state must not
    * depend on it. NULL: nothing is called. */
@@ -516,6 +516,17 @@ void snesrecomp_desktop_request_clock_reset(void);
  * (--unpaced, DisableFrameDelay = 1), capture and netplay are never capped. */
 int snesrecomp_desktop_set_turbo_speed(int multiplier);
 int snesrecomp_desktop_turbo_speed(void);
+
+/* A speed-up the title asks for itself, apart from the player's Turbo
+ * (docs/FRAME_PACING.md, "Title speed"): 0 or 1 = normal, 2..16 = that many
+ * times the guest's rate. Main thread, at any frame boundary; in force from
+ * the next frame. Never written to config.ini, and unrelated to TurboSpeed.
+ * While the player holds Turbo, Turbo decides. A console reset or a loaded
+ * save state clears it before on_reset. Netplay, capture and unpaced runs
+ * (--unpaced, DisableFrameDelay = 1) ignore it. Returns 0 and changes nothing
+ * for any other value. The second call returns what was asked for, 0 = normal. */
+int snesrecomp_desktop_set_title_speed(int multiplier);
+int snesrecomp_desktop_title_speed(void);
 
 /* A title's own config.ini keys, set and persisted at once through the
  * engine's writer (comments and unknown lines kept), on the main thread.

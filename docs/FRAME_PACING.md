@@ -295,7 +295,48 @@ A title that needs to react to Turbo (to play its music at 1x from a private
 SPC core while the game runs fast, say) sets
 `SnesDesktopHostGame.turbo_changed(int on)`. It is called once per change, on
 the main thread at a frame boundary before the next frame runs, whether Turbo
-came from the hotkey, a script's `turbo on|off` or the host clearing it.
+came from the hotkey, a script's `turbo on|off` or the host clearing it, and
+when a title speed (below) goes on or off.
+
+## Title speed
+
+A title can run its own scenes faster, a battle for instance, without the
+player holding Turbo:
+
+```c
+int snesrecomp_desktop_set_title_speed(int multiplier);  /* 0 or 1 = normal, 2..16 */
+int snesrecomp_desktop_title_speed(void);
+```
+
+Call it on the main thread at a frame boundary; it is in force from the next
+frame and can change as often as the title likes. It is never written to
+config.ini and has nothing to do with `TurboSpeed`.
+
+- The guest runs the same frames with the same inputs, only sooner.
+- One picture in every `multiplier` guest frames is drawn and presented, so
+  the picture keeps its normal rate (Turbo presents at most 50 a second). The
+  swap interval, the refresh lock and the presenter are left as they are, and
+  the frame already due keeps its time (`snes_host_clock_set_simulation_hz()`).
+- A game with its own presentation rate (smooth motion) shows whole guest
+  frames while the speed is in force, without interpolation.
+- No run-ahead or automatic frame delay, and audio takes the Turbo path.
+  `turbo_changed` is called, so music kept at normal tempo works unchanged.
+- While the player holds Turbo, Turbo decides (its cap, or no cap); there is
+  no second `turbo_changed(1)`. On release the title speed applies again.
+- The on-screen TURBO label is for the player's own Turbo only.
+- A console reset or a loaded save state clears it before `on_reset`, so a
+  title sets it again from `on_reset`, `on_state_loaded` or a frame hook.
+- Netplay, capture and unpaced runs ignore it.
+
+An input script sets it with `titlespeed N`.
+
+Measured 2026-12-22 on the frame-pacing test port (dummy video, and a real
+OpenGL window on a hidden desktop, with and without smooth motion): 2x, 3x and
+4x ran at 120.2, 180.3 and 240.4 fps with 60.1 pictures a second, and a run
+with ten switches and Turbo on top had the same state trace as an unpaced 1x
+run. It also showed that paced fast-forward let audio queue up between its
+frames, so normal play afterwards waited for the queue (0.5 and 22 ms frames
+in turn). The surplus is now trimmed there too, for capped Turbo as well.
 
 ## Frame-time panel
 

@@ -110,6 +110,17 @@ void snes_host_clock_simulation_done_from_start(SnesHostClock *c,
   simulation_done(c, now, preserve_debt, elapsed_periods, true, started_at);
 }
 
+void snes_host_clock_set_simulation_hz(SnesHostClock *c, double simulation_hz) {
+  if (!isfinite(simulation_hz) || simulation_hz <= 0) return;
+  const uint64_t due = to_ticks(c, c->next_simulation);
+  c->simulation_hz = simulation_hz;
+  retro_frame_pacer_init(&c->simulation, (uint64_t)SNES_HOST_CLOCK_TICKS_PER_SECOND,
+                         simulation_hz * SNES_HOST_CLOCK_SUBPERIODS);
+  c->simulation_deadline = retro_frame_pacer_deadline(&c->simulation, due);
+  c->next_simulation = to_seconds(c, c->simulation_deadline);
+  c->period_carry = 0;
+}
+
 bool snes_host_clock_presentation_due(const SnesHostClock *c, double now) {
   return now >= c->next_presentation;
 }

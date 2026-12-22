@@ -383,6 +383,24 @@ int snesrecomp_desktop_set_turbo_speed(int multiplier) {
 }
 int snesrecomp_desktop_turbo_speed(void) { return g_config.turbo_speed; }
 
+/* ── Title speed (snesrecomp_desktop_set_title_speed) ──
+ * What the title asked for, and whether it is in force this iteration of the
+ * main loop (UpdateFastForward). In force it does not touch the swap interval
+ * or the refresh lock: one picture in every g_title_speed guest frames is
+ * drawn and presented, so presents keep their normal rate. */
+static uint8 g_title_speed;
+static bool g_title_fast;
+static double g_title_periods;   /* guest periods since the last picture */
+static bool g_change_rate;       /* new guest rate, keep the pending deadline */
+int snesrecomp_desktop_set_title_speed(int multiplier) {
+  if (multiplier < 0 || multiplier > SNES_HOST_TURBO_SPEED_MAX) return 0;
+  g_title_speed = (uint8)(multiplier == 1 ? 0 : multiplier);
+  return 1;
+}
+int snesrecomp_desktop_title_speed(void) { return g_title_speed; }
+/* The guest runs fast: the player's Turbo or the title's own speed. */
+static bool FastForward(void) { return g_turbo || g_title_fast; }
+
 static double MonotonicSeconds(void) {
 #if defined(__linux__)
   /* Match the clock used by Linux sleep/audio scheduling. SDL's performance
@@ -1073,9 +1091,37 @@ static double RefreshPeriodHint(void) {
 
 /* The rate the simulation clock runs at: the game's own, or while locked a
  * floor just above refresh/N that blocking presents always beat. */
-static double PacingHz(void) {
-  if (g_turbo_hz > 0) return g_turbo_hz;
+static double NormalPacingHz(void) {
   return g_lock_refreshes ? g_lock_hz * SNES_HOST_REFRESH_LOCK_FLOOR : g_simulation_hz;
+}
+static double PacingHz(void) {
+  return g_turbo_hz > 0 ? g_turbo_hz : NormalPacingHz();
+}
+
+/* Once per iteration of the main loop: is the title's speed in force, and
+ * what paces a fast guest. Held Turbo wins; capped ([General] TurboSpeed) it
+ * is the same clock at k times the guest's rate, uncapped (0) it is unpaced.
+ * A title speed changes several times in one battle, so it keeps the pending
+ * deadline where Turbo starts the clock afresh. */
+static void UpdateFastForward(bool capture_mode) {
+  static bool turbo_before;
+  const bool may_pace = !g_config.disable_frame_delay && !g_unpaced &&
+                        !capture_mode && !g_netplay_session;
+  const bool title = may_pace && g_title_speed != 0;
+  if (title != g_title_fast) {
+    g_title_fast = title;
+    g_title_periods = g_title_speed;   /* the first fast frame has a picture: no gap */
+    if (!title) g_snes->disableRender = false;
+  }
+  double hz = 0;
+  if (may_pace && g_turbo) hz = snes_host_turbo_hz(g_simulation_hz, g_config.turbo_speed);
+  else if (title) hz = snes_host_turbo_hz(NormalPacingHz(), g_title_speed);
+  if (hz != g_turbo_hz) {
+    g_turbo_hz = hz;
+    if (g_turbo || turbo_before) g_reset_clock = true;
+    else g_change_rate = true;
+  }
+  turbo_before = g_turbo != 0;
 }
 
 static void SetFramePacingLock(unsigned refreshes, double hz, const char *why) {
@@ -1339,11 +1385,12 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
 }
 
 /* Fast-forward on/off, told to the title once per change (turbo_changed),
- * at a frame boundary before the next frame runs. Every way turbo changes
- * (the hotkey, a script, the launcher clearing it) passes through here. */
+ * at a frame boundary before the next frame runs. Every way it changes
+ * (the hotkey, a script, the launcher clearing it, the title's own speed)
+ * passes through here; Turbo over a title speed is no change. */
 static void NoteTurboChange(const SnesDesktopHostGame *game) {
   static bool notified;
-  const bool on = g_turbo != 0;
+  const bool on = FastForward();
   if (on == notified) return;
   notified = on;
   if (game->turbo_changed) game->turbo_changed(on ? 1 : 0);
@@ -1489,6 +1536,7 @@ static void GameReset(void) {
   g_enhanced_field_valid = false;
   SnesPresentationHistoryClear();
   SnesMotionDropHistory();
+  g_title_speed = 0;   /* before the hooks: they may set it again */
   if (g_game->on_reset) g_game->on_reset();
 #if defined(SNESRECOMP_HOST_HAS_BLEND)
   if (g_blend) recomp_frame_blend_reset(g_blend);   /* never blend across a jump */
@@ -1881,6 +1929,7 @@ static bool ParseScriptMouse(const char *line, ScriptEntry *e) {
  *   savestate N             save slot N while the game keeps running
  *   reset                   the Reset hotkey's console reset
  *   turbo on|off            change the held-Turbo state at this frame boundary
+ *   titlespeed N            snesrecomp_desktop_set_title_speed(N), 0..16
  *   renderer toggle         invoke the renderer hotkey at this boundary
  *   poke <addr> <hex>       write WRAM bytes for one frame
  *   pokefor <addr> <hex> N  write WRAM bytes for N frames
@@ -1940,6 +1989,17 @@ static void LoadScript(const char *path) {
       }
       ScriptEntry *e = NewScriptEntry(&cap);
       e->mask = kScriptHostControl | (strcmp(arg1, "on") == 0 ? 1u : 0u);
+      e->wait_frames = pending_wait;
+      pending_wait = 0;
+    } else if (strcmp(cmd, "titlespeed") == 0) {
+      if (sscanf(line, "%*s %d", &n) != 1 || n < 0 || n > SNES_HOST_TURBO_SPEED_MAX) {
+        fprintf(stderr, "script: expected 'titlespeed 0' to 'titlespeed %d': %s",
+                SNES_HOST_TURBO_SPEED_MAX, line);
+        g_script_failed = 2, g_script_quit = 1;
+        continue;
+      }
+      ScriptEntry *e = NewScriptEntry(&cap);
+      e->mask = kScriptHostControl | 2u | ((unsigned)n << 4);
       e->wait_frames = pending_wait;
       pending_wait = 0;
     } else if (strcmp(cmd, "screenshot") == 0) {
@@ -2261,6 +2321,10 @@ static uint32 TickScript(void) {
         else
           fprintf(stderr, "script f=%u renderer=%s\n", frame,
                   snesrecomp_desktop_new_renderer() ? "new" : "reference");
+      } else if (e->mask & 2u) {
+        const int speed = (int)(e->mask >> 4 & 0x1F);
+        (void)snesrecomp_desktop_set_title_speed(speed);
+        fprintf(stderr, "script f=%u titlespeed %d\n", frame, speed);
       } else {
         g_turbo = (e->mask & 1u) != 0;
         fprintf(stderr, "script f=%u turbo %s\n", frame, g_turbo ? "on" : "off");
@@ -8823,6 +8887,7 @@ error_reading:;
     if (!g_netplay_session) debug_server_wait_if_paused();
     if (MonotonicSeconds() - before_debug_wait > 0.05)
       g_reset_clock = true;
+    UpdateFastForward(capture_mode);
 
 #if defined(SNES_HAS_LOBBY_CLIENT)
     /* Netplay settles inputs and peer pacing; the host still caps the guest
@@ -8830,6 +8895,7 @@ error_reading:;
     if (snes_netplay_active()) {
       /* Refused mid-match; dropped rather than left to fire when it ends. */
       g_open_launcher_hotkey = 0;
+      NoteTurboChange(game);   /* a match ends the title's own speed */
       snes_netplay_pump();
       NetplayMenuSelftest(frameCtr);
       if (snes_netplay_is_host()) {
@@ -8935,21 +9001,11 @@ error_reading:;
     /* Pacing. A title that decouples presentation (presentation_hz hook)
      * gets re-presented between simulated frames from the captured field;
      * everyone else presents once per simulated frame. */
-    bool paced_realtime = !prepare_frame && !g_turbo && !g_config.disable_frame_delay && !g_unpaced &&
+    bool paced_realtime = !prepare_frame && !FastForward() && !g_config.disable_frame_delay && !g_unpaced &&
                           !capture_mode;
     bool paced_custom = PresentationDecoupled() && paced_realtime;
-    /* Capped turbo ([General] TurboSpeed): the same clock at k times the
-     * guest's rate. Uncapped (0) leaves turbo unpaced, as before. Audio and
-     * presentation stay on the turbo path (no producer wait, <= 50 fps). */
-    {
-      const double turbo_hz = g_turbo && !g_config.disable_frame_delay && !g_unpaced &&
-                              !capture_mode && !g_netplay_session
-          ? snes_host_turbo_hz(g_simulation_hz, g_config.turbo_speed) : 0;
-      if (turbo_hz != g_turbo_hz) {
-        g_turbo_hz = turbo_hz;
-        g_reset_clock = true;
-      }
-    }
+    /* Capped turbo or a title speed (UpdateFastForward). Audio stays on the
+     * turbo path (no producer wait). */
     const bool paced_turbo = g_turbo_hz > 0;
     /* Vsync-aligned: the simulation is due when the next present's
      * predicted scanout reaches it, and the blocking present (or the plan's
@@ -8976,7 +9032,10 @@ error_reading:;
     if (g_reset_clock) {
       snes_host_clock_reset(&video_clock, video_now, PacingHz(), presentation_hz);
       g_reset_clock = false;
+    } else if (g_change_rate) {
+      snes_host_clock_set_simulation_hz(&video_clock, PacingHz());
     }
+    g_change_rate = false;
     /* Automatic frame delay: when it is in force the frame starts when its
      * vblank needs it to, not when the timer says; events are drained again
      * after the wait. */
@@ -9226,8 +9285,12 @@ error_reading:;
     if (game->before_run_frame) game->before_run_frame();
     /* Turbo keeps only the newest PCM that fits the delivery cushion, so its
      * backlog never becomes latency once it ends. */
-    RtlAudioSetFastForward(g_turbo && !prepare_frame && !capture_mode);
+    RtlAudioSetFastForward(FastForward() && !prepare_frame && !capture_mode);
     g_audio_producer_active = paced_realtime && g_audio_device != 0;
+    /* A title speed draws only the frame it will present, decided before the
+     * frame runs so that frame has its own picture. */
+    if (g_title_fast && !g_turbo)
+      g_snes->disableRender = !prepare_frame && g_title_periods + 1 < g_title_speed;
     /* Run-ahead owns the whole frame when it is on: it advances the guest
      * once and speculates N further, so calling RtlRunFrame as well would
      * double-advance. It declines (returns 0) during netplay and whenever
@@ -9237,7 +9300,7 @@ error_reading:;
     bool runahead_captured = false;
     {
       const uint32 word = lua_bridge_frame_start(inputs | GetActiveControllers() | debug_server_get_controller_active_mask());
-      if (prepare_frame || g_turbo || !snes_runahead_run_frame(word))
+      if (prepare_frame || FastForward() || !snes_runahead_run_frame(word))
         RtlRunFrame(word);
       else
         runahead_captured = true;   /* it rasterised the speculated frame */
@@ -9301,10 +9364,12 @@ error_reading:;
       } else {
         g_snes->disableRender = true;
       }
+    } else if (g_title_fast && !prepare_frame) {
+      g_title_periods = g_snes->disableRender ? g_title_periods + RtlLastFramePeriods() : 0;
     } else {
       g_snes->disableRender = false;
     }
-    snes_osd_set_turbo(g_turbo);
+    snes_osd_set_turbo(g_turbo);   /* the player's only: a title speed shows nothing */
 
     profile_start = ProfileStart();
     /* Run-ahead already did this, from the speculated frame, before it
@@ -9333,7 +9398,10 @@ error_reading:;
      * presenting every frame, so their frame numbering is unchanged. */
     bool stalled = paced_realtime && !capture_mode && game->guest_stall &&
                    game->guest_stall() != 0;
-    RtlAudioSetFastForward(stalled);
+    /* A paced fast guest waits between its frames, and the device keeps
+     * reading: stay on the trimming path there too, or the surplus queues up
+     * and normal play afterwards waits for it to drain. */
+    RtlAudioSetFastForward(stalled || (paced_turbo && !prepare_frame));
     if (paced_turbo) {
       /* Capped turbo keeps a few turbo periods of debt, so timer overshoot
        * and the turbo present do not shave the rate; no long burst. */

@@ -641,6 +641,32 @@ int main(void) {
     for (int i = 1; i <= 25; ++i) assert(snes_host_lock_monitor_note(&m, 1.0 + i * 0.004, period));
   }
 
+  /* A title speed switches the rate many times: the pending frame keeps its
+   * time and the next ones follow at the new rate, with no wait and no burst. */
+  {
+    const double sim = SNES_HOST_NTSC_HZ;
+    SnesHostClock c;
+    snes_host_clock_reset(&c, 5, sim, 60);
+    double now = 5, expected = 5;
+    unsigned speed = 1;
+    for (int i = 0; i < 2000; ++i) {
+      assert(!snes_host_clock_simulation_due(&c, expected - 1e-6));
+      assert(snes_host_clock_simulation_due(&c, expected + 1e-6));
+      now = expected;
+      if (speed > 1) snes_host_clock_turbo_done(&c, now, 1);
+      else snes_host_clock_simulation_done_from_start(&c, now, now, false, 1);
+      expected += 1 / (sim * speed);
+      if (i % 7 == 6) {
+        speed = speed == 1 ? 2 + (unsigned)i % 3 : 1;
+        snes_host_clock_set_simulation_hz(&c, sim * speed);
+      }
+    }
+    const double due = c.next_simulation, hz = c.simulation_hz;
+    snes_host_clock_set_simulation_hz(&c, 0);
+    snes_host_clock_set_simulation_hz(&c, NAN);
+    assert(c.next_simulation == due && c.simulation_hz == hz);
+  }
+
   /* Capped turbo keeps a frame's overrun. Each wait overshoots its deadline
    * by 0.3 ms (timer granularity) and each frame takes 0.5 ms of work plus
    * the occasional turbo present; at 16x (1.04 ms a frame) the old policy
