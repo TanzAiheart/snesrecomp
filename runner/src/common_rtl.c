@@ -3052,7 +3052,9 @@ void RtlAudioDeliverySnapshot(double *fill_ms, uint64_t *underruns) {
     recomp_audio_stats(s_audio_bridge, &stats);
     *fill_ms = recomp_audio_fill_ms(s_audio_bridge);
   }
-  *underruns = s_audio_bridge_past.underrun_events + stats.underrun_events;
+  /* Concealed gaps (repeated audio) are dropouts to the ear as well. */
+  *underruns = s_audio_bridge_past.underrun_events + stats.underrun_events +
+               s_audio_bridge_past.stretch_events + stats.stretch_events;
   RtlApuUnlock();
 }
 

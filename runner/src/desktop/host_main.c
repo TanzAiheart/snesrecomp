@@ -6662,7 +6662,7 @@ error_reading:;
      * is bypassed and excess PCM dropped (RtlAudioSetCoupledBurn),
      * and the extra loop below is time-budgeted + still-checked. */
     const double extra_audio_scale =
-        game->extra_sim_steps_audio_scale
+        extra_steps > 0 && game->extra_sim_steps_audio_scale
             ? game->extra_sim_steps_audio_scale(extra_steps)
             : (double)(1 + extra_steps);
     /* SNESRECOMP_COUPLED_BURN=0 models the pre-fix host (producer
@@ -6719,10 +6719,9 @@ error_reading:;
         RtlAudioSetFastForwardFactor(1.0);
       else if (env_factor > 1.0 && !prepare_frame)
         RtlAudioSetFastForwardFactor(env_factor);
-      else if (extra_steps > 0 && !prepare_frame)
-        RtlAudioSetFastForwardFactor(extra_audio_scale);
       else {
-        RtlAudioSetFastForwardFactor(1.0); /* undo a previous extra step */
+        /* As on Android: every frame, so nothing outlives its extra steps. */
+        RtlAudioSetFastForwardFactor(prepare_frame ? 1.0 : extra_audio_scale);
         RtlAudioSetFastForward(g_turbo && !prepare_frame && !capture_mode);
       }
     }
