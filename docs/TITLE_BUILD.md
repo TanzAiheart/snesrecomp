@@ -202,7 +202,8 @@ after machine registration and mod activation. A visible title diagnostics mod
 may request the common `coverage_bundle_enabled` capture hook.
 
 `ConfigSetBindings` registers persistent title settings with the shared INI
-parser/writer. The title supplies data, defaults and optional enum codecs.
+parser/writer. The title supplies data, defaults and optional enum codecs, for
+as many settings as it has.
 `SnesSettingsMod` supplies common Mods-page feature/option routing, including
 player-supplied resource pickers; a title supplies resource validation.
 

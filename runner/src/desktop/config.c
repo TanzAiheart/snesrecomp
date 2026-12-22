@@ -776,20 +776,30 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
   return false;
 }
 
-enum { kConfigExtraBindings = 64 };
 static const SnesConfigBinding *s_bindings;
 static int s_binding_count;
 /* A numeric binding with its own parse but no format: the text its parse last
  * took, and the value that gave. The writer puts that text back while the
  * value is the same, because the default number may be one parse cannot read. */
-static struct { char *text; unsigned char value[sizeof(double)]; bool warned; }
-    s_binding_text[kConfigExtraBindings];
+typedef struct BindingText {
+  char *text;
+  unsigned char value[sizeof(double)];
+  bool warned;
+} BindingText;
+static BindingText *s_binding_text; /* s_binding_count of them */
 void ConfigSetBindings(const SnesConfigBinding *bindings, int count) {
-  if (count < 0 || count > kConfigExtraBindings || (count && !bindings))
-    Die("Invalid extra configuration bindings");
+  if (count < 0 || (count && !bindings)) {
+    char msg[96];
+    snprintf(msg, sizeof(msg), "ConfigSetBindings: %d bindings%s", count,
+             count < 0 ? ", a negative count" : " but no list of them");
+    Die(msg);
+  }
+  BindingText *text = count ? (BindingText *)calloc((size_t)count, sizeof(*text)) : NULL;
+  if (count && !text) Die("ConfigSetBindings: out of memory");
+  for (int i = 0; i < s_binding_count; ++i) free(s_binding_text[i].text);
+  free(s_binding_text);
+  s_binding_text = text;
   s_bindings = bindings; s_binding_count = count;
-  for (int i = 0; i < kConfigExtraBindings; ++i) free(s_binding_text[i].text);
-  memset(s_binding_text, 0, sizeof(s_binding_text));
 }
 /* Bytes of a numeric binding's value; 0 for a string, which is its own text. */
 static size_t BindingValueSize(const SnesConfigBinding *b) {
@@ -1216,13 +1226,16 @@ static const CfgKV core_kvs[] = {
     { "KeyMap",     "VolumeUp" },
     { "KeyMap",     "VolumeDown" },
   };
-enum { kCfgMaxKVs = (int)countof(core_kvs) + kConfigExtraBindings };
+/* Room CfgBuildKVs needs. About 1 KB a row, so callers take it from the heap. */
+static size_t CfgKVBytes(void) {
+  return sizeof(CfgKV) * (countof(core_kvs) + (size_t)s_binding_count);
+}
 
 /* Every key WriteConfigFile owns, valued from the live configuration (and
  * the title's bindings) exactly as the writer formats it. A row left `done`
  * by CfgSkip is one the writer leaves as the file has it. Returns the count. */
 static int CfgBuildKVs(CfgKV *kvs) {
-  memset(kvs,0,sizeof(CfgKV)*kCfgMaxKVs);
+  memset(kvs,0,CfgKVBytes());
   memcpy(kvs,core_kvs,sizeof(core_kvs));
   int N = (int)countof(core_kvs);
   for (int i=0;i<s_binding_count;++i) {
@@ -1450,9 +1463,14 @@ static bool CfgMergeFile(const char *filename, CfgKV *kvs, int N, bool full) {
 void WriteConfigFile(const char *filename) {
   if (filename == NULL)
     filename = "config.ini";
-  CfgKV kvs[kCfgMaxKVs];
+  CfgKV *kvs = (CfgKV *)malloc(CfgKVBytes());
+  if (!kvs) {
+    fprintf(stderr, "Warning: out of memory, config file %s not written\n", filename);
+    return;
+  }
   const int N = CfgBuildKVs(kvs);
   (void)CfgMergeFile(filename, kvs, N, true);
+  free(kvs);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1523,7 +1541,7 @@ int ConfigSetKey(const char *filename, const char *section, const char *key,
 
 /* The value as the writer would put it there now, if the writer owns it. */
 static bool CfgLiveValue(const char *section, const char *key, char *out, size_t cap) {
-  CfgKV *kvs = (CfgKV *)malloc(sizeof(CfgKV) * kCfgMaxKVs);
+  CfgKV *kvs = (CfgKV *)malloc(CfgKVBytes());
   if (!kvs) return false;
   const int N = CfgBuildKVs(kvs);
   bool found = false;

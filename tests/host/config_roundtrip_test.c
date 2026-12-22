@@ -458,6 +458,40 @@ static void test_binding_text_kept(void) {
   ConfigSetBindings(NULL, 0);
 }
 
+/* More settings than any title has yet: each one is written and read back, and
+ * the kept words follow the list, whatever its size. */
+static void test_many_bindings(void) {
+  enum { kMany = 300 };
+  static int value[kMany];
+  static uint8 voice;
+  static char key[kMany][16];
+  static SnesConfigBinding bind[kMany + 1];
+  char v[64];
+  for (int i = 0; i < kMany; i++) {
+    snprintf(key[i], sizeof(key[i]), "Option%d", i);
+    bind[i] = (SnesConfigBinding){"Gameplay", key[i], SNES_CONFIG_INT, &value[i], 0, NULL, NULL};
+    value[i] = 1000 + i;
+  }
+  bind[kMany] = (SnesConfigBinding){"Gameplay", "Voice", SNES_CONFIG_U8, &voice, 0,
+                                    parse_voice, NULL};
+  ConfigSetBindings(bind, kMany + 1);
+  write_file("[Gameplay]\nVoice = Zira\n");
+  ParseConfigFile(kPath);
+  WriteConfigFile(kPath);
+  memset(value, 0, sizeof(value));
+  voice = 0;
+  ParseConfigFile(kPath);
+  for (int i = 0; i < kMany; i++)
+    CHECK(value[i] == 1000 + i, "%s came back as %d", key[i], value[i]);
+  CHECK(voice == 2, "the last binding's word was lost: %d", voice);
+  CHECK(ConfigGetKey(kPath, "Gameplay", "Option299", v, sizeof(v)) == 1 && !strcmp(v, "1299"),
+        "the last number reads as %s", v);
+  ConfigSetBindings(bind, 1);        /* a shorter list, then none */
+  WriteConfigFile(kPath);
+  ConfigSetBindings(NULL, 0);
+  WriteConfigFile(kPath);
+}
+
 static int s_title_level = 3;
 static void test_title_config_keys(void) {
   static const SnesConfigBinding kBind[] = {
@@ -573,6 +607,7 @@ int main(void) {
   test_rewind_opt_in();
   test_state_menu_binding();
   test_binding_text_kept();
+  test_many_bindings();
   test_title_config_keys();
   remove(kPath);
   if (g_failures) {
