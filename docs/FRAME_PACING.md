@@ -297,6 +297,43 @@ SPC core while the game runs fast, say) sets
 the main thread at a frame boundary before the next frame runs, whether Turbo
 came from the hotkey, a script's `turbo on|off` or the host clearing it.
 
+## Frame-time panel
+
+`[General] FrameTimePanel = 1` (default 0), or
+`SNESRECOMP_FRAME_TIME_PANEL=0|1` for one run, shows a small table at the
+bottom left of the picture, updated twice a second:
+
+    MS       AVG  P95  MAX
+    GUEST    1.3  2.6  6.8
+    DRAW     0.6  0.9  1.7
+    PRESENT  9.0  9.6 14.2
+    WAIT     5.7  6.3  6.9
+    FRAME   16.7 16.8 33.4
+    MISSED    1 ALL      3
+
+The table covers the last 240 shown frames. The rows are milliseconds for
+each frame shown:
+
+- **GUEST**: running the game, run-ahead included, and any time the game
+  waited for the audio device to catch up.
+- **DRAW**: raster and composition on the CPU.
+- **PRESENT**: upload and swap. With vsync this includes waiting for the
+  display.
+- **WAIT**: the host's own pacing wait (the timer, or the automatic frame
+  delay).
+- **FRAME**: from one present to the next. Input and events, the log and game
+  hooks make up the difference from the other rows.
+- **MISSED**: vblanks that got no new frame, in the table's window and (ALL)
+  since the start. One is counted for each extra frame period when a present
+  comes 1.5 periods or more after the one before. On a display that does not
+  run at the game's rate these are frame slots, not vblanks. Unpaced and Turbo
+  frames are never counted as missed.
+
+At exit the log has the same numbers for the whole session, as lines that
+start with `frame times:`. This also works in headless runs and in a tester's
+log. The session p95 is exact to 0.1 ms. The host has no scanout feedback, so
+a missed vblank is inferred from when presents return.
+
 ## Measuring it
 
 `SNESRECOMP_FRAME_TIMING=<csv>` ([WINDOWS_STARTUP_TIMING.md](WINDOWS_STARTUP_TIMING.md))

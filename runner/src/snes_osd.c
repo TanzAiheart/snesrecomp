@@ -437,6 +437,57 @@ int snes_osd_volume_image(const uint32_t **pixels, int *w, int *h) {
     return 1;
 }
 
+/* ---- text panel ---------------------------------------------------------- */
+
+#define PANEL_COLS  28
+#define PANEL_ROWS  8
+#define PANEL_IMG_W ((OSD_PAD_X * 2 + PANEL_COLS * OSD_GLYPH_W) * OSD_SCALE)
+#define PANEL_IMG_H ((OSD_PAD_Y * 2 + PANEL_ROWS * (OSD_GLYPH_H + 1)) * OSD_SCALE)
+static uint32_t s_panel_img[PANEL_IMG_W * PANEL_IMG_H];
+static char     s_panel_text[PANEL_ROWS * (PANEL_COLS + 1) + 1];
+static int      s_panel_w, s_panel_h;   /* 0: nothing to show */
+
+void snes_osd_set_panel(const char *text) {
+    if (!text) text = "";
+    char line[PANEL_ROWS][PANEL_COLS + 1];
+    char next[sizeof(s_panel_text)];
+    int rows = 0, cols = 0, used = 0;
+    while (*text && rows < PANEL_ROWS) {
+        int n = 0;
+        for (; *text && *text != '\n'; text++)
+            if (n < PANEL_COLS) line[rows][n++] = *text;
+        line[rows][n] = '\0';
+        if (*text) text++;
+        memcpy(next + used, line[rows], (size_t)n);
+        used += n;
+        next[used++] = '\n';
+        if (n > cols) cols = n;
+        rows++;
+    }
+    next[used] = '\0';
+    if (strcmp(next, s_panel_text) == 0) return;
+    memcpy(s_panel_text, next, (size_t)used + 1);
+    if (!cols) {
+        s_panel_w = s_panel_h = 0;
+        s_needs_clear = 1;
+        return;
+    }
+    s_panel_w = (OSD_PAD_X * 2 + cols * OSD_GLYPH_W) * OSD_SCALE;
+    s_panel_h = (OSD_PAD_Y * 2 + rows * (OSD_GLYPH_H + 1) - 1) * OSD_SCALE;
+    /* The volume bar's translucent grey. */
+    fill_rect_into(s_panel_img, s_panel_w, s_panel_h, 0, 0, s_panel_w, s_panel_h, 0xC0202020u);
+    for (int r = 0; r < rows; r++)
+        draw_text_into(s_panel_img, s_panel_w, s_panel_h, OSD_PAD_X,
+                       OSD_PAD_Y + r * (OSD_GLYPH_H + 1), line[r], 0xFFFFFFFFu);
+}
+
+int snes_osd_panel_image(const uint32_t **pixels, int *w, int *h) {
+    if (pixels) *pixels = s_panel_w ? s_panel_img : NULL;
+    if (w) *w = s_panel_w;
+    if (h) *h = s_panel_h;
+    return s_panel_w != 0;
+}
+
 /*
  * The status line and a toast can be visible at once (turbo held while a slot
  * is saved), so the image is up to two rows tall and sized to the longer of
@@ -471,7 +522,7 @@ static void rasterize(void) {
 /* ---- presenting ---------------------------------------------------------- */
 
 int snes_osd_needs_present(void) {
-    if (msg_visible() || s_status_active || volume_visible()) return 1;
+    if (msg_visible() || s_status_active || volume_visible() || s_panel_w) return 1;
     return s_needs_clear;
 }
 

@@ -103,6 +103,7 @@ static void StandardReviewPresented(void);
 #include "execution_mode.h"
 #include "host_relaunch.h"
 #include "pad_poller.h"
+#include "frame_times.h"
 #include "shader_warmup.h"
 #include "keybinds.h"
 #include "host_report.h"
@@ -639,23 +640,37 @@ static void EndFrameTimingPresent(FrameTiming *prior) {
   if (g_frame_timing_present_depth) --g_frame_timing_present_depth;
   g_frame_timing_present_scope = prior;
 }
+/* The frame-time panel ([General] FrameTimePanel): the stage timers below,
+ * summed per shown frame. Changes only at the top of the main loop, so no
+ * stage is ever half timed. */
+static bool g_frame_times_on;
+static SnesFrameTimes g_frame_times;
+static void NoteFrameTimeStage(unsigned stage, double elapsed) {
+  const int row = stage == kProfileGuest ? kSnesFrameTime_Guest :
+      stage == kProfileRaster || stage == kProfileAcquire || stage == kProfileCompose
+          ? kSnesFrameTime_Draw :
+      stage == kProfilePresent ? kSnesFrameTime_Present :
+      stage == kProfileWait ? kSnesFrameTime_Wait : -1;
+  if (row >= 0) SnesFrameTimes_Add(&g_frame_times, row, elapsed);
+}
 static HostProfileToken ProfileStart(void) {
   bool observe=HostObservationEnabled();
   bool cpu = observe;
 #if SNESRECOMP_PRIVATE_REVIEW
   cpu = cpu || g_frame_timing_present_scope;
 #endif
-  return (HostProfileToken){(g_profile || observe)?MonotonicSeconds():0,
+  return (HostProfileToken){(g_profile || observe || g_frame_times_on)?MonotonicSeconds():0,
                            cpu?ThreadCpuSeconds():-1};
 }
 static void ProfileEnd(unsigned stage, HostProfileToken start) {
-  if (!g_profile && !HostObservationEnabled()) return;
+  if (!g_profile && !g_frame_times_on && !HostObservationEnabled()) return;
   double at=MonotonicSeconds(), elapsed=at-start.wall;
   if (HostObservationEnabled()) {
     double cpu=ThreadCpuSeconds();
     HostObserve(SNES_HOST_PHASE,stage,at,elapsed,
         cpu>=0 && start.cpu>=0?cpu-start.cpu:-1,-1,NULL);
   }
+  if (g_frame_times_on) NoteFrameTimeStage(stage, elapsed);
   if (!g_profile || stage>=kProfileCount) return;
   g_timings[stage].total += elapsed;
   if (g_frame_timings) {
@@ -955,6 +970,7 @@ static void FrameDelayPresented(bool allowed, double started_at, double input_at
   const double simulated = FrameDelaySimulatedHz();
   double returned = MonotonicSeconds();
   const double swap_at = g_swap_at > 0 && simulated <= 0 ? g_swap_at : returned;
+  HostProfileToken display_wait = ProfileStart();
   if (simulated > 0) {
     SleepUntil(ceil(returned * simulated + 1e-6) / simulated);
     returned = MonotonicSeconds();
@@ -965,6 +981,7 @@ static void FrameDelayPresented(bool allowed, double started_at, double input_at
     if (target > 0 ? returned < target - 0.5 * g_frame_delay.margin : returned - swap_at < 0.001)
       if (WaitForCompositor()) returned = MonotonicSeconds();
   }
+  if (g_frame_times_on) NoteFrameTimeStage(kProfilePresent, returned - display_wait.wall);
   if (allowed)
     snes_host_frame_delay_presented(&g_frame_delay, &g_frame_delay_vblank, started_at,
                                     swap_at, returned, periods);
@@ -988,6 +1005,45 @@ static void ReportFrameDelayTotals(void) {
         FrameDelaySimulatedHz() > 0 ? "SIMULATED display" : "as the host sees it",
         g_input_latency.sum / (double)g_input_latency.frames * 1000,
         g_input_latency.maximum * 1000, (unsigned long long)g_input_latency.frames);
+}
+
+/* A picture reached the screen (or the end of the present path, unseen).
+ * `expected`: how long after the last one it was due; 0 when unpaced. */
+static void NoteFrameTimesPresent(double expected) {
+  if (!g_frame_times_on) return;
+  SnesFrameTimes_Presented(&g_frame_times, MonotonicSeconds(), expected);
+  static unsigned until_redraw;
+  if (until_redraw-- > 0) return;
+  until_redraw = 29;   /* twice a second: readable, and cheap */
+  char text[256];
+  SnesFrameTimes_Panel(&g_frame_times, text, sizeof(text));
+  snes_osd_set_panel(text);
+}
+
+static void UpdateFrameTimesSwitch(void) {
+  static int env = -2;
+  if (env == -2) {
+    /* SNESRECOMP_FRAME_TIME_PANEL=0|1: overrides [General] FrameTimePanel for one run
+     * (docs/FRAME_PACING.md). */
+    env = SnesHostEnvSwitch(HostGetenv("FRAME_TIME_PANEL"));
+  }
+  const bool on = env >= 0 ? env != 0 : g_config.frame_time_panel;
+  if (on == g_frame_times_on) return;
+  g_frame_times_on = on;
+  g_frame_times.last_present = 0;
+  if (!on) snes_osd_set_panel(NULL);
+}
+
+static void ReportFrameTimes(void) {
+  const SnesFrameTimes *t = &g_frame_times;
+  if (!t->frames) return;
+  host_report_breadcrumb("frame times: frames=%llu missed_vblanks=%llu",
+                         (unsigned long long)t->frames, (unsigned long long)t->missed);
+  for (int r = 0; r < kSnesFrameTime_Count; ++r) {
+    const SnesFrameTimeStats s = SnesFrameTimes_Session(t, r);
+    host_report_breadcrumb("frame times: %s mean_ms=%.3f p95_ms=%.1f max_ms=%.3f",
+                           SnesFrameTimes_Name(r), s.mean * 1000, s.p95 * 1000, s.maximum * 1000);
+  }
 }
 
 /* glFinish after each swap while a refresh lock, vsync-aligned presentation
@@ -2848,6 +2904,12 @@ static void ComposeOsdScaledInto(uint8 *dst, int pitch, uint32_t *layer, int dst
     const int bw = w * sx / scale_div, bh = h * sy / scale_div;
     OsdBlit(dst, pitch, layer, dst_w, dst_h, px, w, h,
             dst_w - bw - 4 * sx / scale_div, (dst_h - bh) / 2, bw, bh);
+  }
+  /* The frame-time panel, bottom left. */
+  if (snes_osd_panel_image(&px, &w, &h)) {
+    const int bw = w * sx / scale_div, bh = h * sy / scale_div;
+    OsdBlit(dst, pitch, layer, dst_w, dst_h, px, w, h,
+            4 * sx / scale_div, dst_h - bh - 4 * sy / scale_div, bw, bh);
   }
   snes_osd_present_done();
 }
@@ -7178,6 +7240,7 @@ static void PresentAligned(SnesHostClock *clock, const SnesHostVsyncPlan *plan,
   bool blocked = snes_host_vsync_presented(&g_vblank, dispatched, plan->scanout, returned);
   g_vsync_last_scanout = plan->scanout;
   NotePresentTiming(dispatched, returned, true, blocked, flushed);
+  NoteFrameTimesPresent(period);
   g_present_scanout = 0;
 }
 
@@ -8395,6 +8458,7 @@ error_reading:;
   bool delay_allowed = false;
   double delay_planned = 0;   /* the start time the last pass waited for */
   while (running && !HeadlessCapture_Failed()) {
+    UpdateFrameTimesSwitch();
     /* When this pass drains events: the age of the input its frame reads. */
     const bool time_input = delay_allowed || FrameDelaySimulatedHz() > 0;
     const double input_at = time_input ? MonotonicSeconds() : 0;
@@ -8771,6 +8835,7 @@ error_reading:;
       g_present_alpha = 1;
       if (snes_savestate_menu_is_open()) PresentFrozenWithOverlay();
       else DrawPpuFrameWithPerf();
+      NoteFrameTimesPresent(RtlLastFramePeriods() / g_simulation_hz);
       ++presentations;
       continue;
     }
@@ -8860,6 +8925,7 @@ error_reading:;
           DrawPpuFrameWithPerf();
           ++presentations;
           NotePresentTiming(presented_at, MonotonicSeconds(), false, false, false);
+          NoteFrameTimesPresent(1.0 / presentation_hz);
           /* Count deadlines at dispatch, not after the render/upload cost:
            * crossing the next deadline while drawing does not consume it. */
           snes_host_clock_presentation_done(&video_clock, presented_at);
@@ -9199,6 +9265,8 @@ error_reading:;
       delay_planned = 0;
       ++presentations;
       NotePresentTiming(presented_at, MonotonicSeconds(), false, false, false);
+      NoteFrameTimesPresent(!paced_realtime ? 0 : paced_custom ? 1.0 / presentation_hz :
+          RtlLastFramePeriods() / (g_lock_refreshes ? g_lock_hz : g_simulation_hz));
       snes_host_clock_presentation_done(&video_clock, presented_at);
       if (paced_realtime) NoteFramePacingPresent(MonotonicSeconds(), RtlLastFramePeriods());
     }
@@ -9357,6 +9425,7 @@ error_reading:;
           g_timings[i].maximum * 1000, g_timings[i].maximum_frame);
   }
   ReportFrameDelayTotals();
+  ReportFrameTimes();
   MotionReport(g_profile);
   SnesMotionShutdown();
 

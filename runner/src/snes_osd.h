@@ -120,6 +120,13 @@ void snes_osd_note_volume(int percent);
 int  snes_osd_volume_image(const uint32_t **pixels, int *w, int *h);
 void snes_osd_present_done(void);
 
+/* A small block of text (lines separated by '\n') that stays up until it is
+ * replaced; NULL or "" takes it down. The host shows it at the bottom left.
+ * Up to 8 lines of 28 characters; the rest is cut. The image is redrawn only
+ * when the text changes. */
+void snes_osd_set_panel(const char *text);
+int  snes_osd_panel_image(const uint32_t **pixels, int *w, int *h);
+
 /* SDL_Renderer path: draw the overlay over the current backbuffer. */
 struct SDL_Renderer;
 void snes_osd_draw_sdl(struct SDL_Renderer *renderer);

@@ -961,6 +961,13 @@ echo "=== desktop pacing clock (refresh lock, vsync estimate, automatic frame de
     -lm -o "$OUT/host_clock_test"
 "$OUT/host_clock_test"
 
+echo "=== frame-time panel numbers ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 -UNDEBUG \
+    -I "$ROOT/runner/src/desktop" \
+    "$ROOT/tests/host/frame_times_test.c" \
+    -lm -o "$OUT/frame_times_test"
+"$OUT/frame_times_test"
+
 echo "=== config.ini round trip (launcher-editable settings) ==="
 # Needs SDL headers for the keycode names config.c resolves [KeyMap] through
 # (no window, no device). Skipped rather than failed where they are absent.

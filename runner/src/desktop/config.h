@@ -164,6 +164,10 @@ typedef struct Config {
    * reaches the screen sooner. Host timing only; not DisableFrameDelay, which
    * turns pacing off. SNESRECOMP_AUTO_FRAME_DELAY overrides. host_clock.h. */
   bool auto_frame_delay;
+  /* [General] FrameTimePanel (default 0): a small on-screen table of where
+   * each frame's time goes, and the same numbers in the log at exit.
+   * SNESRECOMP_FRAME_TIME_PANEL overrides. frame_times.h. */
+  bool frame_time_panel;
 
   // Boot straight to the game, skipping the GUI launcher, on subsequent runs.
   // Set from the launcher's dashboard checkbox. Force the launcher back with the

@@ -464,6 +464,9 @@ static void test_title_config_keys(void) {
   CHECK(!g_config.auto_frame_delay, "AutoFrameDelay is not off by default");
   CHECK(ConfigSetKey(kPath, "General", "AutoFrameDelay", "1") == 1 && g_config.auto_frame_delay,
         "AutoFrameDelay not live");
+  CHECK(!g_config.frame_time_panel, "FrameTimePanel is not off by default");
+  CHECK(ConfigSetKey(kPath, "General", "FrameTimePanel", "1") == 1 && g_config.frame_time_panel,
+        "FrameTimePanel not live");
   CHECK(ConfigSetKey(kPath, "Graphics", "Fullscreen", "1") == 1 && g_config.fullscreen == 1,
         "Fullscreen not live");
   CHECK(ConfigGetKey(kPath, "Graphics", "Fullscreen", v, sizeof(v)) == 1 && !strcmp(v, "1"),

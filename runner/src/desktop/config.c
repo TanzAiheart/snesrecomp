@@ -758,6 +758,8 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.controller_thread);
     } else if (StringEqualsNoCase(key, "AutoFrameDelay")) {
       return ParseBool(value, &g_config.auto_frame_delay);
+    } else if (StringEqualsNoCase(key, "FrameTimePanel")) {
+      return ParseBool(value, &g_config.frame_time_panel);
     } else if (StringEqualsNoCase(key, "EnableSnes9xOracle")) {
       return ParseBool(value, &g_config.enable_snes9x_oracle);
     } else if (StringEqualsNoCase(key, "SkipLauncher")) {
