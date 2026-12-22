@@ -1804,7 +1804,10 @@ static void aot_resume_walk(int slot, uint32_t pc, uint16_t at_s,
            (hrv == 2 || hrv == 3 || (hrv == 0 && !k))) {
         /* A frame whose RTS/RTL already ran (S above its entry: a return to
          * the interpreter owner) continues nowhere; its caller does. */
-        if (at_s <= entry_s)
+        /* The innermost frame may also have moved S to a stack of its own (TCS
+         * to a table it pulls from): far above its entry, further than any
+         * return pops. It resumes only at that S and PC, in its variant. */
+        if (at_s <= entry_s || (!k && pc && at_s - entry_s > 0x100))
             chain[k++] = (AotResumeRec){ pc, at_s, entry_s, hrv, cpu_entry_frame_fn(slot) };
         /* A dispatch-ABI frame (no return frame: entered by a jump or a
          * dispatched return) has no caller continuation to record. */

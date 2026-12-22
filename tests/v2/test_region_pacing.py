@@ -150,6 +150,15 @@ def test_terminal_or_live_dispatch_stays_unpaced():
     assert plan(insn, _dispatch_lines(insn), 6, live_operand=True) is None
 
 
+def test_pei_falls_back_only_when_an_access_may_reach_io():
+    block = _emit("D4 10 68 60", m=0).split("L_8000_M0X1:", 1)[1].split("L_8002", 1)[0]
+    guard, charge = block.index("interp_tier_dispatch_tail"), block.index("cpu->cycles +=")
+    assert guard < charge
+    assert "cpu->S >= 0x1FFCu" in block[:guard]                 # the push
+    assert "(uint16)(cpu->D + 0x10u)) >= 0x1FFFu" in block[:guard]  # the read
+    assert "unmodeled" not in block
+
+
 @pytest.mark.parametrize("code", ["B1 10 60", "02 01 60", "54 7E 7F 60", "FB 60"])
 def test_mmio_or_unmodeled_instruction_falls_back_before_charge(code):
     source = _emit(code)
@@ -316,6 +325,8 @@ static int check(const char *name, RecompReturn (*fn)(CpuState *),
         ("Stack", "48 68 DA FA 5A 7A 08 28 8B AB 0B 2B 60", 1, 1, 0),
         ("WideStack", "48 68 DA FA 5A 7A 0B 2B 60", 0, 0, 0),
         ("Effective", "F4 34 12 68 68 60", 1, 1, 0),
+        ("Indirect", "A9 34 12 85 10 D4 10 A9 00 00 68 85 12 60", 0, 0, 0),
+        ("IndirectDl", "A9 34 12 85 10 D4 10 A9 00 00 68 85 12 60", 0, 0, 0x101),
         ("BranchTaken", "A9 01 D0 01 EA 60", 1, 1, 0),
         ("BranchNotTaken", "A9 00 D0 01 EA 60", 1, 1, 0),
         ("DirectCall", "20 10 80 60 " + "EA " * 12 + "EA 60", 1, 1, 0),
