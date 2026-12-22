@@ -307,6 +307,16 @@ RecompReturn (*g_cpu_entry_fn[64])(CpuState *);
                      harness_transform=instrument)
 
 
+# The frame's variant holds $03:9002 and nothing else.
+_VARIANT_STUB = r'''
+static RecompReturn held(CpuState *cpu) { (void)cpu; return 0; }
+static RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32_t pc,
+    RecompReturn (*fn)(CpuState *)))(CpuState *) {
+  (void)cpu; (void)fn; return pc==0x039002 ? held : NULL;
+}
+'''
+
+
 def test_resume_walk_binds_actual_pop_instead_of_jsr_width(tmp_path):
     from test_hle_func_seam import _compiler
     from test_region_pacing import _c_function
@@ -339,7 +349,7 @@ static int cpu_entry_frame(int slot, uint16_t *entry, uint8_t *hrv, int *tail) {
     # Skip the forward declaration when extracting the real implementation.
     at = bridge.index('static void aot_resume_push(', bridge.index('static void aot_resume_push(')+1)
     source += _c_function(bridge[at:], 'aot_resume_push')
-    source += _c_function(bridge, 'aot_resume_walk')
+    source += _VARIANT_STUB + _c_function(bridge, 'aot_resume_walk')
     if 'static void aot_resume_note_return(' in bridge:
         source += _c_function(bridge, 'aot_resume_note_return')
     else:
@@ -347,12 +357,12 @@ static int cpu_entry_frame(int slot, uint16_t *entry, uint8_t *hrv, int *tail) {
     source += r'''
 int main(void) {
   AotResumeRec chain[64];
-  aot_resume_walk(1,0x039002,0x1fa,chain,0);
+  aot_resume_walk(NULL,1,0x039002,0x1fa,chain,0);
   assert(s_aot_resume_n==2);
   /* The child resumes, yields again at its entry S, and is captured again.
    * Its pending caller must survive even though the bounds are equal. */
   --s_aot_resume_n;
-  aot_resume_walk(1,0x039003,0x1fa,chain,0);
+  aot_resume_walk(NULL,1,0x039003,0x1fa,chain,0);
   assert(s_aot_resume_n==2);
   --s_aot_resume_n;
   /* An internal return below the child entry cannot bind the parent. */
@@ -362,6 +372,15 @@ int main(void) {
   aot_resume_note_return(0x008004,0x1fd);
   assert(s_aot_resume_n==1 && s_aot_resume[0].s==0x1fd);
   assert(s_aot_resume[0].pc==0x008004 && s_aot_resume[0].entry_s==0x1fd);
+  /* The frame moved S to a table of its own just above its stack: recorded at
+   * that S. Not when its variant does not hold the PC, nor at an S a plain
+   * return leaves: that frame is over. */
+  s_aot_resume_n=0; aot_resume_walk(NULL,1,0x039002,0x1ff,chain,0);
+  assert(s_aot_resume_n==2 && s_aot_resume[1].s==0x1ff && s_aot_resume[1].entry_s==0x1fa);
+  s_aot_resume_n=0; aot_resume_walk(NULL,1,0x039010,0x1ff,chain,0);
+  assert(s_aot_resume_n==1 && s_aot_resume[0].entry_s==0x1fd);
+  s_aot_resume_n=0; aot_resume_walk(NULL,1,0x039002,0x1fc,chain,0);
+  assert(s_aot_resume_n==1 && s_aot_resume[0].entry_s==0x1fd);
   return 0;
 }
 '''
@@ -471,7 +490,7 @@ static int dispatch_has_rom_mirror(uint32 pc24) { (void)pc24; return 0; }
     /* The unwind's record: the frame (popped slot 0) with its variant. */
     s_aot_resume_n = 0;
     AotResumeRec chain[AOT_RESUME_RECS];
-    aot_resume_walk(0, 0x008003, cpu.S, chain, 0);
+    aot_resume_walk(&cpu, 0, 0x008003, cpu.S, chain, 0);
     if (s_aot_resume_n != 1 || s_aot_resume[0].pc != 0x008003 ||
         s_aot_resume[0].fn != Case_M1X1) fails++;
     const AotResumeRec r = s_aot_resume[0];
@@ -610,16 +629,16 @@ static int cpu_entry_frame(int slot, uint16_t *entry, uint8_t *hrv, int *tail) {
 '''
     at = bridge.index('static void aot_resume_push(', bridge.index('static void aot_resume_push(')+1)
     source += _c_function(bridge[at:], 'aot_resume_push')
-    source += _c_function(bridge, 'aot_resume_walk')
+    source += _VARIANT_STUB + _c_function(bridge, 'aot_resume_walk')
     source += r'''
 int main(void) {
   AotResumeRec chain[64];
   inner_hrv = 0;                      /* dispatch ABI: recorded, chain ends */
-  aot_resume_walk(1,0x039002,0x1f8,chain,0);
+  aot_resume_walk(NULL,1,0x039002,0x1f8,chain,0);
   assert(s_aot_resume_n==1 && s_aot_resume[0].hrv==0 && s_aot_resume[0].pc==0x039002);
   s_aot_resume_n = 0;
   inner_hrv = 2;                      /* paired: its caller is recorded too */
-  aot_resume_walk(1,0x039002,0x1f8,chain,0);
+  aot_resume_walk(NULL,1,0x039002,0x1f8,chain,0);
   assert(s_aot_resume_n==2);
   return 0;
 }
