@@ -222,7 +222,7 @@ Players can rebind these keys in the `[KeyMap]` section of `config.ini`.
 
 An older file is read like this: entries after the fourth on its `Load` and
 `Save` lines are ignored, with one log line. A panel or rewind key that an earlier
-version shipped (F11, F12, and the title's own `old_rewind_key`) becomes F7 or F8,
+version shipped (F11, F12, Backspace, and the title's own `old_rewind_key`) becomes F7 or F8,
 once; the host then writes `KeyMapVersion = 2`, and any key set after that stays.
 Every other key in the file is the player's and stays.
 

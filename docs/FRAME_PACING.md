@@ -321,6 +321,9 @@ config.ini and has nothing to do with `TurboSpeed`.
   frames while the speed is in force, without interpolation.
 - No run-ahead or automatic frame delay, and audio takes the Turbo path.
   `turbo_changed` is called, so music kept at normal tempo works unchanged.
+  A title that plays that music from its own normal-speed copy hears it skip
+  ahead at each release: keep the copy audible until the song changes or the
+  scene ends.
 - While the player holds Turbo, Turbo decides (its cap, or no cap); there is
   no second `turbo_changed(1)`. On release the title speed applies again.
 - The on-screen TURBO label is for the player's own Turbo only.
