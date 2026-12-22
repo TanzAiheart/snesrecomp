@@ -126,6 +126,8 @@ pub struct BankCfg {
     /// decoder already forks the post-call continuation on.
     pub exit_mx_set: Vec<(u8, u32, u8, u8, Vec<(u8, u8)>)>,
     pub auto_vectors: bool,
+    /// Do not copy this bank's `func` entries to its HiROM aliases.
+    pub no_hirom_alias_entries: bool,
     pub indirect_dispatch: Vec<IndirectDispatch>,
     pub inline_dispatch_loops: BTreeSet<u32>,
     pub terminal_jsr: BTreeSet<u32>,
@@ -262,6 +264,10 @@ pub fn parse_bank_cfg(text: &str, path: &str) -> Result<BankCfg, String> {
         }
         // comment = ... (ignored)
         if head == "comment" && stripped.contains('=') {
+            continue;
+        }
+        if head == "no_hirom_alias_entries" {
+            cfg.no_hirom_alias_entries = true;
             continue;
         }
         if head == "auto_vectors" {

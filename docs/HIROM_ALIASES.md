@@ -26,6 +26,14 @@ target banks. Null dispatch slots remain null. This distinction is enforced in
 both decoders before native analysis or emission, so an alias cannot call a
 full-bank body in place of its separately analyzed low-bank continuation.
 
+`no_hirom_alias_entries` in a bank cfg keeps that bank's `func` entries out of
+its aliases. A title that jumps to C0+ at reset and never executes from the
+mirrors otherwise generates and compiles every body twice (bytes in the upper
+half can also be decoded from 00/80, where a near call below $8000 is not ROM).
+Exit, dispatch and hook contracts still expand. If the title does enter an
+alias, that code runs on the interpreter; coverage capture shows it. Default
+off, output unchanged without it.
+
 Coverage reports include `rom_pc24` for physical grouping while retaining
 the raw target, execution variant, outcomes and qualification provenance.
 A successful C0 run cannot qualify bank 00. Coverage remains an analysis

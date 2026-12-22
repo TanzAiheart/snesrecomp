@@ -157,6 +157,24 @@ def test_native_analyzes_short_jump_in_its_live_bank(hirom):
     assert VariantKey(0x009000, 1, 1) not in manifest.nodes  # forced roots stay in LLE
 
 
+def test_no_hirom_alias_entries_limits_bodies_to_the_authored_bank(hirom):
+    _, image, cfg = hirom
+    text = 'bank = C0\nfunc Lower 1000\nexit_mx_variant c01000 1 1 1 1\n'
+    banks = lambda manifest: {key.pc24 >> 16 for key in manifest.nodes
+                              if key.pc24 & 0xFFFF == 0x1000}
+    for extra, expected in (('', {0x40, 0xC0}),
+                            ('no_hirom_alias_entries\n', {0xC0})):
+        (cfg / 'bankc0.cfg').write_text(text + extra)
+        loaded = {bank: value for bank, _, value in _load_cfgs(cfg)}
+        assert {b for b, c in loaded.items()
+                if any(e.start == 0x1000 for e in c.entries)} == expected
+        # contracts are still shared with the alias
+        assert (0x40, 0x1000, 1, 1, 1, 1) in loaded[0xC0].exit_mx_at_per_variant
+        manifest, _, _, _ = build_manifest_native(
+            rom_path=image, cfg_dir=cfg, max_insns=64)
+        assert banks(manifest) == expected
+
+
 def test_emitter_and_native_agree_on_hirom_alias_contracts(hirom, tmp_path):
     rom, image, cfg = hirom
     rom[0x9000:0x9002] = bytes.fromhex('ea60')

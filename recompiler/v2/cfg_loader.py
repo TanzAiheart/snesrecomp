@@ -145,6 +145,11 @@ class BankCfg:
     # --tier-down-stubs CLI flag forces it on regardless. Bring-up aid —
     # shipped titles omit it (default off).
     tier_down_stubs: bool = False
+    # `no_hirom_alias_entries` directive -- this bank's `func` entries are not
+    # copied to its HiROM aliases, so no body is generated for execution banks
+    # the title never uses. Exit, dispatch and hook contracts still expand; an
+    # alias that does execute runs on the interpreter or an XOR-80 mirror body.
+    no_hirom_alias_entries: bool = False
     # `indirect_dispatch` directives — authorise the decoder to recover
     # the static target list of an indirect JMP/JML/JSR. Each entry is
     # a dict with keys:
@@ -381,6 +386,9 @@ def load_bank_cfg(path: str) -> BankCfg:
             # tier_down_stubs — opt into the Phase-4 bank-miss interpreter
             # tier (see BankCfg.tier_down_stubs). Game-wide; place once in any
             # bank cfg. The --tier-down-stubs CLI flag forces it on regardless.
+            if head == 'no_hirom_alias_entries':
+                cfg.no_hirom_alias_entries = True
+                continue
             if head == 'tier_down_stubs':
                 cfg.tier_down_stubs = True
                 continue

@@ -59,7 +59,10 @@ pub fn expand_for_mapping(cfgs: Vec<BankCfg>, mapping: RomMapping) -> Vec<BankCf
                 (start < end && aliases(start)).then_some((start, end))
             };
             for entry in &src.entries {
-                if aliases(entry.start) && !dst.entries.iter().any(|e| e.start == entry.start) {
+                if !src.no_hirom_alias_entries
+                    && aliases(entry.start)
+                    && !dst.entries.iter().any(|e| e.start == entry.start)
+                {
                     let mut entry = entry.clone();
                     entry.name = None;
                     dst.entries.push(entry);

@@ -36,7 +36,8 @@ def expand_hirom_cfgs(parsed):
 
             present = {e.start for e in dst.entries}
             for entry in cfg.entries:
-                if entry.start not in present and aliases(entry.start):
+                if (not cfg.no_hirom_alias_entries and entry.start not in present
+                        and aliases(entry.start)):
                     copy = deepcopy(entry)
                     copy.name = None  # one authored friendly symbol, exact-bank bodies
                     dst.entries.append(copy)
