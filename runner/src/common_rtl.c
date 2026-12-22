@@ -301,6 +301,26 @@ void rtl_apu_restore_pacing(uint64_t frame_start_master, uint8_t frame_time_vali
  * the CPU runs fast. Legacy uncapped turbo has no factor; delivery then
  * keeps only the newest PCM that fits the target cushion, as before. */
 static bool g_audio_fast_forward; /* legacy uncapped-turbo drop mode */
+/* Coupled burn (transition/load-lock skipping with the SPC advancing
+ * 1:1 with the guest): the producer wait must not cap the guest at
+ * realtime -- each burned guest frame makes ~534 natives, so a
+ * 4096-native high-water mark stalls every present for the excess
+ * (~270 ms at 20 frames/present on device). While set, the wait is
+ * bypassed and delivery drops PCM beyond the startup cushion,
+ * keeping the newest samples, exactly like legacy turbo. The SPC
+ * timeline itself is untouched (still guest-coupled, so upload
+ * handshakes complete); only host delivery sheds the surplus.
+ * A cue/jingle that starts before the burn keeps its already-queued
+ * cushion (~67 ms) plus the newest cushion at burn end; the middle
+ * is dropped, so a long jingle is truncated, not stretched. */
+static bool g_audio_coupled_burn;
+static uint64_t s_audio_coupled_burn_presents;
+static uint64_t s_audio_coupled_burn_drops;
+/* Area music-gap detection: consecutive zero-only native PCM,
+ * counted in guest-frame units (~534 natives/frame). Updated in
+ * the delivery drain; read by title hooks. */
+static uint64_t s_audio_zero_pcm_natives;
+static uint64_t s_audio_zero_pcm_max_frames;
 static RtlApuFfClock s_apu_ff_clock = {1000, 0, 0, false, 0};
 static void (*g_audio_producer_wait)(void);
 static _Thread_local bool g_audio_producer_wait_active;
@@ -725,6 +745,7 @@ uint64_t RtlStateGeneration(void) { return s_state_generation; }
 static void rtl_reset_audio_state(void) {
   RtlApuLock();
   g_audio_fast_forward = false;
+  g_audio_coupled_burn = false;
   rtl_apu_ff_clock_init(&s_apu_ff_clock);
   rtl_reset_audio_delivery();
   if (g_spc_player) g_spc_player->initialize(g_spc_player);
@@ -2838,6 +2859,7 @@ void RtlAudioSetProducerWait(void (*wait_for_consumer)(void)) {
 
 void RtlAudioWaitForConsumer(void) {
   if (!g_audio_producer_wait || g_audio_fast_forward ||
+      g_audio_coupled_burn ||
       rtl_apu_ff_active(&s_apu_ff_clock) ||
       g_rtl_speculative_frame || g_audio_producer_wait_active)
     return;
@@ -2860,6 +2882,23 @@ void RtlAudioSetFastForward(bool active) {
  * restores 1:1 advance (accumulated lag is kept, so there is no
  * catch-up burst). Only the master-clock APU model can decouple; the
  * frame-quantized model keeps the legacy drop behaviour. */
+static void rtl_audio_trim_coupled_burn_locked(void);
+void RtlAudioSetCoupledBurn(bool active) {
+  if (active == g_audio_coupled_burn) return;
+  RtlApuLock();
+  if (active) {
+    g_audio_coupled_burn = true;
+    ++s_audio_coupled_burn_presents;
+  } else {
+    /* Trim the FIFO to the cushion now (keeping the newest PCM),
+     * so the first post-burn guest frame cannot stall on the
+     * producer wait before the next device callback drops it. */
+    rtl_audio_trim_coupled_burn_locked();
+    g_audio_coupled_burn = false;
+  }
+  RtlApuUnlock();
+}
+
 void RtlAudioSetFastForwardFactor(double factor) {
   RtlApuLock();
   if (rtl_apu_master_clock()) {
@@ -2999,12 +3038,29 @@ uint32_t RtlAudioQueuedNatives(void) {
  * produces PCM in real time, so everything is pushed. Only legacy
  * uncapped turbo keeps just the newest natives that fit the startup
  * cushion, so it leaves no stale latency behind when it ends. */
+uint32_t RtlAudioZeroPcmGuestFrames(void) {
+  return (uint32_t)(s_audio_zero_pcm_natives / 534u);
+}
+
 static void rtl_audio_drain_natives(Dsp *dsp) {
   uint32_t available = dsp_available(dsp);
   if (!available) return;
   uint32_t got = dsp_getSamples(dsp, s_audio_drain, (int)available);
+  {
+    bool nonzero = false;
+    for (uint32_t i = 0; i < got * 2u; ++i)
+      if (s_audio_drain[i] != 0) { nonzero = true; break; }
+    if (nonzero) {
+      uint64_t frames = s_audio_zero_pcm_natives / 534u;
+      if (frames > s_audio_zero_pcm_max_frames)
+        s_audio_zero_pcm_max_frames = frames;
+      s_audio_zero_pcm_natives = 0;
+    } else {
+      s_audio_zero_pcm_natives += got;
+    }
+  }
   const int16 *first = s_audio_drain;
-  if (g_audio_fast_forward) {
+  if (g_audio_fast_forward || g_audio_coupled_burn) {
     double fill = recomp_audio_fill_ms(s_audio_bridge);
     double room_ms = RTL_AUDIO_TARGET_MS - fill;
     uint32_t room = room_ms > 0 ? (uint32_t)(room_ms * RTL_AUDIO_NATIVE_RATE / 1000.0) : 0;
@@ -3012,11 +3068,18 @@ static void rtl_audio_drain_natives(Dsp *dsp) {
       uint32_t dropped = got - room;
       audio_trace_on_fast_forward_discard(dropped, room);
       s_audio_bridge_fast_forward_drops += dropped;
+      if (g_audio_coupled_burn && !g_audio_fast_forward)
+        s_audio_coupled_burn_drops += dropped;
       first += (size_t)dropped * 2;
       got = room;
     }
   }
   recomp_audio_push(s_audio_bridge, first, (int)got);
+}
+
+static void rtl_audio_trim_coupled_burn_locked(void) {
+  if (!s_audio_bridge || !g_snes || !g_snes->apu) return;
+  rtl_audio_drain_natives(g_snes->apu->dsp);
 }
 
 static void rtl_audio_deliver(Dsp *dsp, int16 *out, int frames) {
@@ -3079,6 +3142,11 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity) {
   const double ff_factor = rtl_apu_ff_factor(&s_apu_ff_clock);
   const bool ff_decoupled = rtl_apu_ff_active(&s_apu_ff_clock);
   const bool ff_legacy = g_audio_fast_forward;
+  const bool coupled_burn = g_audio_coupled_burn;
+  const uint64_t coupled_presents = s_audio_coupled_burn_presents;
+  const uint64_t coupled_drops = s_audio_coupled_burn_drops;
+  const uint64_t zero_pcm_frames = s_audio_zero_pcm_natives / 534u;
+  const uint64_t zero_pcm_max = s_audio_zero_pcm_max_frames;
   const double ff_lag_ms = (double)rtl_apu_ff_lag_master(
       &s_apu_ff_clock, g_cpu.master_cycles) * 1000.0 /
       (double)RTL_MASTER_PER_SEC;
@@ -3091,7 +3159,9 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity) {
       "\"underrun_events\":%llu,\"overflow_drops\":%llu,\"stretch_events\":%llu,"
       "\"stretch_frames\":%llu,\"fast_forward_drops\":%llu,\"recoveries\":%llu,"
       "\"ff_audio_mode\":\"%s\",\"ff_factor\":%.3f,\"apu_lag_ms\":%.3f,"
-      "\"ff_resyncs\":%llu}",
+      "\"ff_resyncs\":%llu,\"coupled_burn\":%s,"
+      "\"coupled_burn_presents\":%llu,\"coupled_burn_drops\":%llu,"
+      "\"zero_pcm_guest_frames\":%llu,\"zero_pcm_max_frames\":%llu}",
       open ? "true" : "false", RTL_AUDIO_NATIVE_RATE, rate, RTL_AUDIO_TARGET_MS, fill,
       stats.last_correction,
       (unsigned long long)(past.pushed_frames + stats.pushed_frames),
@@ -3102,8 +3172,14 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity) {
       (unsigned long long)(past.stretch_frames + stats.stretch_frames),
       (unsigned long long)ff_drops, (unsigned long long)recoveries,
       ff_decoupled ? "apu-decoupled-normal-tempo"
-                   : ff_legacy ? "legacy-turbo-drop" : "normal",
-      ff_factor, ff_lag_ms, (unsigned long long)ff_resyncs);
+                   : ff_legacy ? "legacy-turbo-drop"
+                   : coupled_burn ? "coupled-burn-drop" : "normal",
+      ff_factor, ff_lag_ms, (unsigned long long)ff_resyncs,
+      coupled_burn ? "true" : "false",
+      (unsigned long long)coupled_presents,
+      (unsigned long long)coupled_drops,
+      (unsigned long long)zero_pcm_frames,
+      (unsigned long long)zero_pcm_max);
 }
 
 /* Battery-backed SRAM + savestate slots live under RtlSaveRoot() (default

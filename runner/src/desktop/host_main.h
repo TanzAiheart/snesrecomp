@@ -365,6 +365,45 @@ typedef struct SnesDesktopHostGame {
   int content_preparation_reports_progress;
   /* App battery/state base; NULL derives it from sram_path, then saves. */
   const char *save_root;
+  /* Title gameplay tweaks: input injection + extra simulation steps.
+   * transform_input is called on the emulation thread once per real
+   * guest frame (including extra steps) with the final input word
+   * (seat layout as the input observer) and returns the word to run;
+   * the observer/recorder sees the transformed word. extra_sim_steps
+   * is called once per presented iteration before the frame, with the
+   * user input word, and returns how many extra guest frames (0..23,
+   * clamped) to run in the same presented iteration with that same
+   * user word (transform_input still applies per guest frame;
+   * after_run_frame fires per guest frame; presentation happens once).
+   * The APU fast-forward factor scales by (1 + extra) so audio stays
+   * at normal tempo, unless extra_sim_steps_audio_scale returns a
+   * different multiplier for this iteration (e.g. 1.0 for load-lock
+   * skipping, where decoupling the APU stretches the guest wait for
+   * the SPC upload handshake and negates the saving; the APU then
+   * advances with the guest and excess samples are dropped).
+   * NULL / returning the word unchanged / 0 is
+   * exactly the previous behaviour. Neither hook runs for netplay or
+   * prepare frames; run-ahead is bypassed for an iteration that runs
+   * extra steps. Scripted input is sampled once per presented
+   * iteration, so a script driving extra steps is presented-frame
+   * indexed, not guest-frame indexed. */
+  uint32_t (*transform_input)(uint32_t word);
+  int (*extra_sim_steps)(uint32_t word);
+  double (*extra_sim_steps_audio_scale)(int extra_steps);
+  /* Optional, coupled burn only (extra steps with audio scale 1.0):
+   * rechecked before every extra step, after the host's per-present
+   * emulation deadline, so a burn stops at the scene flip instead
+   * of committing the whole requested present into the next scene
+   * with stale held input. Return nonzero to run one more extra
+   * frame. The host also time-budgets coupled burn
+   * (SNESRECOMP_BURN_BUDGET_MS, default 9 ms of emulation per
+   * presented iteration) and skips pixel raster + state-frame
+   * noting for intermediate extra frames (final frame only), so
+   * the transition steps smoothly instead of freezing per present.
+   * Coupled burn bypasses the audio producer wait and drops PCM
+   * beyond the delivery cushion (RtlAudioSetCoupledBurn); the SPC
+   * stays guest-coupled. NULL = requested steps run as before. */
+  int (*extra_sim_steps_still_active)(void);
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */
