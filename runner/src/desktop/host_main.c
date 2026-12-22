@@ -90,6 +90,7 @@
 #include "recomp_diagnostics/review_server.h"
 static void StandardReviewPresented(void);
 #endif
+#include "headless_tas.h"
 #include "coverage_bundle.h"
 #include "secondary_views.h"
 #include "presentation_history.h"
@@ -116,6 +117,9 @@ static void StandardReviewPresented(void);
 
 #if defined(RECOMP_LAUNCHER)
 #include "recomp_launcher.h"   /* recomp_launcher_run_window() */
+#ifdef RECOMP_LAUNCHER_HAS_CAMERA_ZOOM
+#include "recomp_camera.h"
+#endif
 #include "hd_host_mod.h"
 #include "launcher_video.h"
 #include "launcher_profile.h"  /* launcher_profile_apply("snes", &gi) */
@@ -4779,6 +4783,8 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
   const int force_launcher = args.force_launcher;
   /* Prepare unattended outputs before SDL and skip the launcher. */
   const bool capture_mode = HeadlessCapture_Configure(&args);
+  if (HeadlessCapture_HasInput()) RtlSetRawDpad(true);  /* a script's input is replayed verbatim */
+  { extern uint8_t g_joypad_read_mark; HeadlessCapture_SetJoypadReadMark(&g_joypad_read_mark); }
   if (HeadlessCapture_Failed()) {
     HeadlessCapture_Finish();
     return 3;
@@ -4873,6 +4879,14 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
     const char *suffix=!strncmp(RtlSaveBaseRoot(),"saves",5)?RtlSaveBaseRoot()+5:"";
     snprintf(replay_root,sizeof(replay_root),"replay-saves%s",suffix);
     if(!RtlSetSaveContextRoot(replay_root))Die("Invalid replay save folder");
+  }
+  /* SNESRECOMP_SAVE_DIR=DIR: keep save RAM and save states in DIR instead of saves/ beside the executable. Test
+   * runs point it at a fresh empty directory, so every run starts from power-on with no saved game (as a TAS does)
+   * and never reads or overwrites the player's progress. */
+  {
+    const char *save_dir = getenv("SNESRECOMP_SAVE_DIR");
+    if (save_dir && save_dir[0] && !RtlSetSaveContextRoot(save_dir))
+      Die("Invalid SNESRECOMP_SAVE_DIR folder");
   }
   if (game->after_config) game->after_config();
   ApplyVolume();
@@ -5769,10 +5783,26 @@ error_reading:;
     host_report_crash_test_tick();
 
     HostProfileToken event_profile_start = ProfileStart();
+#ifdef RECOMP_LAUNCHER_HAS_CAMERA_ZOOM
+    { static char last[32];
+      const char *label = recomp_camera_indicator();
+      if (!label) last[0] = 0;
+      else if (strcmp(label, last)) {
+        snprintf(last, sizeof last, "%s", label);
+        snes_osd_push(last, 900);
+      }
+    }
+#endif
     if (game->poll_pause && game->poll_pause(g_paused != 0))
       HandleCommand(kKeys_Pause, true);
     while (SDL_PollEvent(&event)) {
       if (SnesSecondaryViewsEvent(&event)) continue;
+#ifdef RECOMP_LAUNCHER_HAS_CAMERA_ZOOM
+      if (!g_paused && !snes_savestate_menu_is_open() && !snes_rewind_is_open() &&
+          (event.type != SDL_KEYDOWN ||
+           !FindCmdForSdlKey(SNESRECOMP_SDL_EVENT_KEY(event), SNESRECOMP_SDL_EVENT_MOD(event))))
+        recomp_camera_event(&event, g_gamepad[0].joystick_id);
+#endif
       if (HandleDeviceEvent(&event))
         continue;
       if (game->handle_event && game->handle_event(&event)) continue;
@@ -6217,6 +6247,8 @@ error_reading:;
 #endif
     ProfileEnd(SNES_HOST_INPUT,input_profile_start);
     BeginFrameTiming(frameCtr + 1, false);
+    HeadlessCapture_RecordInput(frameCtr + 1, inputs);
+    HeadlessTas_BeforeFrame(frameCtr + 1);
     HostProfileToken profile_start = ProfileStart();
     double guest_start = MonotonicSeconds();
     /* A snapshot may omit presentation caches. Produce one real field
