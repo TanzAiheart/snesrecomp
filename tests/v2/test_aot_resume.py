@@ -1,5 +1,6 @@
 """Compiled resume (generate --aot-resume): every region-paced instruction is also an entry."""
 import re
+import shutil
 from pathlib import Path
 import subprocess
 
@@ -518,3 +519,50 @@ static int dispatch_has_rom_mirror(uint32 pc24) { (void)pc24; return 0; }
 """
     run_region_cases(tmp_path, cases=[], extra_emitted=helpers, extra_main=main,
                      harness_transform=instrument)
+
+
+def test_poll_loops_stay_in_one_tier(tmp_path):
+    """The waits a handed-back hardware read heads, and code that is not one."""
+    from test_region_pacing import _c_function
+    bridge = (Path(__file__).resolve().parents[2] / "runner/src/snes/interp_bridge.c").read_text(encoding="utf-8")
+    cases = [  # bytes after the four-byte read at $808000, the wait's end (0 = not a wait)
+        ("10 fa", 0x808006),              # LDA $4210 / BPL
+        ("29 01 d0 f8", 0x808008),        # LDA $4212 / AND #$01 / BNE
+        ("89 40 f0 f8", 0x808008),        # BIT #$40 / BEQ
+        ("10 fb", 0), ("10 02", 0),       # branches elsewhere
+        ("48 10 f9", 0),                  # PHA moves S
+        ("8d 00 02 10 f7", 0),            # a store
+        ("0a 0a 0a 0a 10 f6", 0),         # more than four instructions
+        ("60", 0),
+    ]
+    rows = "".join('{"%s",%d,0x%xu},' % ("".join("\\x" + b for b in code.split()), len(code.split()), end)
+                   for code, end in cases)
+    source = r"""
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+static uint8_t mem[0x10000];
+static bool bridge_code_byte(uint32_t a, uint8_t *out) { *out = mem[a & 0xFFFF]; return true; }
+static uint32_t interp_fallthrough_pc(uint32_t pc, uint8_t op, int mf, int xf) {
+  (void)mf; (void)xf; return pc + ((op & 0x1F) == 0x0A ? 1 : 2);
+}
+""" + _c_function(bridge, "aot_resume_poll_loop") + r"""
+int main(void) {
+  static const struct { const char *code; int n; uint32_t end; } c[] = {""" + rows + r"""};
+  int fails = 0;
+  for (unsigned i = 0; i < sizeof c / sizeof *c; i++) {
+    memset(mem, 0xEA, sizeof mem);
+    memcpy(mem + 0x8004, c[i].code, c[i].n);
+    uint32_t got = aot_resume_poll_loop(0x808000u, 0x808004u, 1, 0);
+    if (got != c[i].end) { printf("case %u: got %06x\n", i, got); fails++; }
+  }
+  return fails;
+}
+"""
+    src, exe = tmp_path / "poll.c", tmp_path / "poll.exe"
+    src.write_text(source, encoding="utf-8")
+    compiler = shutil.which("gcc") or shutil.which("cc")
+    subprocess.run([compiler, "-std=c11", str(src), "-o", str(exe)], check=True)
+    done = subprocess.run([str(exe)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout

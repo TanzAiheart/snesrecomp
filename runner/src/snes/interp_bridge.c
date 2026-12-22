@@ -2544,6 +2544,9 @@ typedef struct AotResumeRec {
     uint16_t s;       /* S at which the frame continues */
     uint16_t entry_s; /* the frame's entry S: its return frame is at entry_s + 1 */
     uint8_t hrv;      /* its return contract: 2 = JSR frame, 3 = JSL frame */
+    /* The frame is in a wait of this many bytes that ends at pc, where it
+     * resumes (aot_resume_poll_loop). 0 = none. */
+    uint8_t wait_len;
     /* The variant the frame was running: its code after an instruction
      * follows from its own entry (a PLP restores the flags its entry pushed),
      * so another variant holding the same (pc, m, x) can continue differently.
@@ -2665,7 +2668,7 @@ static void aot_resume_walk(int slot, uint32_t pc, uint16_t at_s,
         /* A frame whose RTS/RTL already ran (S above its entry: a return to
          * the interpreter owner) continues nowhere; its caller does. */
         if (at_s <= entry_s)
-            chain[k++] = (AotResumeRec){ pc, at_s, entry_s, hrv, cpu_entry_frame_fn(slot) };
+            chain[k++] = (AotResumeRec){ pc, at_s, entry_s, hrv, 0, cpu_entry_frame_fn(slot) };
         /* A tail-entered frame shares its tail caller's guest frame, and the
          * tail caller has nothing left to run: skip to the frame that owns it. */
         while (tail && --slot >= base) {
@@ -2724,6 +2727,33 @@ static int aot_resume_take_handback(uint32_t pc24) {
     s_aot_resume_skip=0xFFFFFFFFu;
     return skip;
 }
+static uint32_t interp_fallthrough_pc(uint32_t pc24, uint8_t op, int mf, int xf);
+/* Is the read at pc24, which compiled code hands back every time, the head of
+ * a wait such as `LDA $4210 / BPL` or `LDA $4212 / AND #$01 / BNE`: a few
+ * tests of the accumulator or an index register, then a branch back to it?
+ * Returns the PC after the branch, or 0. Compiled code would run only the
+ * tests and the branch before handing the read back again, and switching both
+ * ways costs more than they do (15 million times in 2,900 frames of one game,
+ * a quarter of its host time), so the frame goes on compiled after the wait.
+ * Nothing in such a loop moves S. */
+static uint32_t aot_resume_poll_loop(uint32_t pc24, uint32_t next, int mf, int xf) {
+    uint8_t op, rel;
+    for (int k = 0; k < 4; k++) {
+        if (!bridge_code_byte(next, &op)) return 0;
+        if ((op & 0x1F) == 0x10 || op == 0x80) {
+            if (!bridge_code_byte((next & 0xFF0000u) | ((next + 1) & 0xFFFFu), &rel)) return 0;
+            const uint32_t end = (next & 0xFF0000u) | ((next + 2) & 0xFFFFu);
+            const uint32_t to = (next & 0xFF0000u) | ((end + (uint32_t)(int8_t)rel) & 0xFFFFu);
+            return to == pc24 && end > pc24 ? end : 0;
+        }
+        /* AND/CMP/BIT/EOR/ORA/CPX/CPY immediate, ASL/LSR/ROL/ROR A. */
+        if (op != 0x29 && op != 0xC9 && op != 0x89 && op != 0x49 && op != 0x09 &&
+            op != 0xE0 && op != 0xC0 && op != 0x0A && op != 0x4A && op != 0x2A && op != 0x6A)
+            return 0;
+        next = interp_fallthrough_pc(next, op, mf, xf);
+    }
+    return 0;
+}
 static void aot_resume_capture_tail(const CpuState *cpu, uint32_t pc24,
                                     uint16_t entry_s, uint8_t hrv) {
     if (!aot_resume_on() || !cpu) return;
@@ -2748,7 +2778,7 @@ static void aot_resume_capture_tail(const CpuState *cpu, uint32_t pc24,
     if (hrv != 2 && hrv != 3) return;
     /* The transferring variant's slot is gone; keep it interpreted. Preserve
      * the current actual-pop boundary when walking its caller frames. */
-    chain[0] = (AotResumeRec){ pc24 & 0xFFFFFFu, cpu->S, entry_s, hrv, NULL };
+    chain[0] = (AotResumeRec){ pc24 & 0xFFFFFFu, cpu->S, entry_s, hrv, 0, NULL };
     aot_resume_walk(slot, 0, entry_s, chain, 1);
 }
 
@@ -4813,10 +4843,18 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     if (cpu_dispatch_pc_matches(r->pc, pc_before) &&
                         bridge_code_byte(pc_before, &op)) {
                         r->pc = interp_fallthrough_pc(pc_before, op, in.mf, in.xf);
+                        const uint32_t wait_end =
+                            aot_resume_poll_loop(pc_before, r->pc, in.mf, in.xf);
+                        r->wait_len = wait_end ? (uint8_t)(wait_end - pc_before) : 0;
+                        if (wait_end) r->pc = wait_end;
                         if (aotr_on(pc_before))
                             aotr_log(pc_before, in.sp, "skip: handed back, frame resumes at $%06X",
                                      (unsigned)r->pc);
                     }
+                } else if (r && in.sp == r->s && r->wait_len && pc_before < r->pc &&
+                           pc_before + r->wait_len >= r->pc) {
+                    /* Still in the wait: it goes on interpreted, and the
+                     * frame resumes where the wait ends. */
                 } else if (r && in.sp == r->s && r->pc) {
                     s_aot_resume_n--;
                     if (cpu_dispatch_pc_matches(r->pc, pc_before)) {
