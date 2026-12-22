@@ -3373,6 +3373,12 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
   SDL_memset(stream + (size_t)frames * 2 * sizeof(int16), 0,
              (size_t)len - (size_t)frames * 2 * sizeof(int16));
   RtlRenderAudio(samples, frames, 2);
+  if (g_game && g_game->audio_output) {
+    double fill_ms;
+    uint64_t underruns;
+    RtlAudioDeliverySnapshot(&fill_ms, &underruns);
+    g_game->audio_output(samples, frames, fill_ms, underruns);
+  }
   const int volume = g_sdl_audio_mixer_volume;
   if (volume < SNESRECOMP_SDL_MIX_MAXVOLUME) {
     for (int i = 0; i < frames * 2; ++i)
@@ -6415,7 +6421,7 @@ error_reading:;
             profile_start = ProfileStart();
             SnesDesktopHostFrameStats st = {
               .frame = frameCtr, .run_seconds = MonotonicSeconds() - run_start,
-              .audio_output_rate = audio_output_rate,
+              .audio_output_rate = audio_output_rate, .input = inputs,
             };
             HostAfterRunFrame(game, &st);
             ProfileEnd(kProfileGameHook, profile_start);
@@ -6776,7 +6782,7 @@ error_reading:;
         .frame = frameCtr,
         .run_seconds = now - run_start,
         .guest_seconds = now - guest_start,
-        .audio_output_rate = audio_output_rate,
+        .audio_output_rate = audio_output_rate, .input = inputs,
       };
       HostAfterRunFrame(game, &st);
       ProfileEnd(kProfileGameHook, profile_start);
@@ -6870,7 +6876,7 @@ error_reading:;
             .frame = frameCtr,
             .run_seconds = now - run_start,
             .guest_seconds = now - extra_start,
-            .audio_output_rate = audio_output_rate,
+            .audio_output_rate = audio_output_rate, .input = inputs,
           };
           HostAfterRunFrame(game, &st);
           ProfileEnd(kProfileGameHook, extra_profile);
@@ -6977,6 +6983,8 @@ error_reading:;
           ? snes_host_clock_alpha(&video_clock, presented_at) : 1;
       DrawPpuFrameWithPerf();
       ++presentations;
+      if (game->after_present)
+        game->after_present(frameCtr, MonotonicSeconds() - presented_at);
       snes_host_clock_presentation_done(&video_clock, presented_at);
     }
     if (review_refresh) { review_refresh = 0; g_paused = true; }

@@ -16,6 +16,7 @@
 #include <setjmp.h>
 #include <time.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <limits.h>
 #ifdef _WIN32
@@ -3038,6 +3039,23 @@ uint32_t RtlAudioQueuedNatives(void) {
  * produces PCM in real time, so everything is pushed. Only legacy
  * uncapped turbo keeps just the newest natives that fit the startup
  * cushion, so it leaves no stale latency behind when it ends. */
+/* Atomic, not locked: releasing the APU lock on the emulation thread may wait
+ * for the audio device. */
+static _Atomic int s_audio_pcm_peak;
+int RtlAudioTakePcmPeak(void) { return atomic_exchange(&s_audio_pcm_peak, 0); }
+
+void RtlAudioDeliverySnapshot(double *fill_ms, uint64_t *underruns) {
+  rab_stats stats = {0};
+  *fill_ms = 0;
+  RtlApuLock();
+  if (s_audio_bridge) {
+    recomp_audio_stats(s_audio_bridge, &stats);
+    *fill_ms = recomp_audio_fill_ms(s_audio_bridge);
+  }
+  *underruns = s_audio_bridge_past.underrun_events + stats.underrun_events;
+  RtlApuUnlock();
+}
+
 uint32_t RtlAudioZeroPcmGuestFrames(void) {
   return (uint32_t)(s_audio_zero_pcm_natives / 534u);
 }
@@ -3046,6 +3064,12 @@ static void rtl_audio_drain_natives(Dsp *dsp) {
   uint32_t available = dsp_available(dsp);
   if (!available) return;
   uint32_t got = dsp_getSamples(dsp, s_audio_drain, (int)available);
+  int peak = 0;
+  for (uint32_t i = 0; i < got * 2u; ++i) {
+    int v = s_audio_drain[i] < 0 ? -s_audio_drain[i] : s_audio_drain[i];
+    if (v > peak) peak = v;
+  }
+  if (peak > atomic_load(&s_audio_pcm_peak)) atomic_store(&s_audio_pcm_peak, peak);
   uint32_t leading_silence = 0;
   {
     while (leading_silence < got && !s_audio_drain[leading_silence * 2u] &&

@@ -332,6 +332,9 @@ void RtlAudioPumpCoupledBurn(void);
 /* Consecutive zero-only PCM in guest-frame units (~534 natives),
  * for area music-gap detection. Any nonzero sample resets it. */
 uint32_t RtlAudioZeroPcmGuestFrames(void);
+/* Loudest |sample| the DSP delivered since the previous call. */
+int RtlAudioTakePcmPeak(void);
+void RtlAudioDeliverySnapshot(double *fill_ms, uint64_t *underruns);
 /* Optional host backpressure. Register during host initialization (NULL disables).
  * From the producer thread, call RtlAudioWaitForConsumer after releasing the
  * outermost APU mutex. The callback must bound its wait, bypass inactive devices,

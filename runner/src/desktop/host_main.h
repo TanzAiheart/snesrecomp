@@ -71,6 +71,7 @@ typedef struct SnesDesktopHostFrameStats {
   double run_seconds;        /* since the main loop started */
   double guest_seconds;      /* wall time RtlRunFrame took for this frame */
   int audio_output_rate;     /* device rate, 0 when audio is disabled */
+  uint32_t input;            /* host input word sampled for this frame */
 } SnesDesktopHostFrameStats;
 
 /* Optional normal-report audio observations. Pass the exact visible Diagnostics
@@ -184,6 +185,13 @@ typedef struct SnesDesktopHostGame {
   void (*before_run_frame)(void);
   /* Immediately after RtlRunFrame (guest state is at a frame boundary). */
   void (*after_run_frame)(const SnesDesktopHostFrameStats *stats);
+  /* After a simulated frame was drawn and presented (not paused redraws).
+   * Emulation thread. */
+  void (*after_present)(uint32_t frame, double draw_seconds);
+  /* Each block handed to the audio device, before volume. Audio thread:
+   * must not block. fill_ms is what the delivery bridge still holds. */
+  void (*audio_output)(const int16_t *samples, int frames, double fill_ms,
+                       uint64_t underruns);
   /* Return nonzero while the guest is in a phase whose wall-time debt the
    * pacing clock should PRESERVE (see host_clock.h). Default: never. */
   int (*keep_pacing_debt)(void);
