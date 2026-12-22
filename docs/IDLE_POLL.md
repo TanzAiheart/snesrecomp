@@ -189,11 +189,13 @@ Before a skip, for the head state at hand:
    contiguous, and the bytes hash to the entry's hash.
 2. **Stable reads.** Every byte every step reads, from the head's D, DB, X,
    Y, is WRAM or ROM (`bridge_read_is_stable`): no MMIO, APU port,
-   coprocessor window, cartridge RAM or open bus. A loop that polls a device
-   is never skipped.
+   coprocessor window, cartridge RAM or open bus. The one exception is a loop
+   on `$4210` or `$4212` ("Beam-timed registers" below). A loop that polls any
+   other device is never skipped.
 3. **One normal iteration just ran.** On the interpreter's side, the last
    `n_steps` interpreted steps were this loop's path from the same
-   architectural state, with no write and no volatile read, and their measured
+   architectural state, with no write and no volatile read but that one
+   register read, and their measured
    per-step cycles and master clocks equal the table's model (a disagreement
    refuses the skip and counts in `model_mismatches`). Each step records its
    ring entry and its cost slot together: the slot says "no cost" until the
@@ -205,12 +207,16 @@ Before a skip, for the head state at hand:
 4. **The quiescent detector owns loops it would end.** At least one read in
    the iteration must be one the detector counts as live (low WRAM in a system
    bank). A loop that reads only memory the detector does not count would
-   make the detector yield; the skip leaves that decision unchanged.
+   make the detector yield; the skip leaves that decision unchanged. Under an
+   event deadline (the exact beam driver) the yield decides nothing: the
+   driver re-enters the loop at once, every few iterations, until the event.
+   There such a loop is skipped like any other.
 5. **No coprocessor cart.** Super FX, Cx4, SA-1, DSP-1 and S-DD1 carts are
    never skipped in this version: their clocks run beside the CPU's and a
    skip would have to model them too.
 6. **No DMA in progress, no HDMA into `$2180-$2183`**, the beam synced to the
-   CPU clock, and no IRQ already latched while one is armed.
+   CPU clock, and no IRQ already latched while one is armed, unless I is set:
+   no wait loop changes I, so a masked IRQ stays pending through the skip.
 7. **Not under observation.** Trace and co-simulation builds and emulation
    mode interpret every instruction.
 Compiled-resume records (`aot_resume`) need no guard. A suspended compiled
@@ -242,6 +248,9 @@ The limit is the earliest of:
   This bound applies even with I set: the latch ends the beam's walk at that
   clock, so a skip that crossed it would sync the beam differently.
 
+- for a loop on `$4210` or `$4212`, the next clock at which the flag it waits
+  for can change (next section).
+
 APU flush thresholds, the refresh points and HDMA are not limits: the skip
 charges them step by step, at the same clocks an interpreted step would.
 While any channel runs HDMA, the skip walks the beam at the first step
@@ -264,6 +273,44 @@ line's length is not skipped while HDMA runs. The iterations left
 before the event run normally, so the event is met at the instruction
 boundary the spinning loop meets it at. If no whole iteration fits, the head
 is not tried again until the clock reaches that limit.
+
+### Beam-timed registers
+
+`LDA $4210 / BPL` waits for the vblank flag and `LDA $4212 / AND #$80 / BEQ`
+for the beam. Both registers change only at clocks the beam model knows in
+advance, so a loop on one can be skipped up to that clock. Conditions, beyond
+the guards above:
+
+- the loop's first instruction reads the register, 8 bits wide (`LDA`, `LDX`,
+  `LDY` or `BIT`), and the rest is `AND`, `BIT` or `CMP` with an immediate,
+  `NOP` and branches. Then nothing of one pass reaches the next: the registers
+  and flags a pass leaves are a function of the value it read, and the
+  iterations that run normally before the limit leave the right ones;
+- `$4212` reads by the clock alone (`snes_hvbjoy_by_clock`: the exact H-blank
+  and V-blank rules, no per-read beam tick).
+
+The runtime works out, from the loop's own bytes, whether each value the
+register can show keeps the CPU in the loop. Bits that make no difference are
+ignored: a loop that waits for vblank skips across every H-blank. The limit is
+the next clock at which a bit that matters can change
+(`snes_next_hvbjoy_change`), or line 225's start for `$4210`
+(`snes_next_rdnmi_master`), and nothing is skipped when the register would
+already read a value that ends the loop.
+
+Processor time for scripted runs of games with no port of their own, the
+end-state WRAM identical in each:
+
+| Game (2,600 frames) | before | after | what it waits on |
+|---|---|---|---|
+| Robotrek | 7.5 s | 4.3 s | `$4210`, 13.0 million passes |
+| Secret of Mana | 10.9 s | 7.4 s | `$4212`, and direct page with a masked IRQ pending |
+| Demon's Crest, The 7th Saga, Dragon View | | unchanged | few or no such waits |
+
+(Best of three; the machine was busy with other builds, so read the size of
+the change, not the second digit.)
+
+`$2140-$2143` waits (sound uploads) are not covered: their answer comes from
+the SPC700, whose timing is not known in advance.
 
 ### Where it runs
 
@@ -304,7 +351,10 @@ stalls, APU flushes and APU time, and memory:
 |---|---|
 | `LDA dp / BEQ`, deadlines at several clocks | identical, skipped |
 | H-IRQ armed, I clear, latch at several clocks | identical IRQ exit and clock |
-| H-IRQ armed, I set | identical, skipped up to the latch |
+| H-IRQ armed, I set; a masked IRQ pending all along | identical, skipped |
+| `$4210` BPL, `$4212` AND/BEQ, BPL and BVC, vblank at five clocks | identical, skipped |
+| register not read first, combined with memory, or whose reads move the beam; `$4210` with no event deadline | identical, nothing skipped |
+| high-WRAM poll under an event deadline | identical, skipped |
 | HDMA stall during the wait; one longer than the margin, then an H-IRQ at four clocks | identical |
 | step cap before the deadline | identical step-cap exit |
 | 16-bit read, D.l != 0, abs,X crossing a page into ROM | identical |

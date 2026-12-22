@@ -1551,6 +1551,10 @@ typedef struct IdleLoopCost {
      * which places a line's HDMA at its own boundaries). */
     const IdleInsnTl *tl[IDLE_FF_MAX_STEPS];
     uint64_t iter_cycles, iter_master;
+    /* A loop on a beam-timed register: $4210 or $4212 (0: memory only), and
+     * the bits of it that can end the loop. */
+    uint16_t poll;
+    uint8_t poll_mask;
 } IdleLoopCost;
 /* Set by a scan-loop skip whose pass makes progress: the interpreter's
  * no-progress step count restarts every pass, so it stays as it is. */
@@ -1561,8 +1565,103 @@ static inline int idle_loop_is_scan(const IdleLoopEntry *e) {
     return e->n_steps == 0 ||
            (s_idle_loops->steps[e->first_step].flags & IDLE_STEP_WRITE) != 0;
 }
+/* A register poll's loop, given what the register reads: 1 when the pass
+ * stays in it, 0 when an exit is taken, -1 when that cannot be told from the
+ * loop's bytes alone. The read must come first (LDA, LDX, LDY or BIT, 8-bit),
+ * so nothing of one pass reaches the next: the registers and flags it leaves
+ * are a function of the value read. After it only AND, BIT and CMP with an
+ * immediate, NOP and branches. */
+static int idle_poll_stays(const IdleLoopEntry *e, const uint8_t *code, uint8_t v) {
+    const IdleLoopStep *s = &s_idle_loops->steps[e->first_step];
+    uint8_t a = v;
+    int n = v >> 7, z = v == 0, vf = -1, cf = -1;
+    int is_a = 0;
+    switch (s->op) {
+    case 0xAD: case 0xAF: is_a = 1; break;                 /* LDA abs, long */
+    case 0xAE: case 0xAC: break;                           /* LDX, LDY abs */
+    case 0x2C: vf = (v >> 6) & 1; z = -1; break;           /* BIT abs: Z needs A */
+    default: return -1;
+    }
+    for (int i = 1; i < e->n_steps; i++) {
+        s = &s_idle_loops->steps[e->first_step + (unsigned)i];
+        const uint8_t imm = code[s->off + 1];
+        int cond;
+        switch (s->op) {
+        case 0xEA: continue;
+        case 0x29: if (!is_a || s->len != 2) return -1; a &= imm; n = a >> 7; z = a == 0; continue;
+        case 0x89: if (!is_a || s->len != 2) return -1; z = (a & imm) == 0; continue;
+        case 0xC9: if (!is_a || s->len != 2) return -1;
+                   n = (uint8_t)(a - imm) >> 7; z = a == imm; cf = a >= imm; continue;
+        case 0x80: cond = 1; break;
+        case 0x10: cond = !n; break;
+        case 0x30: cond = n; break;
+        case 0xF0: if (z < 0) return -1; cond = z; break;
+        case 0xD0: if (z < 0) return -1; cond = !z; break;
+        case 0x50: if (vf < 0) return -1; cond = !vf; break;
+        case 0x70: if (vf < 0) return -1; cond = vf; break;
+        case 0x90: if (cf < 0) return -1; cond = !cf; break;
+        case 0xB0: if (cf < 0) return -1; cond = cf; break;
+        default: return -1;
+        }
+        if (s->flags & IDLE_STEP_CLOSING) return cond;
+        if (cond) return 0;
+    }
+    return -1;
+}
+/* The beam-timed registers a loop may poll, by the read's address: the flag
+ * each waits for changes only at clocks the beam model gives in advance. */
+static uint16_t idle_poll_register(uint32_t adr) {
+    const uint8_t bank = (uint8_t)(adr >> 16);
+    const uint16_t a = (uint16_t)adr;
+    if (bank >= 0x40 && (bank < 0x80 || bank >= 0xC0)) return 0;
+    return a == 0x4210 || a == 0x4212 ? a : 0;
+}
+/* Fill in the poll of a loop whose first step reads `reg`: which of its bits
+ * can end the loop. 0 when the loop is not one this can judge. */
+static int idle_poll_judge(const IdleLoopEntry *e, const uint8_t *code, uint16_t reg,
+                           IdleLoopCost *c) {
+    const uint8_t driven = reg == 0x4210 ? 0x80u : 0xC1u;
+    /* The bits the register does not drive: the last operand byte, still on
+     * the bus, and $4210's CPU version. */
+    const uint8_t bus = code[s_idle_loops->steps[e->first_step].len - 1];
+    const uint8_t rest = reg == 0x4210 ? (uint8_t)((bus & 0x70u) | 0x02u) : (uint8_t)(bus & 0x3Eu);
+    uint8_t mask = 0;
+    int any = 0;
+    for (unsigned v = 0; v < 256u; v++) {
+        if (v & ~(unsigned)driven) continue;
+        const int stays = idle_poll_stays(e, code, (uint8_t)(rest | v));
+        if (stays < 0) return 0;
+        any |= stays;
+        for (unsigned bit = 1; bit < 256u; bit <<= 1)
+            if ((driven & bit) && stays != idle_poll_stays(e, code, (uint8_t)(rest | (v ^ bit))))
+                mask |= (uint8_t)bit;
+    }
+    c->poll = reg;
+    c->poll_mask = mask;
+    return any;
+}
+/* May passes of the loop be skipped from here, and up to which clock? 0 when
+ * the register reads, at this clock, a value that ends the loop. */
+static uint64_t idle_poll_limit(const CpuState *cpu, const IdleLoopEntry *e,
+                                const uint8_t *code, const IdleLoopCost *c) {
+    const Snes *snes = g_snes;
+    const uint8_t bus = code[s_idle_loops->steps[e->first_step].len - 1];
+    if (c->poll == 0x4210) {
+        /* The read cleared the flag; the beam sets it at line 225. A loop
+         * that waits for it to clear has already seen it clear. */
+        if (snes->rdnmiPending || snes->inNmi ||
+            idle_poll_stays(e, code, (uint8_t)((bus & 0x70u) | 0x02u)) != 1)
+            return 0;
+        return snes_next_rdnmi_master(snes);
+    }
+    if (!snes_hvbjoy_by_clock(snes) ||
+        idle_poll_stays(e, code, (uint8_t)((bus & 0x3Eu) |
+                                           snes_hvbjoy_at(snes, cpu->master_cycles))) != 1)
+        return 0;
+    return snes_next_hvbjoy_change(snes, c->poll_mask);
+}
 static int idle_loop_cost(const IdleLoopEntry *e, const IdleLoopRegs *r,
-                          IdleLoopCost *c) {
+                          int polls, IdleLoopCost *c) {
     const IdleLoopTable *t = s_idle_loops;
     if (idle_loop_is_scan(e) || e->n_steps > IDLE_FF_TABLE_MAX_STEPS)
         return 0;
@@ -1600,7 +1699,10 @@ static int idle_loop_cost(const IdleLoopEntry *e, const IdleLoopRegs *r,
                 default:
                     return 0;
                 }
-                if (!bridge_read_is_stable(adr)) return 0;
+                if (!bridge_read_is_stable(adr)) {
+                    const uint16_t reg = polls && !i && s->width == 1 ? idle_poll_register(adr) : 0;
+                    if (!reg || !idle_poll_judge(e, g_snes->cart->rom + off, reg, c)) return 0;
+                }
                 master += cpu_region_speed(adr);
             }
             if ((s->flags & IDLE_STEP_XCROSS) && r->xf &&
@@ -1627,8 +1729,10 @@ static int idle_loop_cost(const IdleLoopEntry *e, const IdleLoopRegs *r,
  * and idle_loop_charge walks the beam at each one it crosses. Refused
  * outright: carts with any coprocessor, DMA in progress, HDMA into the WRAM
  * port (the only way HDMA reaches memory a wait loop can read), an IRQ already
- * latched, a beam the CPU clock is not synced to. */
-static uint64_t idle_loop_limit(const CpuState *cpu, int *hdma_out) {
+ * latched that the CPU may take (`masked`: I is set, and no wait loop changes
+ * it, so a latched one stays pending), a beam the CPU clock is not synced
+ * to. */
+static uint64_t idle_loop_limit(const CpuState *cpu, int masked, int *hdma_out) {
     Snes *snes = g_snes;
     if (!snes || !snes->cart || !s_lle_master_deadline) return 0;
     const Cart *cart = snes->cart;
@@ -1654,7 +1758,7 @@ static uint64_t idle_loop_limit(const CpuState *cpu, int *hdma_out) {
     uint64_t limit = s_lle_event_deadline > s_lle_master_deadline
                          ? s_lle_event_deadline : s_lle_master_deadline;
     if (snes->hIrqEnabled || snes->vIrqEnabled) {
-        if (snes->inIrq) return 0;
+        if (snes->inIrq && !masked) return 0;
         uint64_t match;
         if (snes_next_irq_master(snes, snes->beamMasterLast, &match) &&
             match + 1u < limit)
@@ -1797,9 +1901,9 @@ uint64_t interp_bridge_idle_loop_ff(CpuState *cpu, uint32_t head_pc24,
                              cpu->D, cpu->X, cpu->Y };
     for (unsigned k = 0; k < n; k++) {
         IdleLoopCost c;
-        if (!idle_loop_cost(&first[k], &r, &c)) continue;
+        if (!idle_loop_cost(&first[k], &r, 0, &c)) continue;
         int hdma = 0;
-        const uint64_t limit = idle_loop_limit(cpu, &hdma);
+        const uint64_t limit = idle_loop_limit(cpu, cpu->_flag_I, &hdma);
         return limit ? idle_loop_charge(cpu, &c, limit, max_iterations, hdma, 0) : 0;
     }
     return 0;
@@ -1959,7 +2063,7 @@ static long bridge_idle_ff_scan(CpuState *cpu, const Interp816 *in, uint32_t pc,
     memcpy(s_scan_track.vals, vals, (size_t)nw);
     if (!pass) return 0;
     int hdma = 0;
-    const uint64_t limit = idle_loop_limit(cpu, &hdma);
+    const uint64_t limit = idle_loop_limit(cpu, in->i, &hdma);
     if (!limit) return 0;
     /* A pass that makes progress restarts the interpreter's no-progress step
      * count, so spinning never meets the step cap; one that does not counts
@@ -2060,16 +2164,21 @@ static long bridge_idle_ff_interp(CpuState *cpu, const Interp816 *in,
         if (steps < period || period > 63) continue;
         const QuiescentState *old = &ring[(steps - period) & 63];
         if (old->step != steps - period || !quiescent_same_regs(old, now) ||
-            old->write_epoch != now->write_epoch ||
-            old->volatile_read_epoch != now->volatile_read_epoch)
+            old->write_epoch != now->write_epoch)
             continue;
+        const uint64_t device = now->volatile_read_epoch - old->volatile_read_epoch;
+        if (device > 1) continue;
         const uint64_t live = now->continuous_read_epoch - old->continuous_read_epoch;
         const uint64_t idle_live = now->idle_live_epoch - old->idle_live_epoch;
-        if (!live) continue;
+        /* Nothing live: the quiescent detector ends the run at such a loop, and
+         * hosts read that yield as the game's wait. A driver that sets an
+         * event deadline does not: it re-enters the loop until the event. */
+        if (!live && !s_lle_event_deadline) continue;
         const IdleLoopRegs r = { in->k, in->db, in->mf, in->xf, (uint16_t)pc,
                                  in->dp, in->x, in->y };
         IdleLoopCost c;
-        if (!idle_loop_cost(e, &r, &c)) continue;
+        if (!idle_loop_cost(e, &r, s_idle_ff_margin >= 0, &c) || device != (c.poll != 0))
+            continue;
         int same = 1;
         for (long j = 0; j < period && same; j++) {
             const IdleLoopStep *st = &s_idle_loops->steps[e->first_step + (unsigned)j];
@@ -2091,8 +2200,13 @@ static long bridge_idle_ff_interp(CpuState *cpu, const Interp816 *in,
         }
         if (!same) continue;
         int hdma = 0;
-        const uint64_t limit = idle_loop_limit(cpu, &hdma);
+        uint64_t limit = idle_loop_limit(cpu, in->i, &hdma);
         if (!limit) return 0;
+        if (c.poll) {
+            const uint64_t change = idle_poll_limit(cpu, e, g_snes->cart->rom + e->rom_offset, &c);
+            if (!change) return 0;
+            if (change < limit) limit = change;
+        }
         const long left = step_cap - steps - period - 1;
         if (left < period) return 0;
         const uint64_t it = idle_loop_charge(cpu, &c, limit, (uint64_t)(left / period),
@@ -2103,6 +2217,11 @@ static long bridge_idle_ff_interp(CpuState *cpu, const Interp816 *in,
         }
         s_interp_continuous_read_epoch += it * live;
         s_interp_idle_live_epoch += it * idle_live;
+        s_interp_volatile_read_epoch += it * device;
+        /* $4212's H-blank bit changes on every line, which the interpreter
+         * counts as progress whether or not the loop looks at it: spinning
+         * never meets the step cap there. */
+        s_idle_ff_progress_pass = c.poll == 0x4212;
         return (long)(it * (uint64_t)period);
     }
     return 0;

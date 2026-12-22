@@ -644,6 +644,95 @@ static uint32_t snes_auto_joy_decision_h(uint64_t line) {
   return (uint32_t)(start + 128u - line);
 }
 
+/* SNESRECOMP_HBLANK_EXACT (default: on with the master-clock APU timeline,
+ * RtlApuUseMasterClock): $4212 bit 6 is H-blank at the read's own clock (2
+ * clocks into its bus cycle), H >= 1096 or H < 4. 1096 is dot 274, where bsnes
+ * sets the flag; MesenCE's 1097 made a wait loop polling $4212 exit one
+ * iteration late against bsnes-recorded movies. 0: hPos >= 1024 at the beam's
+ * last sync. */
+static bool snes_hblank_exact(void) {
+  static int env = -2;
+  if (env == -2) { const char *e = getenv("SNESRECOMP_HBLANK_EXACT"); env = e ? e[0] != '0' : -1; }
+  extern bool rtl_apu_master_clock(void);
+  return env >= 0 ? env : rtl_apu_master_clock();
+}
+
+/* The automatic joypad read's busy time in the field whose line 225 starts at
+ * master clock `line`: from *from up to *to. Busy from its start, 128 clocks
+ * before the decision point. */
+static void snes_auto_joy_busy(uint64_t line, uint64_t *from, uint64_t *to) {
+  *from = line + snes_auto_joy_decision_h(line) - 128u;
+  *to = *from + 4352u;
+}
+
+/* Is $4212 bit 0 set at master clock `at`, the beam at (h, v) then? Only in a
+ * field whose read the decision let run (the same rule the beam walk latches
+ * $4218-$421F by). */
+static bool snes_auto_joy_busy_at(const Snes *snes, uint64_t at, int64_t h, int v) {
+  if (!snes->autoJoyRead || v < 225 || v > 230) return false;
+  uint64_t from, to;
+  snes_auto_joy_busy(at - (uint64_t)h - (uint64_t)(v - 225) * 1364u, &from, &to);
+  return at >= from && at < to && snes->autoJoyEnableClock < from + 128u;
+}
+
+/* $4212 polls whose value is a function of the clock alone (snes.h). */
+bool snes_hvbjoy_by_clock(const Snes *snes) {
+  extern int g_interp_apu_driving;
+  return snes_hblank_exact() && snes_hvbjoy_exact() &&
+         (g_interp_apu_driving || snes->cpuReadClocked);
+}
+uint8_t snes_hvbjoy_at(const Snes *snes, uint64_t at) {
+  int64_t h;
+  int v;
+  snes_beam_at_clock(snes, at, &h, &v, NULL);
+  return (uint8_t)((v >= 225) << 7 | (h >= 1096 || h < 4) << 6 |
+                   snes_auto_joy_busy_at(snes, at, h, v));
+}
+/* The first clock after the beam's at which a bit of `mask` may change. */
+uint64_t snes_next_hvbjoy_change(const Snes *snes, uint8_t mask) {
+  const uint64_t after = snes->beamMasterLast;
+  int v = snes->vPos;
+  bool parity = snes->fieldParity;
+  uint64_t line = after - snes->hPos, next = UINT64_MAX;
+#define SNES_NEXT_CHANGE(clock) \
+  do { const uint64_t c_ = (clock); if (c_ > after && c_ < next) next = c_; } while (0)
+  if (mask & 0x40u) {
+    const uint64_t end = line + snes_line_clocks(snes, (uint32_t)v, parity);
+    SNES_NEXT_CHANGE(line + 4u);
+    SNES_NEXT_CHANGE(line + 1096u);
+    SNES_NEXT_CHANGE(end + 4u);
+  }
+  if ((mask & 0x01u) && snes->autoJoyRead && v >= 225 && v <= 230) {
+    uint64_t from, to;
+    snes_auto_joy_busy(line - (uint64_t)(v - 225) * 1364u, &from, &to);
+    SNES_NEXT_CHANGE(from);
+    SNES_NEXT_CHANGE(to);
+  }
+  if (mask & 0x81u) {
+    /* The field's edges; bit 0 can next change after line 225 starts. */
+    for (int n = 0; n < 263; n++) {
+      line += snes_line_clocks(snes, (uint32_t)v, parity);
+      if (++v >= 262) { v = 0; parity = !parity; }
+      if (v == 225 || (v == 0 && (mask & 0x80u))) { SNES_NEXT_CHANGE(line); break; }
+    }
+  }
+#undef SNES_NEXT_CHANGE
+  return next;
+}
+/* The next clock at which the beam sets $4210 bit 7: line 225's start, the
+ * beam's own clock when it stands on it. */
+uint64_t snes_next_rdnmi_master(const Snes *snes) {
+  if (snes->vPos == 225u && snes->hPos == 0u) return snes->beamMasterLast;
+  int v = snes->vPos;
+  bool parity = snes->fieldParity;
+  uint64_t line = snes->beamMasterLast - snes->hPos;
+  do {
+    line += snes_line_clocks(snes, (uint32_t)v, parity);
+    if (++v >= 262) { v = 0; parity = !parity; }
+  } while (v != 225);
+  return line;
+}
+
 /* Returns the master clocks actually consumed. Normally == clocks; less when
  * the walk LATCHES an IRQ, where it stops one clock past the comparator match
  * and leaves the remainder pending. An IRQ pre-empts: beam time between the
@@ -1303,16 +1392,7 @@ uint8_t snes_readReg(Snes* snes, uint16_t adr) {
       // The synthetic advance shares the live beam helper, so IRQ and
       // auto-joypad edges remain coherent with the reported counters.
       uint8_t val = (snes->autoJoyTimer > 0);
-      /* SNESRECOMP_HBLANK_EXACT (default: on with the master-clock APU
-       * timeline, RtlApuUseMasterClock): bit 6 is H-blank at the read's
-       * own clock (2 clocks into its bus cycle), H >= 1096 or H < 4. 1096 is
-       * dot 274, where bsnes sets the flag; MesenCE's 1097 made a wait loop
-       * polling $4212 exit one iteration late against bsnes-recorded movies.
-       * 0: hPos >= 1024 at the beam's last sync. */
-      static int hb_env = -2;
-      if (hb_env == -2) { const char *e = getenv("SNESRECOMP_HBLANK_EXACT"); hb_env = e ? e[0] != '0' : -1; }
-      extern bool rtl_apu_master_clock(void);
-      const bool hb_exact = hb_env >= 0 ? hb_env : rtl_apu_master_clock();
+      const bool hb_exact = snes_hblank_exact();
       /* SNESRECOMP_HVBJOY_EXACT (default: on with the master-clock APU
        * timeline): bits 7 and 0 at the read's own clock as well, so no host
        * has to walk the beam ahead of the CPU to show an edge early. Bit 7:
@@ -1333,16 +1413,7 @@ uint8_t snes_readReg(Snes* snes, uint16_t adr) {
         if (hb_exact) val |= (h >= 1096 || h < 4) << 6;
         else val |= (snes->hPos >= 1024) << 6;
         if (vj_exact) {
-          bool busy = false;
-          if (snes->autoJoyRead && v >= 225 && v <= 230) {
-            const uint64_t line = at - (uint64_t)h - (uint64_t)(v - 225) * 1364u;
-            const uint64_t decided = line + snes_auto_joy_decision_h(line);
-            /* Busy from its start, 128 clocks before the decision point, and
-             * only in a field whose read the decision let run (the same rule
-             * the beam walk latches $4218-$421F by). */
-            busy = at + 128u >= decided && at + 128u < decided + 4352u &&
-                   snes->autoJoyEnableClock < decided;
-          }
+          const bool busy = snes_auto_joy_busy_at(snes, at, h, v);
           val = (uint8_t)((val & ~1u) | busy | (v >= 225) << 7);
           return val;
         }
