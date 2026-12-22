@@ -3263,7 +3263,7 @@ static double HostBurnBudgetMs(void) {
   static double v = -1.0;
   if (v < 0.0) {
     const char *e = getenv("SNESRECOMP_BURN_BUDGET_MS");
-    v = e ? atof(e) : 9.0;
+    v = e ? atof(e) : 30.0;
     if (v < 1.0) v = 1.0;
     if (v > 100.0) v = 100.0;
   }
@@ -6715,8 +6715,10 @@ error_reading:;
         RtlAudioSetFastForwardFactor(env_factor);
       else if (extra_steps > 0 && !prepare_frame)
         RtlAudioSetFastForwardFactor(extra_audio_scale);
-      else
+      else {
+        RtlAudioSetFastForwardFactor(1.0); /* undo a previous extra step */
         RtlAudioSetFastForward(g_turbo && !prepare_frame && !capture_mode);
+      }
     }
 #endif
     RtlAudioSetCoupledBurn(coupled_burn);
@@ -6818,13 +6820,14 @@ error_reading:;
             ++g_burn_deadline_cuts;
             break;
           }
-          if (game->extra_sim_steps_still_active &&
-              !game->extra_sim_steps_still_active()) {
-            ++g_burn_still_cuts;
-            break;
-          }
-          ++g_burn_extra_run;
+          RtlAudioPumpCoupledBurn();
         }
+        if (game->extra_sim_steps_still_active &&
+            !game->extra_sim_steps_still_active()) {
+          ++g_burn_still_cuts;
+          break;
+        }
+        if (coupled_burn) ++g_burn_extra_run;
         BeginFrameTiming(frameCtr + 1, false);
         HostProfileToken extra_profile = ProfileStart();
         double extra_start = MonotonicSeconds();

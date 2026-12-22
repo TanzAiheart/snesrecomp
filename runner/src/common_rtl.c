@@ -3046,11 +3046,12 @@ static void rtl_audio_drain_natives(Dsp *dsp) {
   uint32_t available = dsp_available(dsp);
   if (!available) return;
   uint32_t got = dsp_getSamples(dsp, s_audio_drain, (int)available);
+  uint32_t leading_silence = 0;
   {
-    bool nonzero = false;
-    for (uint32_t i = 0; i < got * 2u; ++i)
-      if (s_audio_drain[i] != 0) { nonzero = true; break; }
-    if (nonzero) {
+    while (leading_silence < got && !s_audio_drain[leading_silence * 2u] &&
+           !s_audio_drain[leading_silence * 2u + 1u])
+      ++leading_silence;
+    if (leading_silence < got) {
       uint64_t frames = s_audio_zero_pcm_natives / 534u;
       if (frames > s_audio_zero_pcm_max_frames)
         s_audio_zero_pcm_max_frames = frames;
@@ -3064,14 +3065,17 @@ static void rtl_audio_drain_natives(Dsp *dsp) {
     double fill = recomp_audio_fill_ms(s_audio_bridge);
     double room_ms = RTL_AUDIO_TARGET_MS - fill;
     uint32_t room = room_ms > 0 ? (uint32_t)(room_ms * RTL_AUDIO_NATIVE_RATE / 1000.0) : 0;
-    if (got > room) {
-      uint32_t dropped = got - room;
+    uint32_t dropped = got > room ? got - room : 0;
+    /* A burn may shed silence only: never cut into audible PCM. */
+    if (!g_audio_fast_forward && dropped > leading_silence)
+      dropped = leading_silence;
+    if (dropped) {
       audio_trace_on_fast_forward_discard(dropped, room);
       s_audio_bridge_fast_forward_drops += dropped;
       if (g_audio_coupled_burn && !g_audio_fast_forward)
         s_audio_coupled_burn_drops += dropped;
       first += (size_t)dropped * 2;
-      got = room;
+      got -= dropped;
     }
   }
   recomp_audio_push(s_audio_bridge, first, (int)got);
@@ -3080,6 +3084,12 @@ static void rtl_audio_drain_natives(Dsp *dsp) {
 static void rtl_audio_trim_coupled_burn_locked(void) {
   if (!s_audio_bridge || !g_snes || !g_snes->apu) return;
   rtl_audio_drain_natives(g_snes->apu->dsp);
+}
+
+void RtlAudioPumpCoupledBurn(void) {
+  RtlApuLock();
+  if (g_audio_coupled_burn) rtl_audio_trim_coupled_burn_locked();
+  RtlApuUnlock();
 }
 
 static void rtl_audio_deliver(Dsp *dsp, int16 *out, int frames) {

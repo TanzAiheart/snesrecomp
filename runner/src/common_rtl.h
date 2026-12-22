@@ -322,10 +322,13 @@ void RtlAudioSetFastForward(bool active);
 void RtlAudioSetFastForwardFactor(double factor);
 /* Coupled burn: guest runs extra frames with the SPC advancing 1:1
  * (load-lock skipping). While active the producer wait is bypassed
- * (it would cap the guest at realtime) and delivery drops PCM
- * beyond the cushion, keeping the newest. Restore with false at
- * burn end; guest/SPC clocks are never touched. */
+ * (it would cap the guest at realtime) and delivery drops silent PCM
+ * beyond the cushion; audible PCM is always delivered. Restore with
+ * false at burn end; guest/SPC clocks are never touched. */
 void RtlAudioSetCoupledBurn(bool active);
+/* Deliver what the last guest frame produced, so the zero-PCM count is
+ * current before the host decides on another burn frame. */
+void RtlAudioPumpCoupledBurn(void);
 /* Consecutive zero-only PCM in guest-frame units (~534 natives),
  * for area music-gap detection. Any nonzero sample resets it. */
 uint32_t RtlAudioZeroPcmGuestFrames(void);

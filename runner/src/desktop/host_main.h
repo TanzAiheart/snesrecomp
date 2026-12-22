@@ -390,13 +390,13 @@ typedef struct SnesDesktopHostGame {
   uint32_t (*transform_input)(uint32_t word);
   int (*extra_sim_steps)(uint32_t word);
   double (*extra_sim_steps_audio_scale)(int extra_steps);
-  /* Optional, coupled burn only (extra steps with audio scale 1.0):
-   * rechecked before every extra step, after the host's per-present
+  /* Optional: rechecked before every extra step, in a coupled burn
+   * (audio scale 1.0) after the host's per-present
    * emulation deadline, so a burn stops at the scene flip instead
    * of committing the whole requested present into the next scene
    * with stale held input. Return nonzero to run one more extra
    * frame. The host also time-budgets coupled burn
-   * (SNESRECOMP_BURN_BUDGET_MS, default 9 ms of emulation per
+   * (SNESRECOMP_BURN_BUDGET_MS, default 30 ms of emulation per
    * presented iteration) and skips pixel raster + state-frame
    * noting for intermediate extra frames (final frame only), so
    * the transition steps smoothly instead of freezing per present.
