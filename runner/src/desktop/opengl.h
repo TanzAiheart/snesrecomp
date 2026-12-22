@@ -59,7 +59,7 @@ void snesrecomp_opengl_set_hd_observer(void (*observe)(unsigned, unsigned));
 struct SnesPresentPreview;
 void snesrecomp_opengl_set_preview(const struct SnesPresentPreview *preview);
 
-/* Capture the next fully composited OpenGL frame to screenshots/*.bmp. */
+/* Capture the next fully composited OpenGL frame to screenshots/, as .bmp. */
 void OpenGLRenderer_RequestScreenshot(void);
 #if SNESRECOMP_STANDARD_REVIEW
 /* Allocated top-down RGBA of the complete swapped client; caller frees it. */
