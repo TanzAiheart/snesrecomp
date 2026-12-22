@@ -590,10 +590,10 @@ Which emulator's APU conventions to follow where the two differ (SNESRECOMP_APU_
 
 SNESRECOMP_APU_TOUCH_CYCLES=20 to charge ~20 master cycles per touch.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2609](../runner/src/common_rtl.c#L2609)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2631](../runner/src/common_rtl.c#L2631)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_APU_TOUCH_CYCLES");`
-- Read at: [runner/src/common_rtl.c:2613](../runner/src/common_rtl.c#L2613)
+- Read at: [runner/src/common_rtl.c:2635](../runner/src/common_rtl.c#L2635)
 
 ### `SNESRECOMP_AUDIO_SHADOW`
 
@@ -1575,16 +1575,16 @@ SNESRECOMP_NO_VBLANK_FF=1: disable fast-forwarding the beam through recognized $
 
 SNESRECOMP_OFFRAILS_STDERR=1: print one stderr line (address, PB/DB/S, function) on the first off-rails ROM-pointer access; unset or 0 = silent.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:2253](../runner/src/common_rtl.c#L2253)
+- Description from: comment above the read, [runner/src/common_rtl.c:2275](../runner/src/common_rtl.c#L2275)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *verbose = getenv("SNESRECOMP_OFFRAILS_STDERR");`
-- Read at: [runner/src/common_rtl.c:2254](../runner/src/common_rtl.c#L2254)
+- Read at: [runner/src/common_rtl.c:2276](../runner/src/common_rtl.c#L2276)
 
 ### `SNESRECOMP_ORACLE`
 
 SNESRECOMP_ORACLE (snes/aot_oracle.c): keep the whole machine around a speculative interpreted re-run of one compiled call, from INSIDE a guest call -- where RtlGuestScopeRun refuses. The same parts as the scope: the device serializer, the Snes/DMA/PPU structs, the rollback residue (g_cpu, clocks, bridge pacing) and the tail-call context.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1835](../runner/src/common_rtl.c#L1835)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1857](../runner/src/common_rtl.c#L1857)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *o = getenv("SNESRECOMP_ORACLE"), *f = getenv("SNESRECOMP_ORACLE_FRAMES");`
 - Read at: [runner/src/common_rtl.c:201](../runner/src/common_rtl.c#L201), [runner/src/snes/aot_oracle.c:436](../runner/src/snes/aot_oracle.c#L436)
@@ -1643,15 +1643,15 @@ Dev hotspot sampler (SNESRECOMP_PHASE_MS): top EXACT PCs executed by the interpr
 
 - Description from: comment elsewhere in the file, [runner/src/snes/interp816.c:285](../runner/src/snes/interp816.c#L285)
 - Read as: `if (getenv("SNESRECOMP_PHASE_MS")) {`
-- Read at: [runner/src/common_rtl.c:3003](../runner/src/common_rtl.c#L3003), [runner/src/snes/interp816.c:358](../runner/src/snes/interp816.c#L358)
+- Read at: [runner/src/common_rtl.c:3025](../runner/src/common_rtl.c#L3025), [runner/src/snes/interp816.c:358](../runner/src/snes/interp816.c#L358)
 
 ### `SNESRECOMP_PORT_LOG`
 
 SNESRECOMP_PORT_LOG=1: every CPU access to $2140, "[pl] C\<R|W> \<val> \<master clock>".
 
-- Description from: comment above the reading function, [runner/src/common_rtl.c:2675](../runner/src/common_rtl.c#L2675)
+- Description from: comment above the reading function, [runner/src/common_rtl.c:2697](../runner/src/common_rtl.c#L2697)
 - Read as: `if (g_apu_port_log < 0) g_apu_port_log = getenv("SNESRECOMP_PORT_LOG") != NULL;`
-- Read at: [runner/src/common_rtl.c:2678](../runner/src/common_rtl.c#L2678), [runner/src/snes/apu.c:79](../runner/src/snes/apu.c#L79)
+- Read at: [runner/src/common_rtl.c:2700](../runner/src/common_rtl.c#L2700), [runner/src/snes/apu.c:79](../runner/src/snes/apu.c#L79)
 
 ### `SNESRECOMP_PPU_HEARTBEAT`
 
@@ -1666,9 +1666,9 @@ SNESRECOMP_PPU_HEARTBEAT=\<n>: every n frames print a PPU/DMA status line to std
 
 SNESRECOMP_PPU_READ_LOG=1: "[ppur] \<reg> \<val> \<cpu clock>" per PPU register read (a probe).
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2427](../runner/src/common_rtl.c#L2427)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2449](../runner/src/common_rtl.c#L2449)
 - Read as: `if (ppur_log < 0) ppur_log = getenv("SNESRECOMP_PPU_READ_LOG") != NULL;`
-- Read at: [runner/src/common_rtl.c:2429](../runner/src/common_rtl.c#L2429)
+- Read at: [runner/src/common_rtl.c:2451](../runner/src/common_rtl.c#L2451)
 
 ### `SNESRECOMP_PPU_RENDER_READS`
 
@@ -2032,10 +2032,10 @@ set only if this prologue adopts a tailcall return context (below)
 
 SNESRECOMP_SYNC_WATCH=N: log APU master-clock syncs within 200 master clocks of CPU master cycle N to stderr.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:2781](../runner/src/common_rtl.c#L2781)
+- Description from: comment above the read, [runner/src/common_rtl.c:2803](../runner/src/common_rtl.c#L2803)
 - Values (inferred from the read): number
 - Read as: `if (watch == -2) { const char *e = getenv("SNESRECOMP_SYNC_WATCH"); watch = e ? atoll(e) : -1; }`
-- Read at: [runner/src/common_rtl.c:2782](../runner/src/common_rtl.c#L2782)
+- Read at: [runner/src/common_rtl.c:2804](../runner/src/common_rtl.c#L2804)
 
 ### `SNESRECOMP_TIER2`
 
@@ -2079,10 +2079,10 @@ Explicit output names otherwise overwrite the last session's exclusive costs on 
 
 SNESRECOMP_TIER2_VERBOSE=1: print the path of the per-run tier-2 coverage manifest when it is written.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6526](../runner/src/snes/interp_bridge.c#L6526)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6545](../runner/src/snes/interp_bridge.c#L6545)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *value = getenv("SNESRECOMP_TIER2_VERBOSE");`
-- Read at: [runner/src/snes/interp_bridge.c:6527](../runner/src/snes/interp_bridge.c#L6527)
+- Read at: [runner/src/snes/interp_bridge.c:6546](../runner/src/snes/interp_bridge.c#L6546)
 
 ### `SNESRECOMP_TIMING_HORIZON`
 
@@ -2207,10 +2207,10 @@ SNESRECOMP_WLOG_FUNC_PREFIX overrides the historical "vram_payload_handler_M" de
 
 SNESRECOMP_WLOG_INTERP_TARGET=\<hex pc24>: interpreted function whose writes go to the SNESRECOMP_WLOG write log (default BB8CB5).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6188](../runner/src/snes/interp_bridge.c#L6188)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6207](../runner/src/snes/interp_bridge.c#L6207)
 - Values (inferred from the read): number
 - Read as: `const char *wlog_target_env = getenv("SNESRECOMP_WLOG_INTERP_TARGET");`
-- Read at: [runner/src/snes/interp_bridge.c:6189](../runner/src/snes/interp_bridge.c#L6189)
+- Read at: [runner/src/snes/interp_bridge.c:6208](../runner/src/snes/interp_bridge.c#L6208)
 
 ### `SNESRECOMP_WLOG_MAXCALLS`
 
@@ -2409,10 +2409,10 @@ SNESRECOMP_YIELD_STACK_DIAG (set): from frame 5390 on, log each consumed yield u
 
 SNES_COSIM_ACCURATE_APU=1, pace the SPC from the region-weighted master clock at the true SPC:master ratio (exactly like the interp816 ref), instead of the +256/APU-touch synthetic estimate. Two recomp instances that boot IDENTICALLY and differ ONLY in this pacing choice stay bit-identical until synthetic pacing first yields a different APU value — the off-cue's first observable effect, cleanly localized.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2569](../runner/src/common_rtl.c#L2569)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2591](../runner/src/common_rtl.c#L2591)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (s_accurate < 0) { const char *e = getenv("SNES_COSIM_ACCURATE_APU");`
-- Read at: [runner/src/common_rtl.c:2576](../runner/src/common_rtl.c#L2576)
+- Read at: [runner/src/common_rtl.c:2598](../runner/src/common_rtl.c#L2598)
 
 ### `SNES_COSIM_APU_SHARED`
 
@@ -3889,7 +3889,7 @@ SNESREF_HEADLESS: non-0 runs without SDL video or live input, unpaced; scripted 
 
 For reproducible gameplay, set `SNESREF_INPUT_FILE` to a text file containing `start-frame:duration:hex-mask`, one event per line. The mask layout is `B,Y,Select,Start,Up,Down,Left,Right,A,X,L,R` from bit 0 through bit 11. Frame dumps are controlled by `SNESREF_FRAME_DUMP_DIR` and the optional `SNESREF_FRAME_DUMP_FROM`, `_TO`, and `_STEP` variables.
 
-- Description from: first doc mention, [README.md:468](../README.md#L468)
+- Description from: first doc mention, [README.md:469](../README.md#L469)
 - Read as: `{ const char* input = getenv("SNESREF_INPUT_FILE");`
 - Read at: [tools/snesref/frontend.cpp:1243](../tools/snesref/frontend.cpp#L1243)
 - Mentioned in: [README.md](../README.md)

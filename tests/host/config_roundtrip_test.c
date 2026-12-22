@@ -428,6 +428,36 @@ static void test_guid_preference_roundtrip(void) {
  * title's own key and an engine key, set one at a time, applied live and
  * merged into the file alone, surviving the host's own full write and a
  * restart, with the rest of the file kept. */
+/* A number stored as a word, with no format: the word survives a rewrite. */
+static uint8 s_voice = 0;
+static int parse_voice(void *data, const char *value) {
+  if (!strcmp(value, "none")) *(uint8 *)data = 0;
+  else if (!strcmp(value, "Zira")) *(uint8 *)data = 2;
+  else return 0;
+  return 1;
+}
+static void test_binding_text_kept(void) {
+  static const SnesConfigBinding kBind[] = {
+      {"MyTitle", "Voice", SNES_CONFIG_U8, &s_voice, 0, parse_voice, NULL}};
+  char v[64];
+  ConfigSetBindings(kBind, 1);
+  write_file("[MyTitle]\nVoice = Zira\n");
+  ParseConfigFile(kPath);
+  WriteConfigFile(kPath);
+  s_voice = 0;
+  ParseConfigFile(kPath);
+  CHECK(s_voice == 2, "the word was lost in a rewrite: %d", s_voice);
+  CHECK(ConfigSetKey(kPath, "MyTitle", "Voice", "none") == 1 && s_voice == 0, "voice set");
+  WriteConfigFile(kPath);
+  CHECK(ConfigGetKey(kPath, "MyTitle", "Voice", v, sizeof(v)) == 1 && !strcmp(v, "none"),
+        "the new word was lost: %s", v);
+  s_voice = 7;                       /* changed in memory: a number, as before */
+  WriteConfigFile(kPath);
+  CHECK(ConfigGetKey(kPath, "MyTitle", "Voice", v, sizeof(v)) == 1 && !strcmp(v, "7"),
+        "a changed value was not saved: %s", v);
+  ConfigSetBindings(NULL, 0);
+}
+
 static int s_title_level = 3;
 static void test_title_config_keys(void) {
   static const SnesConfigBinding kBind[] = {
@@ -542,6 +572,7 @@ int main(void) {
   /* Last: it flips the process-wide opt-in and never flips it back. */
   test_rewind_opt_in();
   test_state_menu_binding();
+  test_binding_text_kept();
   test_title_config_keys();
   remove(kPath);
   if (g_failures) {
