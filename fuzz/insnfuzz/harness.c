@@ -131,6 +131,7 @@ int cpu_take_tailcall_return_context(uint16_t *s, uint8_t *hrv) {
     g_tc_valid = 0;
     return 1;
 }
+void cpu_note_host_return(uint32 pc24, uint16 entry_s) { (void)pc24; (void)entry_s; }
 int cpu_resolve_ancestor_skip(uint16_t ret_s) { (void)ret_s; return -1; }
 int interp_bridge_lle_master_deadline_reached(const CpuState *c) { (void)c; return 0; }
 int interp_bridge_lle_unwind_pending(void) { return 0; }
