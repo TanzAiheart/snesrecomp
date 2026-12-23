@@ -726,13 +726,30 @@ static void snes_picture_field_boundary(Snes *snes) {
  * (bsnes CPU::scanline, hdmaSetupPosition), so its halt is charged there. The
  * pending clocks and trigger are saved per machine. */
 
-/* The CPU halt for HDMA work requested at `trigger`: placed by the host, or a
- * fixed 18 clocks of synchronization where it cannot place it. */
-static uint32_t snes_hdma_halt(const Snes *snes, uint64_t trigger, uint32_t work) {
+/* The CPU halt for HDMA work requested at `trigger`, where the walk has the
+ * beam at `h`, `v`: placed by the host, or a fixed 18 clocks of synchronization
+ * where it cannot place it. The host asks for the refresh points around the
+ * instruction, which count from the beam's last sync: the walk moves hPos and
+ * vPos but books its clocks only at its end, so pair the two for the question.
+ * A walk of a whole compiled block is long enough to misplace a refresh. */
+static uint32_t snes_hdma_halt(Snes *snes, uint64_t trigger, uint32_t h, uint32_t v,
+                               bool parity, uint32_t work) {
   uint64_t start;
   uint32_t preempted;
-  if (work && g_snes_hdma_edge_hook && !snes->dma->dmaBusy &&
-      g_snes_hdma_edge_hook(trigger, &start, &preempted))
+  const uint64_t synced = snes->beamMasterLast;
+  const uint16_t h0 = snes->hPos, v0 = snes->vPos;
+  const bool parity0 = snes->fieldParity;
+  snes->beamMasterLast = trigger;
+  snes->hPos = (uint16_t)h;
+  snes->vPos = (uint16_t)v;
+  snes->fieldParity = parity;
+  const bool placed = work && g_snes_hdma_edge_hook && !snes->dma->dmaBusy &&
+      g_snes_hdma_edge_hook(trigger, &start, &preempted);
+  snes->beamMasterLast = synced;
+  snes->hPos = h0;
+  snes->vPos = v0;
+  snes->fieldParity = parity0;
+  if (placed)
     return (uint32_t)snes_dma_halt_clocks(start, work, preempted, NULL, NULL);
   return work ? work + 18u : 0u;
 }
@@ -908,12 +925,13 @@ static uint32_t snes_advance_beam(Snes *snes, uint32_t clocks, bool check_irq,
       snes->vPos = (uint16_t)v;
       /* The CPU's synchronization around the transfer, as for a general DMA
        * (snes_dma_halt_clocks), where the host knows the CPU's bus cycles. */
-      const uint32_t work = snes_hdma_halt(snes, snes->beamMasterLast + consumed,
+      const uint32_t work = snes_hdma_halt(snes, snes->beamMasterLast + consumed, h, v, parity,
                                            dma_doHdmaWork(snes->dma));
       if (hdma_clocks) *hdma_clocks += work;
     }
     if (check_irq && snes->hdmaSetupWork && v == 0u && h == snes->hdmaSetupH) {
-      const uint32_t work = snes_hdma_halt(snes, snes->beamMasterLast + consumed, snes->hdmaSetupWork);
+      const uint32_t work = snes_hdma_halt(snes, snes->beamMasterLast + consumed, h, v, parity,
+                                           snes->hdmaSetupWork);
       snes->hdmaSetupWork = 0;
       if (hdma_clocks) *hdma_clocks += work;
     }
