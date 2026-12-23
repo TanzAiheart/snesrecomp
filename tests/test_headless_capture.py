@@ -20,11 +20,29 @@ def capture_smoke(tmp_path_factory):
     driver.write_text(
         r'''
 #include <assert.h>
+#include <stdlib.h>
+#include <string.h>
 #include "host_args.h"
 #include "desktop/headless_capture.h"
 
 /* The script's "ports" line plugs pads through the runner; not linked here. */
 void RtlSetPadConnected(int slot, int connected) { (void)slot; (void)connected; }
+
+/* Stands in for qsort (-Dqsort=ties_reversed_sort): a correct sort that puts tied
+ * elements in reverse, as a C library may. glibc's keeps them in order, Windows'
+ * does not, and two script lines of one frame must mean the same on both. */
+void ties_reversed_sort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *)) {
+  char *a = base, t[64];
+  assert(size <= sizeof t);
+  for (size_t i = 0; i < n; i++) {
+    size_t best = i;
+    for (size_t j = i + 1; j < n; j++)
+      if (cmp(a + j * size, a + best * size) <= 0) best = j;
+    memcpy(t, a + best * size, size);
+    memmove(a + (i + 1) * size, a + i * size, (best - i) * size);
+    memcpy(a + i * size, t, size);
+  }
+}
 
 int main(int argc, char **argv) {
   assert(argc == 4);
@@ -52,7 +70,7 @@ int main(int argc, char **argv) {
     )
     exe = root / "capture-smoke.exe"
     subprocess.run(
-        [cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", str(src),
+        [cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Dqsort=ties_reversed_sort", "-I", str(src),
          # The capture fit and PNG encoder are recomp-presentation-core's.
          "-isystem", str(src.parent.parent / "external/shared-cores/recomp-presentation-core/include"),
          str(driver), str(src / "desktop/headless_capture.c"), "-o", str(exe)],
@@ -64,7 +82,7 @@ int main(int argc, char **argv) {
 @pytest.fixture
 def capture_paths(tmp_path):
     script = tmp_path / "input.txt"
-    script.write_text("7 4:-\n2 3:RIGHT\n4 3:-\n3 4:A\n", encoding="ascii")
+    script.write_text("7 4:-\n2 3:LEFT\n2 3:RIGHT\n4 3:B\n4 3:-\n3 4:A\n", encoding="ascii")
     return tmp_path / "frames", tmp_path / "audio.wav", script
 
 

@@ -44,7 +44,12 @@ static struct {
   uint32_t *rows;      /* bottom-up sources, flipped top-down */
   size_t rows_cap;
   /* Input schedule. */
-  struct Step { long frame; int pad; uint16_t buttons; } *steps;
+  struct Step {
+    long frame;
+    int pad;
+    uint16_t buttons;
+    int line;   /* order in the script: qsort need not keep ties */
+  } *steps;
   int step_count;
   int next_step;
   uint16_t held[4];
@@ -116,7 +121,8 @@ static uint16_t parse_buttons(const char *s) {
 static int cmp_step(const void *x, const void *y) {
   const struct Step *a = (const struct Step *)x, *b = (const struct Step *)y;
   if (a->frame != b->frame) return a->frame < b->frame ? -1 : 1;
-  return a->pad - b->pad;
+  if (a->pad != b->pad) return a->pad - b->pad;
+  return a->line - b->line;   /* the later line of one frame wins, on every C library */
 }
 
 static bool load_input(const char *path) {
@@ -171,7 +177,8 @@ static bool load_input(const char *path) {
       }
       g_hc.steps = grown;
     }
-    g_hc.steps[g_hc.step_count++] = (struct Step){frame, pad, b};
+    g_hc.steps[g_hc.step_count] = (struct Step){frame, pad, b, g_hc.step_count};
+    g_hc.step_count++;
   }
   const bool read = !ferror(f);
   if (fclose(f) != 0 || !read) return false;
