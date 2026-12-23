@@ -20,6 +20,9 @@ set(ZLIB_LIBRARY "${CMAKE_BINARY_DIR}/zlib/libz.a" CACHE FILEPATH "" FORCE)
 if(NOT TARGET ZLIB::ZLIB)
     add_library(ZLIB::ZLIB ALIAS zlibstatic)
 endif()
+# recomp-persistence-core probes ZLIB::ZLIB with a try_compile, which cannot see
+# this in-tree target. The pinned zlib satisfies its version, so answer for it.
+set(RECOMP_PERSISTENCE_SYSTEM_ZLIB_USABLE ON CACHE INTERNAL "")
 set(ZLIB_INCLUDE_DIR "${dep}/zlib;${CMAKE_BINARY_DIR}/zlib" CACHE STRING "" FORCE)
 set(PNG_SHARED OFF CACHE BOOL "" FORCE)
 set(PNG_TESTS OFF CACHE BOOL "" FORCE)
