@@ -8,7 +8,24 @@
  * directories on the include path. The old spelling was relative to a GAME
  * repo's layout, so this file compiled only inside a port that happened to
  * carry its own byte-identical copies -- which all eight of them did. */
+#if SNESRECOMP_GLES3_SHADERS
+/* OpenGL ES 3 (gles_present.c). What ES lacks: BGRA and packed 8888 uploads,
+ * clamping to a border colour, and a switch for sRGB framebuffers (always on
+ * there for an sRGB target). */
+#include <GLES3/gl3.h>
+#define GL_CLAMP GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_BORDER GL_CLAMP_TO_EDGE
+#define SHADER_PIXEL_TYPE GL_UNSIGNED_BYTE
+#define SHADER_FLOAT_TARGET GL_RGBA16F
+#define SHADER_VERSION "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+#define SetFramebufferSrgb(on) ((void)(on))
+#else
 #include "gl_core_3_1.h"
+#define SHADER_PIXEL_TYPE GL_UNSIGNED_INT_8_8_8_8
+#define SHADER_FLOAT_TARGET GL_RGBA32F
+#define SHADER_VERSION "#version 330\n"
+#define SetFramebufferSrgb(on) ((on) ? glEnable(GL_FRAMEBUFFER_SRGB) : glDisable(GL_FRAMEBUFFER_SRGB))
+#endif
 #include "glsl_shader.h"
 #include "util.h"
 #include "config.h"
@@ -18,11 +35,22 @@
 #include <assert.h>
 #include <string.h>
 #define STB_IMAGE_IMPLEMENTATION
+#if SNESRECOMP_GLES3_SHADERS
+/* Ports built for Android before this file was may carry their own copy. */
+#define STB_IMAGE_STATIC
+#endif
 #define STBI_NO_THREAD_LOCALS
 #define STBI_ONLY_PNG
 #define STBI_MAX_DIMENSIONS 4096
 #define STBI_NO_FAILURE_STRINGS
+#if SNESRECOMP_GLES3_SHADERS && defined(__clang__)   /* static: what is not called is unused */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
 #include "stb/stb_image.h"
+#pragma clang diagnostic pop
+#else
+#include "stb/stb_image.h"
+#endif
 
 static GlslPass *ParseConfigKeyPass(GlslShader *gs, const char *key, const char *match) {
   char *endp;
@@ -223,6 +251,16 @@ void GlslShader_ReadShaderFile(GlslShader *gs, const char *filename, ByteArray *
   free(data_org);
 }
 
+#if SNESRECOMP_GLES3_SHADERS
+static const char *SnesShaderFirstLine(const uint8 *data, size_t length) {
+  static char line[64];
+  const size_t n = length < sizeof(line) - 1 ? length : sizeof(line) - 1;
+  memcpy(line, data, n);
+  line[n] = 0;
+  return line;
+}
+#endif
+
 static bool GlslPass_Compile(GlslPass *p, uint type, const uint8 *data, size_t size) {
   static const char kVertexPrefix[] =   "#define VERTEX\n#define PARAMETER_UNIFORM\n";
   static const char kFragmentPrefix[] = "#define FRAGMENT\n#define PARAMETER_UNIFORM\n";
@@ -233,12 +271,19 @@ static bool GlslPass_Compile(GlslPass *p, uint type, const uint8 *data, size_t s
   size_t skip = 0;
 
   if (size < 8 || memcmp(data, "#version", 8) != 0) {
-    strings[0] = "#version 330\n";
-    lengths[0] = sizeof("#version 330\n") - 1;
+    strings[0] = SHADER_VERSION;
+    lengths[0] = sizeof(SHADER_VERSION) - 1;
   } else {
     while (skip < size && data[skip++] != '\n') {}
     strings[0] = (char*)data;
     lengths[0] = (int)skip;
+#if SNESRECOMP_GLES3_SHADERS
+    /* A desktop version line; an ES one is kept, with its own precision. */
+    if (!strstr(SnesShaderFirstLine(data, skip), " es")) {
+      strings[0] = SHADER_VERSION;
+      lengths[0] = sizeof(SHADER_VERSION) - 1;
+    }
+#endif
   }
   strings[1] = (type == GL_VERTEX_SHADER) ? (char*)kVertexPrefix : kFragmentPrefix;
   lengths[1] = (type == GL_VERTEX_SHADER) ? sizeof(kVertexPrefix) - 1 : sizeof(kFragmentPrefix) - 1;
@@ -412,7 +457,12 @@ GlslShader *GlslShader_CreateFromFile(const char *filename) {
     if (t->filename) {
       char *new_filename = ReplaceFilenameWithNewPath(filename, t->filename);
       int imw, imh, imn;
+#if SNESRECOMP_GLES3_SHADERS   /* no conversion between formats on upload */
+      unsigned char *data = stbi_load(new_filename, &imw, &imh, &imn, 4);
+      imn = 4;
+#else
       unsigned char *data = stbi_load(new_filename, &imw, &imh, &imn, 0);
+#endif
       if (!data) {
         fprintf(stderr, "Unable to read PNG '%s'\n", new_filename);
       } else {
@@ -596,12 +646,12 @@ static void GlslShader_DrawPasses(GlslShader *gs, GlTextureWithSize *tex, int vi
       // output to a texture
       glBindTexture(GL_TEXTURE_2D, p->gl_texture);
       if (p->srgb_framebuffer) {
-        glEnable(GL_FRAMEBUFFER_SRGB);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, p->width, p->height, 0, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, NULL);
+        SetFramebufferSrgb(true);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, p->width, p->height, 0, GL_RGBA, SHADER_PIXEL_TYPE, NULL);
       } else {
-        glTexImage2D(GL_TEXTURE_2D, 0, p->float_framebuffer ? GL_RGBA32F : GL_RGBA,
+        glTexImage2D(GL_TEXTURE_2D, 0, p->float_framebuffer ? SHADER_FLOAT_TARGET : GL_RGBA,
                      p->width, p->height, 0, GL_RGBA,
-                     p->float_framebuffer ? GL_FLOAT : GL_UNSIGNED_INT_8_8_8_8, NULL);
+                     p->float_framebuffer ? GL_FLOAT : SHADER_PIXEL_TYPE, NULL);
       }
       glViewport(0, 0, p->width, p->height);
       glBindFramebuffer(GL_FRAMEBUFFER, p->gl_fbo);
@@ -638,7 +688,7 @@ static void GlslShader_DrawPasses(GlslShader *gs, GlTextureWithSize *tex, int vi
     for(int i = 0; i < (int)ctx.num_vaos; i++)
       glDisableVertexAttribArray(ctx.vaos[i]);
     if (p->srgb_framebuffer)
-      glDisable(GL_FRAMEBUFFER_SRGB);
+      SetFramebufferSrgb(false);
   }
 
   glBindFramebuffer(GL_FRAMEBUFFER, previous_framebuffer);
@@ -686,8 +736,8 @@ void GlslShader_Warm(GlslShader *gs, int viewport_width, int viewport_height) {
   glGenTextures(1, &scratch);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, scratch);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 224, 0, GL_BGRA,
-               GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 224, 0, GL_RGBA,
+               SHADER_PIXEL_TYPE, NULL);
   GlTextureWithSize input = { scratch, 256, 224 };
   GlslShader_DrawPasses(gs, &input, 0, 0, viewport_width, viewport_height, NULL);
   glDeleteTextures(1, &scratch);
