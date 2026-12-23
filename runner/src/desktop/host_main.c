@@ -50,7 +50,16 @@
 #include "program_sources.h"
 #include "host_clock.h"
 #include "host_pad_binding.h"
+/* The phone app's requests (android_host.h). A desktop build can define this
+ * to 1 to run the same path in tests. */
+#ifndef SNES_HOST_ANDROID_REQUESTS
 #ifdef __ANDROID__
+#define SNES_HOST_ANDROID_REQUESTS 1
+#else
+#define SNES_HOST_ANDROID_REQUESTS 0
+#endif
+#endif
+#if SNES_HOST_ANDROID_REQUESTS
 #include "android_host.h"
 #endif
 #include "runner_input.h"
@@ -223,6 +232,9 @@ static void RefreshGameCursor(bool force);
 static void SetOverlayModal(bool modal);
 static uint32 GetActiveControllers(void);
 static void HandleVolumeAdjustment(int volume_adjustment);
+#if SNES_HOST_ANDROID_REQUESTS
+static void RunAndroidRequests(void);
+#endif
 static void ApplyVolume(void);
 /* Set when a config parameter has been changed live this session: the volume
  * or fullscreen hotkeys, any snesrecomp_set_* helper, or dependent code that
@@ -3506,7 +3518,7 @@ static void DrawPpuFrameWithPerfImpl(void) {
  * gets, minus the script (an overlay is a human facility). */
 static uint32 OverlayNavInputs(void) {
   return g_input_state | g_pad_buttons | g_gamepad[0].axis_buttons
-#ifdef __ANDROID__
+#if SNES_HOST_ANDROID_REQUESTS
       | snesrecomp_android_buttons()
 #endif
       ;
@@ -5712,6 +5724,9 @@ static void RunRewindLoop(bool *running) {
   while (snes_rewind_is_open() && *running) {
     PumpOverlayEvents(running, &RewindKeyDown);
     SnesRa_Idle();
+#if SNES_HOST_ANDROID_REQUESTS
+    if (snesrecomp_android_leaving()) snes_rewind_close();
+#endif
     if (!*running)
       snes_rewind_close();
     OverlaySelftestPadTick(frames);
@@ -9019,9 +9034,10 @@ error_reading:;
       }
     }
 
-#ifdef __ANDROID__
+#if SNES_HOST_ANDROID_REQUESTS
     if(snesrecomp_android_commands(&running,&g_paused)) GameReset();
     if(!running) { exit_reason="Android return to launcher"; break; }
+    RunAndroidRequests();
 #endif
     ProfileEnd(kProfileEvents, event_profile_start);
     lua_bridge_poll();
@@ -10390,6 +10406,74 @@ static void HandleVolumeAdjustment(int volume_adjustment) {
   /* The bar at the right edge of the frame, for a moment. */
   snes_osd_note_volume(g_config.volume);
 }
+
+#if SNES_HOST_ANDROID_REQUESTS
+/* The app's own menu keeps these choices, so none is written to config.ini. */
+static bool RunAndroidRequest(const SnesAndroidRequest *r) {
+  char path[RTL_SAVE_PATH_MAX];
+  switch (r->command) {
+  case kSnesAndroid_SaveState:
+    return snes_savestate_menu_write_slot(r->value) != 0;
+  case kSnesAndroid_LoadState:
+    RtlSaveSlotPath(r->value, path, sizeof(path));
+    if (!path[0]) return false;
+    RtlNoteStateLoadSource(r->value);
+    if (!RtlLoadSnapshot(path)) return false;
+    GameReset();
+    return true;
+  case kSnesAndroid_Reset:
+    ConsoleReset();
+    return true;
+  case kSnesAndroid_OpenRewind:
+    if (!snes_rewind_enabled()) return false;
+    g_rewind_hotkey = 1;
+    return true;
+  case kSnesAndroid_RewindHistory: {
+    /* At most 240 snapshots: a longer history spaces them further apart. */
+    const int frames = r->value * 60;
+    const int interval = IntMax(6, (frames + 239) / 240);
+    snes_rewind_set_defaults(r->value > 0, frames / interval, interval);
+    snes_rewind_shutdown();
+    snes_rewind_configure();
+    return r->value <= 0 || snes_rewind_enabled();
+  }
+  case kSnesAndroid_Speed:
+    /* 0 would mean unlimited; the menu only offers multiples. */
+    if (r->value > 1 && !snesrecomp_desktop_set_turbo_speed(r->value)) return false;
+    g_turbo = r->value > 1;
+    return true;
+  case kSnesAndroid_Volume:
+    g_config.volume = r->value;
+    ApplyVolume();
+    return true;
+  case kSnesAndroid_ShowFps:
+    snes_osd_set_fps_visible(r->value != 0);
+    return true;
+  case kSnesAndroid_Screen:
+    g_config.ignore_aspect_ratio = r->value < 0;
+    if (r->value >= 0) g_config.display_aspect = (uint8)SnesDisplayAspect_Clamp(r->value);
+    return true;
+#if SNESRECOMP_GLES3_SHADERS
+  case kSnesAndroid_Shader: {
+    static char preset[sizeof(r->text)];   /* g_config.shader points here */
+    snprintf(preset, sizeof(preset), "%s", r->text);
+    return PresenterApplyShader(preset[0] ? preset : NULL) != 0;
+  }
+#endif
+  default:
+    return false;
+  }
+}
+static void RunAndroidRequests(void) {
+  SnesAndroidRequest request;
+  while (snesrecomp_android_take(&request)) {
+    const bool ok = RunAndroidRequest(&request);
+    host_report_breadcrumb("menu request %d value %d %s: %s", request.command,
+                           request.value, request.text, ok ? "done" : "FAILED");
+    snesrecomp_android_finish(request.sequence, ok);
+  }
+}
+#endif
 
 // Approximates atan2(y, x) normalized to the [0,4) range
 // with a maximum error of 0.1620 degrees
