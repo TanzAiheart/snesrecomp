@@ -690,6 +690,8 @@ def test_resume_walk_records_innermost_dispatch_abi_frame(tmp_path):
 #include <assert.h>
 typedef int RecompReturn;
 typedef struct CpuState CpuState;
+#define aotr_on(pc) 0
+#define aotr_log(...) ((void)0)
 typedef struct AotResumeRec {
   uint32_t pc; uint16_t s, entry_s; uint8_t hrv, wait_len;
   RecompReturn (*fn)(CpuState *);
