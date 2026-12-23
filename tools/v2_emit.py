@@ -24,6 +24,7 @@ from snes65816 import (  # noqa: E402
     load_rom,
     register_reloc_region,
     set_rom_image_size,
+    set_cop_operands,
     set_rom_mapping,
 )
 from v2.link_closure import assert_closed  # noqa: E402
@@ -170,6 +171,17 @@ def _verified_cached_stats(out_dir: pathlib.Path,
     if any(not isinstance(stats.get(name), int) for name in required_stats):
         return None
     return stats
+
+
+def _install_cop_operands(parsed) -> None:
+    """Merge every bank's `cop_operands` (one COP vector per program)."""
+    merged = {}
+    for _bank, path, cfg in parsed:
+        for number, size in getattr(cfg, "cop_operands", {}).items():
+            if merged.setdefault(number, size) != size:
+                raise ValueError(f"{path}: cop_operands ${number:02X} conflicts "
+                                 "with another bank's declaration")
+    set_cop_operands(merged)
 
 
 def _install_ram_routines(rom: bytes, parsed):
@@ -354,6 +366,7 @@ def _generate(args, parser, cfg_dir, *, symbol_roots=()):
     # their WRAM entries decode as ordinary AOT bodies. The native analyzer
     # seeds the same WRAM roots from cfg; passing them as additional roots
     # too keeps the demand explicit.
+    _install_cop_operands(parsed)
     rom, ram_routine_roots = _install_ram_routines(rom, parsed)
     try:
         native_path = ensure_native_analyzer()

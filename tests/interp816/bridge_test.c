@@ -277,6 +277,12 @@ int cpu_entry_frame(int slot, uint16_t *entry_s, uint8_t *hrv, int *tail) {
     *entry_s = g_cpu_entry_s[slot]; *hrv = g_entry_frame_hrv[slot]; *tail = 0;
     return 1;
 }
+RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *) { (void)cpu; (void)pc24; return NULL; }
+void cpu_dispatch_return_pc_reset(void) {}
+uint32 cpu_dispatch_return_pc(void) { return 0xFFFFFFFFu; }
+void cpu_host_return_reset(void) {}
+int cpu_host_return_for(uint16 entry_s, uint32 *pc24) { (void)entry_s; (void)pc24; return 0; }
+int cpu_entry_stub_frame(int slot,uint16_t *s,uint8_t *call_frame) { (void)slot;(void)s;(void)call_frame;return 0; }
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {
     if (g_s8u && slot >= 0 && slot < 64) return g_test_entry_fn[slot];
     return g_s8r_frame && slot == g_recomp_stack_top ? s8r_variant : NULL;
@@ -4252,6 +4258,9 @@ int main(int argc, char **argv) {
         { "STA long,X to $7E", 0x008000, 0, 0, 1, 1, 6, 0, 0, 0x01FD, 0, {0x9F,0x2C,0x1A,0x7E, 0xE8, 0x60}, 6, 0, {0}, 0, 0x01FD, 0, 1, 1 },
         { "STA long,X to $C0 slow", 0x808000, 0, 0, 1, 1, 6, 0, 0, 0x01FD, 0, {0x9F,0x2C,0x1A,0xC0, 0xE8, 0x60}, 6, 0, {0}, 0, 0x01FD, 0, 1, 1 },
         { "STA long,X to $C0 fast", 0x808000, 1, 0, 1, 1, 6, 0, 0, 0x01FD, 0, {0x9F,0x2C,0x1A,0xC0, 0xE8, 0x60}, 6, 0, {0}, 0, 0x01FD, 0, 1, 1 },
+        /* an internal cycle between data cycles: a modify, and JSL's between its PB push and its bank fetch */
+        { "TSB dp", 0x008000, 0, 0, 1, 1, 0, 0, 0, 0x01FD, 0, {0x04,0xAC, 0x60}, 3, 0, {0}, 0, 0x01FD, 0, 1, 1 },
+        { "JSL fast ROM", 0xC08000, 1, 0, 1, 1, 0, 0, 0, 0x01FD, 0, {0x22,0x05,0x80,0xC0, 0x60, 0x6B}, 6, 0, {0}, 0, 0x01FA, 0, 1, 1 },
         { "STA long,X 16-bit to $71", 0x03B8AB, 0, 0, 0, 1, 6, 0, 0, 0x01FD, 0, {0x9F,0x2C,0x1A,0x71, 0xE8, 0x60}, 6, 0, {0}, 0, 0x01FD, 0, 0, 1 },
       };
       static const uint64_t refresh_at[] = {UINT64_MAX, 10};

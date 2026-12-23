@@ -377,6 +377,7 @@ void snes_set_raster_irq_beam_enabled(bool enabled) {
 static SnesMasterClockChargeHook s_master_clock_charge_hook;
 static SnesWramWriteLogHook s_wram_write_log_hook;
 
+
 void snes_set_master_clock_charge_hook(SnesMasterClockChargeHook hook) {
   s_master_clock_charge_hook = hook;
 }
@@ -1274,7 +1275,10 @@ uint64_t snes_beam_quiet_until(const Snes *snes) {
 uint64_t snes_next_beam_point(const Snes *snes) {
   if (snes->hdmaBeamOff) return UINT64_MAX;
   const uint32_t h = snes->hPos;
-  /* Line 0's deferred set-up stalls the CPU too, before that line's H=1104. */
+  /* The field's HDMA set-up, a few clocks into line 0. A walk that stopped
+   * at the line start has it still ahead; without it here, compiled code
+   * would not walk again until H=1104 or a register sync, and pay the
+   * set-up's stall there instead of where the interpreter pays it. */
   if (snes->hdmaSetupWork && snes->vPos == 0u && h < snes->hdmaSetupH)
     return snes->beamMasterLast + (snes->hdmaSetupH - h);
   if (snes->vPos < 225u && h < 1104u) return snes->beamMasterLast + (1104u - h);

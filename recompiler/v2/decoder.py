@@ -43,7 +43,7 @@ if str(_RECOMPILER_DIR) not in sys.path:
 
 from snes65816 import (  # noqa: E402
     decode_insn, lorom_offset, rom_bank_mirror, is_materialized_rom_address, Insn,
-    get_rom_mapping,
+    get_rom_mapping, cop_operands,
     ABS, INDIR, INDIR_X, LONG, IMM, DP, STK, STK_IY, is_rom_address,
 )
 
@@ -233,8 +233,10 @@ def _autorecover_indirect_xtable(rom: bytes, bank: int, insn,
             break
         # Stop if the next entry's read range would overlap any already-
         # accepted in-bank handler at/above the table base. Equivalent
-        # to: table_top >= min(handler_pc for handler_pc >= base).
-        if any(tbl_pc >= h for h in inbank_handler_pcs):
+        # to: table_top + entry_size > min(handler_pc for handler_pc >= base)
+        # (a table ending one byte before its first handler must not read
+        # that byte and the handler's opcode as one more pointer).
+        if any(tbl_pc + entry_size > h for h in inbank_handler_pcs):
             break
         try:
             off = lorom_offset(bank, tbl_pc & 0xFFFF)
@@ -936,6 +938,15 @@ def _labeled_successors(insn: Insn, key: DecodeKey, bank: int,
         # brk_rti: the interrupt round trip returns past the signature byte
         # with P restored, so the widths and the PHP stack are unchanged.
         return [(DecodeKey(addr24(bank, next_pc), key.m, key.x, key.p_stack), 'fall')]
+
+    if mnem == 'COP' and cop_operands():
+        # The handler reads its parameters from the bytes after the number and
+        # returns past them, with P (so the widths) restored by its RTI.
+        size = cop_operands().get(insn.operand & 0xFF, 0)
+        if size is None:
+            return []
+        return [(DecodeKey(addr24(bank, (next_pc + size) & 0xFFFF),
+                           key.m, key.x, key.p_stack), 'fall')]
 
     if mnem in _TERMINATORS:
         return []
@@ -1740,8 +1751,24 @@ def classify_dispatch_helper(rom: bytes, bank: int, addr: int,
 
     if not insns:
         return None
-    # Must pull return address off stack.
-    if not any(i.mnem in ('PLA', 'PLY') for i in insns):
+    # Must pull return address off stack: a PLA/PLY taken while nothing the
+    # body pushed itself is still stacked. A routine that saves its A index
+    # (PHA), calls out and restores it (PLA) before indexing its OWN jump
+    # table is an ordinary A-indexed dispatcher; reading its callers' next
+    # instructions as an inline table fabricates targets.
+    local = 0
+    pulls_return = False
+    for i in insns:
+        if i.mnem in ('PHA', 'PHX', 'PHY', 'PHP', 'PHB', 'PHD', 'PHK',
+                      'PEA', 'PEI', 'PER'):
+            local += 1
+        elif i.mnem in ('PLA', 'PLX', 'PLY', 'PLP', 'PLB', 'PLD'):
+            if local:
+                local -= 1
+            elif i.mnem in ('PLA', 'PLY'):
+                pulls_return = True
+                break
+    if not pulls_return:
         return None
     # Must end with an indirect jump.
     last = insns[-1]
@@ -2036,6 +2063,7 @@ def decode_function(rom: bytes, bank: int, start: int,
         _identity(terminal_jsr_sites),
         _identity(noreturn_jsr_sites),
         _identity(brk_rti_sites),
+        tuple(sorted(cop_operands().items(), key=lambda kv: kv[0])),
         bool(stop_on_unknown_callee_exit),
         frozenset(pc & 0xFFFF for pc in (hle_entry_pcs or ())),
         frozenset(pc & 0xFFFFFF for pc in (live_operand_sites or ())),

@@ -827,6 +827,22 @@ unsigned cpu_aot_resume_count(void);
 /* The variant that resumes at pc24 for the live (m,x); NULL when none (or in
  * emulation mode, or WRAM code, whose bodies are guarded per entry). */
 RecompReturn (*cpu_aot_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *);
+/* The variant dispatch enters at function entry pc24 with the live m/x, if it
+ * can also be entered there as a compiled resume (generate --aot-resume). */
+RecompReturn (*cpu_dispatch_entry_resume_fn(CpuState *cpu, uint32 pc24))(CpuState *);
+/* Where a dispatch-ABI chain's NORMAL return left the guest: the popped PC
+ * its last RTS/RTL dispatched to and found no body for (all ones: none since
+ * the reset). */
+void cpu_dispatch_return_pc_reset(void);
+uint32 cpu_dispatch_return_pc(void);
+/* The PC a paired frame's RTS/RTL popped when it host-returned NORMAL, keyed
+ * by that frame's entry S. A resumed frame that relocated its return frame
+ * (pulled it plus extra bytes, pushed it back higher) no longer has it at
+ * entry_s + 1, so its resumer takes the popped PC from here. */
+void cpu_note_host_return(uint32 pc24, uint16 entry_s);
+void cpu_host_return_reset(void);
+/* 1 and *pc24 when the last note is for a frame entered at entry_s. */
+int cpu_host_return_for(uint16 entry_s, uint32 *pc24);
 /* fn when that variant holds the instruction at pc24 for the live (m,x), else
  * NULL (same exclusions). A variant's code after an instruction depends on
  * the path from its own entry (a PLP restores the flags its entry pushed), so
@@ -838,6 +854,10 @@ RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32 pc24,
  * other frame. */
 extern RecompReturn (*g_cpu_entry_fn[])(CpuState *);
 RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *);
+/* A frame without a prologue (an HLE forwarding stub): the S it was entered
+ * at and the return frame its call pushed (2 = JSR, 3 = JSL, 0 = none known).
+ * 0 when the slot is out of range or is an ordinary paired frame. */
+int cpu_entry_stub_frame(int slot, uint16_t *entry_s, uint8_t *call_frame);
 /* Cheap filter before cpu_aot_resume_fn: could any variant resume at pc24
  * (either LoROM half)? Used by frameless entry (build option SNESRECOMP_AOT_FRAMELESS). */
 int cpu_aot_resume_maybe(uint32 pc24);

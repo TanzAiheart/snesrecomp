@@ -14,7 +14,7 @@ _M = {"LDA", "STA", "ORA", "AND", "EOR", "ADC", "SBC", "CMP", "BIT", "STZ"}
 _X = {"LDX", "LDY", "STX", "STY", "CPX", "CPY"}
 _RMW = {"ASL", "LSR", "ROL", "ROR", "INC", "DEC", "TSB", "TRB"}
 _DIRECT = {d.DP, d.DP_X, d.DP_Y, d.ABS, d.ABS_X, d.ABS_Y, d.LONG, d.LONG_X, d.STK}
-_SPECIAL = {"COP", "BRK", "RTI", "MVN", "MVP", "WAI", "STP", "PEI", "XCE"}
+_SPECIAL = {"COP", "BRK", "RTI", "MVN", "MVP", "WAI", "STP", "XCE"}
 _BUS_CALL = re.compile(r"\bcpu_(?:read|write)(8|16)(?:_linear)?\(")
 
 
@@ -37,6 +37,7 @@ def data_bytes(insn):
     if name in {"PHP", "PLP", "PHB", "PLB", "PHK"}: return 1
     if name in {"PHD", "PLD", "PEA", "PER", "JSR", "RTS"}: return 2
     if name in {"JSL", "RTL"}: return 3
+    if name == "PEI": return 4  # the direct-page word, then its push
     if mode in {d.IMP, d.ACC, d.IMM, d.REL, d.REL16}:
         return 0
     if name == "JMP" and mode in {d.ABS, d.LONG}:
@@ -133,8 +134,11 @@ def _dispatch_plan(insn, lines, cpu_cycles):
 # Instructions whose data bytes are stack bytes.
 _STACK = {"PHA", "PLA", "PHX", "PLX", "PHY", "PLY", "PHP", "PLP", "PHB", "PLB",
           "PHK", "PHD", "PLD", "PEA", "PER", "JSR", "JSL", "RTS", "RTL"}
-# The stack window that covers every preincrement/decrement byte.
-_STACK_GUARD = "cpu->S >= 0x1FFBu && cpu->S < 0x6005u"
+# Every byte a stack transfer touches lies in S-3..S+4 (pushes below S, pulls and
+# return frames up to S+3, an RTI frame up to S+4), so S >= 0x2000 - 4 is the
+# first S at which one can reach the $2000 I/O window. A handler entered with its
+# 4-byte interrupt frame below $2000 (S = $1FFB) touches only WRAM.
+_STACK_GUARD = "cpu->S >= 0x1FFCu && cpu->S < 0x6005u"
 
 
 def mmio_guards(insn):
@@ -157,6 +161,11 @@ def mmio_guards(insn):
     mode, name, value = insn.mode, insn.mnem, insn.operand
     if name in _STACK:
         return None, _STACK_GUARD
+    if name == "PEI":
+        # Reads a direct-page word and pushes it: either end may reach I/O.
+        ea = f"(uint16)(cpu->D + 0x{value & 0xFF:02X}u)"
+        return (f"({ea}) == 0xFFFFu",
+                f"({_STACK_GUARD}) || (({ea}) >= 0x1FFFu && ({ea}) < 0x6000u)")
     idx = " + cpu->X" if mode in {d.DP_X, d.ABS_X, d.LONG_X} else " + cpu->Y" if mode in {d.DP_Y, d.ABS_Y} else ""
     if mode in {d.DP, d.DP_X, d.DP_Y}:
         ea = f"(uint16)(cpu->D + 0x{value & 0xFF:02X}u{idx})"
@@ -195,7 +204,7 @@ def io_fetch(insn, body):
     stack in the I/O window is not a game's, and the interpreter writes an RMW
     word high byte first, which the compiled body does not.
     """
-    if insn.mnem in _STACK or (insn.mnem in _RMW and not insn.m_flag):
+    if insn.mnem in _STACK or insn.mnem == "PEI" or (insn.mnem in _RMW and not insn.m_flag):
         return None
     lines = [l.strip() for l in body if l.strip()]
     for i, l in enumerate(lines):

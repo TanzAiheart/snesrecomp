@@ -270,6 +270,9 @@ pub struct DecodeEnv<'a> {
     pub mod_hook_target_sites: Option<&'a std::collections::BTreeSet<u32>>,
     /// `brk_rti` sites (24-bit, mirrors included): BRK falls through.
     pub brk_rti_sites: Option<&'a std::collections::BTreeSet<u32>>,
+    /// cfg `cop_operands`: COP number -> inline parameter bytes the handler
+    /// returns past, or None when nothing falls through. Unlisted: 0.
+    pub cop_operands: Option<&'a std::collections::BTreeMap<u8, Option<u32>>>,
     /// Folded-in process-global the Python decode path read (set_global_inline_skip).
     pub global_inline_skip: Option<&'a HashMap<u32, i32>>,
     /// LLE-first analysis must not guess that a callee preserves M/X.  Stop
@@ -579,7 +582,10 @@ fn autorecover_indirect_xtable(
                 break;
             }
         }
-        if inbank_handler_pcs.iter().any(|&h| tbl_pc >= h) {
+        // An entry may not overlap a handler's first byte (a table ending
+        // one byte before its first handler, e.g. across a lone RTS, would
+        // read that byte and the handler's opcode as one more pointer).
+        if inbank_handler_pcs.iter().any(|&h| tbl_pc + entry_size > h) {
             break;
         }
         let off = match try_rom_offset(mapping, bank, tbl_pc & 0xFFFF, reloc) {
@@ -905,6 +911,24 @@ fn labeled_successors(
             DecodeKey::with_stack(addr24(bank, next_pc), key.m, key.x, key.p_stack.clone()),
             "fall",
         )];
+    }
+    if mnem == "COP" {
+        if let Some(sizes) = env.cop_operands {
+            // The handler reads its parameters from the bytes after the
+            // number and its RTI returns past them with P restored.
+            return match sizes.get(&((insn.operand & 0xFF) as u8)).copied() {
+                Some(None) => vec![],
+                size => vec![(
+                    DecodeKey::with_stack(
+                        addr24(bank, (next_pc + size.flatten().unwrap_or(0)) & 0xFFFF),
+                        key.m,
+                        key.x,
+                        key.p_stack.clone(),
+                    ),
+                    "fall",
+                )],
+            };
+        }
     }
     if is_terminator(mnem) {
         return vec![];
@@ -3969,6 +3993,31 @@ pub fn classify_dispatch_helper(
 
 /// `classify_dispatch_helper` that refuses a classification whose scanned
 /// instructions include a cfg `mod_hook` / `mod_hook_target` PC past the entry.
+/// Whether a helper body pulls its caller's return address: a PLA/PLY taken
+/// while nothing the body pushed itself is still on the stack. A routine that
+/// saves its A index (PHA), calls out and restores it (PLA) before indexing its
+/// OWN jump table is an ordinary A-indexed dispatcher, not an inline-table
+/// helper; reading its callers' next instructions as a table fabricates targets.
+fn pulls_return_address(insns: &[Insn]) -> bool {
+    let mut local = 0u32;
+    for ins in insns {
+        match ins.mnem {
+            "PHA" | "PHX" | "PHY" | "PHP" | "PHB" | "PHD" | "PHK" | "PEA" | "PEI" | "PER" => {
+                local += 1
+            }
+            "PLA" | "PLX" | "PLY" | "PLP" | "PLB" | "PLD" => {
+                if local > 0 {
+                    local -= 1;
+                } else if ins.mnem == "PLA" || ins.mnem == "PLY" {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub fn classify_dispatch_helper_with_barrier(
     rom: &[u8],
     mapping: RomMapping,
@@ -4029,7 +4078,7 @@ pub fn classify_dispatch_helper_with_barrier(
     if insns.is_empty() {
         return None;
     }
-    if !insns.iter().any(|i| i.mnem == "PLA" || i.mnem == "PLY") {
+    if !pulls_return_address(&insns) {
         return None;
     }
     let last = insns.last().unwrap();
@@ -5666,6 +5715,27 @@ mod tests {
     }
 
     #[test]
+    fn cop_operands_are_skipped() {
+        // COP #$05, two parameter bytes that would decode as BRK, then a COP
+        // that never comes back, followed by data.
+        let mut bytes = vec![0u8; 0x8000];
+        bytes[0..6].copy_from_slice(&[0x02, 0x05, 0x00, 0x00, 0x02, 0x06]);
+        let sizes = std::collections::BTreeMap::from([(5u8, Some(2u32)), (6, None)]);
+        let env = DecodeEnv {
+            rom_mapping: RomMapping::LoRom,
+            cop_operands: Some(&sizes),
+            ..Default::default()
+        };
+        let graph = decode_function(&bytes, 0, 0x8000, 0, 0, None, &env);
+        let pcs: Vec<u32> = graph
+            .insns()
+            .iter()
+            .map(|d| d.insn.addr & 0xFFFF)
+            .collect();
+        assert_eq!(pcs, vec![0x8000, 0x8004]);
+    }
+
+    #[test]
     fn brk_rti_site_falls_through() {
         // 8000 BRK #$00 / LDA #$01 / RTS
         let rom = rom_at_8000(&[0x00, 0x00, 0xA9, 0x01, 0x60]);
@@ -6432,6 +6502,27 @@ mod tests {
         rom[0x14] = 0x90;
         let region = [(0u32, 0x800Du32, 0x8013u32)];
         assert_eq!(yi_xtable(&rom, Some(&region)).map(|e| e.len()), Some(3));
+    }
+
+    #[test]
+    fn xtable_entry_may_not_overlap_its_first_handler() {
+        // JMP ($9000,X) with two entries at $9000..$9003, a lone RTS at
+        // $9004 and the handler at $9005. The word at $9004 (RTS + the
+        // handler's first opcode, $A960) is not a table entry.
+        let mut handler = vec![0xA9u8, 0x00];
+        handler.extend([0xEA; 12]);
+        handler.push(0x60);
+        let rom = lorom_bank0(&[
+            (0x8000, &[0x7C, 0x00, 0x90]),
+            (0x9000, &[0x05, 0x90, 0x05, 0x90, 0x60]),
+            (0x9005, &handler),
+            (0xA960, &[0x60]),
+        ]);
+        let insn = decode_insn(&rom, 0, 0x8000, 0, 1, 1).unwrap();
+        assert_eq!(
+            autorecover_indirect_xtable(&rom, RomMapping::LoRom, 0, &insn, None, &[], 0x8000),
+            Some(vec![0x009005, 0x009005])
+        );
     }
 
     #[test]

@@ -86,7 +86,7 @@ def test_prologue_falls_back_only_when_its_frame_reads_reach_io():
     source = _emit("A9 05 60")
     assert ("if (cpu->emulation || ((_hrv == 2 || _hrv == 3) && (uint16)(_entry_s + _hrv) >= 0x2000u && "
             "(uint16)(_entry_s + 1u) < 0x6000u))") in source
-    assert "cpu->S >= 0x1FFBu && cpu->S < 0x6005u)) { RecompStackPop();" not in source.split("L_8000_M1X1:", 1)[0]
+    assert "cpu->S >= 0x1FFCu && cpu->S < 0x6005u)) { RecompStackPop();" not in source.split("L_8000_M1X1:", 1)[0]
 
 
 def _dispatch_insn(opcode, form, **extra):
@@ -137,7 +137,7 @@ def test_resolved_abs_x_table_charges_its_pointer_once(opcode, cycles, form):
             assert "_paced(" not in line and "cpu_add_aot_master_cycles" not in line
     if opcode == 0xFC:
         assert sum(l.count("cpu_write8_paced(") for l in body) == 2   # the return frame
-        assert mmio_guards(insn) == (None, "cpu->S >= 0x1FFBu && cpu->S < 0x6005u")
+        assert mmio_guards(insn) == (None, "cpu->S >= 0x1FFCu && cpu->S < 0x6005u")
     else:
         assert mmio_guards(insn) == (None, None)
 
@@ -148,6 +148,15 @@ def test_terminal_or_live_dispatch_stays_unpaced():
     assert plan(insn, _dispatch_lines(insn), 8) is None
     insn = _dispatch_insn(0x7C, "index")
     assert plan(insn, _dispatch_lines(insn), 6, live_operand=True) is None
+
+
+def test_pei_falls_back_only_when_an_access_may_reach_io():
+    block = _emit("D4 10 68 60", m=0).split("L_8000_M0X1:", 1)[1].split("L_8002", 1)[0]
+    guard, charge = block.index("interp_tier_dispatch_tail"), block.index("cpu->cycles +=")
+    assert guard < charge
+    assert "cpu->S >= 0x1FFCu" in block[:guard]                 # the push
+    assert "(uint16)(cpu->D + 0x10u)) >= 0x1FFFu" in block[:guard]  # the read
+    assert "unmodeled" not in block
 
 
 @pytest.mark.parametrize("code", ["B1 10 60", "02 01 60", "54 7E 7F 60", "FB 60"])
@@ -319,6 +328,8 @@ static int check(const char *name, RecompReturn (*fn)(CpuState *),
         ("Stack", "48 68 DA FA 5A 7A 08 28 8B AB 0B 2B 60", 1, 1, 0),
         ("WideStack", "48 68 DA FA 5A 7A 0B 2B 60", 0, 0, 0),
         ("Effective", "F4 34 12 68 68 60", 1, 1, 0),
+        ("Indirect", "A9 34 12 85 10 D4 10 A9 00 00 68 85 12 60", 0, 0, 0),
+        ("IndirectDl", "A9 34 12 85 10 D4 10 A9 00 00 68 85 12 60", 0, 0, 0x101),
         ("BranchTaken", "A9 01 D0 01 EA 60", 1, 1, 0),
         ("BranchNotTaken", "A9 00 D0 01 EA 60", 1, 1, 0),
         ("DirectCall", "20 10 80 60 " + "EA " * 12 + "EA 60", 1, 1, 0),
@@ -496,3 +507,11 @@ int cosim_apu_shared_clock(void) { return shared_on; }
 
 def test_executed_native_pacing_matches_interpreter_bus_costs(tmp_path):
     run_region_cases(tmp_path)
+
+
+def test_stack_window_guard_admits_an_nmi_entered_at_1ffb():
+    # An NMI taken with S=$1FFF enters at S=$1FFB; S-3..S+4 then stays in
+    # WRAM, so neither the stack-op guard nor the prologue may hand it back.
+    source = _emit("48 68 60")
+    assert "cpu->S >= 0x1FFCu && cpu->S < 0x6005u" in source
+    assert "0x1FFBu" not in source

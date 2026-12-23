@@ -47,6 +47,10 @@ int cpu_take_tailcall_return_context(uint16_t *s, uint8_t *h) {
   (void)s; (void)h; return 0;
 }
 int cpu_resolve_ancestor_skip(uint16_t s) { (void)s; return ancestor_skip; }
+static uint32 noted_pc; static uint16 noted_entry; static int notes;
+void cpu_note_host_return(uint32_t pc24, uint16_t entry_s) {
+  noted_pc = pc24; noted_entry = entry_s; notes++;
+}
 int interp_bridge_lle_master_deadline_reached(const CpuState *c) {
   (void)c; return 0;
 }
@@ -87,7 +91,7 @@ static int check(RecompReturn (*fn)(CpuState *), unsigned frame,
   cpu.ram = g_ram; cpu.S = entry; cpu.host_return_valid = frame;
   cpu_write16(&cpu, 0, (uint16)(entry + 1), 0x1234);
   cpu_write16(&cpu, 0, (uint16)(entry + frame + 1), 0xabcd);
-  other_exits = 0; ancestor_skip = skip;
+  other_exits = 0; ancestor_skip = skip; notes = 0;
   RecompReturn result = fn(&cpu);
   if (skip >= 0) {
     if (result != skip || other_exits) return 1;
@@ -99,6 +103,9 @@ static int check(RecompReturn (*fn)(CpuState *), unsigned frame,
               cpu.S, (uint16)(entry + frame + cleanup), other_exits);
       return 3;
     }
+    /* The resumer continues at the PC the RTS/RTL popped, which a frame
+     * moved above stack data no longer leaves at entry + 1. */
+    if (notes != 1 || noted_pc != 0x001235 || noted_entry != entry) return 5;
   }
   return g_recomp_stack_top != 0 ? 4 : 0;
 }
@@ -114,6 +121,9 @@ int main(void) {
   if (check(CleanShort_M0X0, 2, 2, 0x1fec, 1, 0)) return 6;
   /* Callee cleanup must not hide an intentionally rewritten return PC. */
   if (check(RewriteLong_M0X0, 3, 4, 0x1fe7, -1, 1)) return 7;
+  /* PLY; PLA; PHY; RTS with 8-bit A: the frame moves up one byte, leaving
+   * a stale $3434 at entry + 1 where the popped frame is $1234. */
+  if (check(Moved_M1X0, 2, 1, 0x1fec, -1, 0)) return 8;
   puts("ok");
   return 0;
 }
@@ -131,12 +141,15 @@ def test_callee_cleaned_return_preserves_architectural_stack(tmp_path):
                   0x68, 0x68, 0x6b])  # PLA; PLA; RTL
     short = bytes([0xa3, 1, 0x83, 3, 0x68, 0x60])
     rewrite = long[:6] + bytes([0x1a]) + long[6:]  # INC return address
-    rom = make_lorom_bank0({0x8000: long, 0x8100: short, 0x8200: rewrite})
-    parts = [emit_function(rom, 0, start, 0, 0, end=start + len(body),
+    moved = bytes([0x7a, 0x68, 0x5a, 0x60])  # PLY; PLA; PHY; RTS
+    rom = make_lorom_bank0({0x8000: long, 0x8100: short, 0x8200: rewrite,
+                            0x8300: moved})
+    parts = [emit_function(rom, 0, start, m, 0, end=start + len(body),
                            func_name=name)
-             for start, body, name in ((0x8000, long, "CleanLong"),
-                                       (0x8100, short, "CleanShort"),
-                                       (0x8200, rewrite, "RewriteLong"))]
+             for start, body, name, m in ((0x8000, long, "CleanLong", 0),
+                                          (0x8100, short, "CleanShort", 0),
+                                          (0x8200, rewrite, "RewriteLong", 0),
+                                          (0x8300, moved, "Moved", 1))]
     source = tmp_path / "callee_cleanup.c"
     source.write_text(_RUNTIME.replace("GENERATED", "\n".join(parts)))
     repo = pathlib.Path(__file__).resolve().parents[2]

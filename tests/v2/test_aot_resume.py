@@ -340,6 +340,16 @@ RecompReturn (*g_cpu_entry_fn[64])(CpuState *);
                      harness_transform=instrument)
 
 
+# The frame's variant holds $03:9002 and nothing else.
+_VARIANT_STUB = r'''
+static RecompReturn held(CpuState *cpu) { (void)cpu; return 0; }
+static RecompReturn (*cpu_aot_resume_variant(CpuState *cpu, uint32_t pc,
+    RecompReturn (*fn)(CpuState *)))(CpuState *) {
+  (void)cpu; (void)fn; return pc==0x039002 ? held : NULL;
+}
+'''
+
+
 def test_resume_walk_binds_actual_pop_instead_of_jsr_width(tmp_path):
     from test_hle_func_seam import _compiler
     from test_region_pacing import _c_function
@@ -372,7 +382,7 @@ static int cpu_entry_frame(int slot, uint16_t *entry, uint8_t *hrv, int *tail) {
     # Skip the forward declaration when extracting the real implementation.
     at = bridge.index('static void aot_resume_push(', bridge.index('static void aot_resume_push(')+1)
     source += _c_function(bridge[at:], 'aot_resume_push')
-    source += _c_function(bridge, 'aot_resume_walk')
+    source += _VARIANT_STUB + _c_function(bridge, 'aot_resume_walk')
     if 'static void aot_resume_note_return(' in bridge:
         source += _c_function(bridge, 'aot_resume_note_return')
     else:
@@ -380,12 +390,12 @@ static int cpu_entry_frame(int slot, uint16_t *entry, uint8_t *hrv, int *tail) {
     source += r'''
 int main(void) {
   AotResumeRec chain[64];
-  aot_resume_walk(1,0x039002,0x1fa,chain,0);
+  aot_resume_walk(NULL,1,0x039002,0x1fa,chain,0);
   assert(s_aot_resume_n==2);
   /* The child resumes, yields again at its entry S, and is captured again.
    * Its pending caller must survive even though the bounds are equal. */
   --s_aot_resume_n;
-  aot_resume_walk(1,0x039003,0x1fa,chain,0);
+  aot_resume_walk(NULL,1,0x039003,0x1fa,chain,0);
   assert(s_aot_resume_n==2);
   --s_aot_resume_n;
   /* An internal return below the child entry cannot bind the parent. */
@@ -395,6 +405,15 @@ int main(void) {
   aot_resume_note_return(0x008004,0x1fd);
   assert(s_aot_resume_n==1 && s_aot_resume[0].s==0x1fd);
   assert(s_aot_resume[0].pc==0x008004 && s_aot_resume[0].entry_s==0x1fd);
+  /* The frame moved S to a table of its own just above its stack: recorded at
+   * that S. Not when its variant does not hold the PC, nor at an S a plain
+   * return leaves: that frame is over. */
+  s_aot_resume_n=0; aot_resume_walk(NULL,1,0x039002,0x1ff,chain,0);
+  assert(s_aot_resume_n==2 && s_aot_resume[1].s==0x1ff && s_aot_resume[1].entry_s==0x1fa);
+  s_aot_resume_n=0; aot_resume_walk(NULL,1,0x039010,0x1ff,chain,0);
+  assert(s_aot_resume_n==1 && s_aot_resume[0].entry_s==0x1fd);
+  s_aot_resume_n=0; aot_resume_walk(NULL,1,0x039002,0x1fc,chain,0);
+  assert(s_aot_resume_n==1 && s_aot_resume[0].entry_s==0x1fd);
   return 0;
 }
 '''
@@ -504,7 +523,7 @@ static int dispatch_has_rom_mirror(uint32 pc24) { (void)pc24; return 0; }
     /* The unwind's record: the frame (popped slot 0) with its variant. */
     s_aot_resume_n = 0;
     AotResumeRec chain[AOT_RESUME_RECS];
-    aot_resume_walk(0, 0x008003, cpu.S, chain, 0);
+    aot_resume_walk(&cpu, 0, 0x008003, cpu.S, chain, 0);
     if (s_aot_resume_n != 1 || s_aot_resume[0].pc != 0x008003 ||
         s_aot_resume[0].fn != Case_M1X1) fails++;
     const AotResumeRec r = s_aot_resume[0];
@@ -578,6 +597,136 @@ int main(void) {
     done = subprocess.run([str(exe)], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout
 
+
+def test_stack_switch_parks_and_restores_pending_frames(tmp_path):
+    """A cooperative scheduler yields a task by saving its S and loading the
+    scheduler's (TCS), then later loads the saved S back. The frames pending on
+    the task's stack must survive the time S spends above them, and come back
+    in nesting order when S returns to exactly where the task left it."""
+    from test_hle_func_seam import _compiler
+    from test_region_pacing import _c_function
+    cc = _compiler()
+    if not cc:
+        pytest.skip('C compiler required')
+    repo = Path(__file__).resolve().parents[2]
+    bridge = (repo / 'runner/src/snes/interp_bridge.c').read_text(encoding='utf-8')
+    rec = bridge[bridge.index('typedef struct AotResumeRec {'):]
+    park = bridge[bridge.index('#define AOT_PARK_GROUPS'):]
+    source = r'''
+#include <stdint.h>
+#include <string.h>
+#include <assert.h>
+typedef int RecompReturn;
+typedef struct CpuState CpuState;
+''' + rec[:rec.index('} AotResumeRec;') + len('} AotResumeRec;')] + r'''
+#define AOT_RESUME_RECS 64
+static AotResumeRec s_aot_resume[AOT_RESUME_RECS];
+static int s_aot_resume_n;
+''' + park[:park.index('static int s_aot_stack_base;') + len('static int s_aot_stack_base;')] + '\n'
+    # Skip the forward declaration when extracting the real implementation.
+    source += _c_function(bridge[bridge.index('static void aot_resume_park_clear(void) {'):],
+                          'aot_resume_park_clear')
+    source += _c_function(bridge, 'aot_resume_switch_stack')
+    source += r'''
+static void put(uint32_t pc, uint16_t s, uint16_t e) {
+  s_aot_resume[s_aot_resume_n++] = (AotResumeRec){ pc, s, e, 3, NULL };
+}
+int main(void) {
+  /* The scheduler, with a frame pending on its own stack, switches down to
+   * task A: nothing of the scheduler is parked. */
+  put(0x008100, 0x1ff0, 0x1ff2);
+  aot_resume_switch_stack(0x1fe0, 0x1ef2);
+  assert(s_aot_resume_n == 1);
+  put(0x018000, 0x1efc, 0x1efe);
+  put(0x018200, 0x1ef8, 0x1efa);
+  /* A yields: its frames are parked, and the scheduler is reloaded above its
+   * own old frame, which is gone. */
+  aot_resume_switch_stack(0x1ef2, 0x1ffd);
+  assert(s_aot_resume_n == 0);
+  /* Task B runs and yields. */
+  aot_resume_switch_stack(0x1ffd, 0x1f30);
+  assert(s_aot_resume_n == 0);
+  put(0x028000, 0x1f3a, 0x1f3c);
+  aot_resume_switch_stack(0x1f30, 0x1ffd);
+  assert(s_aot_resume_n == 0);
+  /* Only the exact S a task was left at brings its frames back. */
+  aot_resume_switch_stack(0x1ffd, 0x1ef3);
+  assert(s_aot_resume_n == 0);
+  aot_resume_switch_stack(0x1ef3, 0x1ffd);
+  aot_resume_switch_stack(0x1ffd, 0x1ef2);
+  assert(s_aot_resume_n == 2);
+  assert(s_aot_resume[0].pc == 0x018000 && s_aot_resume[1].pc == 0x018200);
+  aot_resume_switch_stack(0x1ef2, 0x1ffd);
+  aot_resume_switch_stack(0x1ffd, 0x1f30);
+  assert(s_aot_resume_n == 1 && s_aot_resume[0].pc == 0x028000);
+  /* A reload clears everything parked. */
+  aot_resume_park_clear();
+  s_aot_resume_n = 0;
+  aot_resume_switch_stack(0x1f30, 0x1ef2);
+  assert(s_aot_resume_n == 0);
+  return 0;
+}
+'''
+    main = tmp_path / 'park.c'; main.write_text(source)
+    exe = tmp_path / 'park.exe'
+    subprocess.run([cc, '-std=c11', str(main), '-o', str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+
+
+def test_resume_walk_records_innermost_dispatch_abi_frame(tmp_path):
+    """A frame with no return frame of its own (host_return_valid 0: entered
+    by a jump, as a task root a scheduler starts) is recorded when it is the
+    one that yielded, and ends the chain: nothing above it waits on it."""
+    from test_hle_func_seam import _compiler
+    from test_region_pacing import _c_function
+    cc = _compiler()
+    if not cc:
+        pytest.skip('C compiler required')
+    repo = Path(__file__).resolve().parents[2]
+    bridge = (repo / 'runner/src/snes/interp_bridge.c').read_text(encoding='utf-8')
+    source = r'''
+#include <stdint.h>
+#include <string.h>
+#include <assert.h>
+typedef int RecompReturn;
+typedef struct CpuState CpuState;
+typedef struct AotResumeRec {
+  uint32_t pc; uint16_t s, entry_s; uint8_t hrv;
+  RecompReturn (*fn)(CpuState *);
+} AotResumeRec;
+static RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {
+  (void)slot; return NULL;
+}
+#define AOT_RESUME_RECS 64
+static AotResumeRec s_aot_resume[64];
+static int s_aot_resume_n, s_interp_bounce_recomp_base;
+static uint8_t inner_hrv;
+/* slot 0: a paired caller; slot 1: the frame that yielded. */
+static int cpu_entry_frame(int slot, uint16_t *entry, uint8_t *hrv, int *tail) {
+  if (slot<0 || slot>1) return 0;
+  *entry=slot==1 ? 0x1fa : 0x1fd; *hrv=slot==1 ? inner_hrv : 2; *tail=0; return 1;
+}
+'''
+    at = bridge.index('static void aot_resume_push(', bridge.index('static void aot_resume_push(')+1)
+    source += _c_function(bridge[at:], 'aot_resume_push')
+    source += _VARIANT_STUB + _c_function(bridge, 'aot_resume_walk')
+    source += r'''
+int main(void) {
+  AotResumeRec chain[64];
+  inner_hrv = 0;                      /* dispatch ABI: recorded, chain ends */
+  aot_resume_walk(NULL,1,0x039002,0x1f8,chain,0);
+  assert(s_aot_resume_n==1 && s_aot_resume[0].hrv==0 && s_aot_resume[0].pc==0x039002);
+  s_aot_resume_n = 0;
+  inner_hrv = 2;                      /* paired: its caller is recorded too */
+  aot_resume_walk(NULL,1,0x039002,0x1f8,chain,0);
+  assert(s_aot_resume_n==2);
+  return 0;
+}
+'''
+    main = tmp_path / 'walk_abi.c'; main.write_text(source)
+    exe = tmp_path / 'walk_abi.exe'
+    subprocess.run([cc, '-std=c11', str(main), '-o', str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
 
 
 def test_frameless_entry_is_opt_in_and_reads_no_stale_frame(tmp_path):

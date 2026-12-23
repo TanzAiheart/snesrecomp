@@ -958,7 +958,7 @@ static void run_frame_exact(void) {
       const bool event = late && late_nmi_event_on();
       const bool watch = late && !event && late_steps < BFD_MAX_LATE_NMI_STEPS;
       const uint64_t before = g_cpu.master_cycles;
-      uint64_t deadline = watch ? before + 1u : next_refresh_stop(before);
+      uint64_t deadline = next_refresh_stop(before);
       if (deadline > cpu_end) deadline = cpu_end;
       /* Native Pace: the slice stops at the hold point, which is hard. */
       const bool np = !watch && np_clamps(before) && deadline > s_np_point;
@@ -993,7 +993,7 @@ static void run_frame_exact(void) {
         }
         continue;
       }
-      if (!watch && deadline < cpu_end && g_cpu.master_cycles > before && g_cpu.master_cycles < cpu_end) {
+      if (deadline < cpu_end && g_cpu.master_cycles > before && g_cpu.master_cycles < cpu_end) {
         slices--; /* a refresh stop, not a park */
         continue;
       }
