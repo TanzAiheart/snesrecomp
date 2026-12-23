@@ -25,7 +25,7 @@
 # data-dependent control flow interpreted (tools/compile_list/stack_idioms.py) -> build.
 # Everything it creates goes under --work (default ./work-NAME), which is not meant to be committed.
 #
-# Needs: git, python3 (3.11+), clang, cmake, ninja, SDL3 development files, Rust (cargo). ccache is used for the build
+# Needs: git, Python 3.11+ (python3, python or $PYTHON), clang, cmake, ninja, SDL3 development files, Rust (cargo). ccache is used for the build
 # when installed (NO_CCACHE=1 turns it off; the cache is shared between work dirs).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -50,8 +50,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$ROM" ] || [ "$REBUILD" = 1 ] || { echo "usage: $0 --rom ROM [--patch PATCH] [--name NAME] [--work DIR] (see --help)" >&2; exit 2; }
-for t in git python3 clang cmake ninja cargo; do command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }; done
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "python3 3.11+ needed" >&2; exit 1; }
+# Python for Windows installs python.exe only.
+PY=${PYTHON:-python3}; command -v "$PY" >/dev/null || PY=python
+for t in git "$PY" clang cmake ninja cargo; do command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }; done
+"$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Python 3.11+ needed" >&2; exit 1; }
 [ -z "$ROM" ] || ROM=$(realpath "$ROM"); [ -z "$PATCH" ] || PATCH=$(realpath "$PATCH")
 if [ -z "$NAME" ] && [ -n "$ROM" ]; then
     NAME=$(basename "${PATCH:-$ROM}" | sed -E 's/\.(bps|ips|sfc|smc)$//I; s/[^A-Za-z0-9]+/-/g; s/-+$//' | tr 'A-Z' 'a-z')
@@ -78,7 +80,7 @@ screen_and_regen() {  # PROJECT ROM
     local pass out
     for pass in 1 2 3; do
         echo "== Checking for data-dependent control flow (pass $pass) =="
-        out=$(python3 -I "$TOOLS/compile_list/stack_idioms.py" "$1" "$2" --apply); tail -2 <<<"$out"
+        out=$("$PY" -I "$TOOLS/compile_list/stack_idioms.py" "$1" "$2" --apply); tail -2 <<<"$out"
         grep -q '^0 routine(s) set to interpreted' <<<"$out" && break
         (cd "$1" && bash tools/regen.sh --rom "$2")
     done
@@ -122,11 +124,11 @@ fi
 OUT_ROM="$WORK/$NAME.sfc" SOURCE=$ROM
 if [ -n "$PATCH" ]; then
     echo "== Patching =="
-    python3 -I "$TOOLS/build_rom/patch.py" "$ROM" "$PATCH" "$OUT_ROM.patched"
+    "$PY" -I "$TOOLS/build_rom/patch.py" "$ROM" "$PATCH" "$OUT_ROM.patched"
     SOURCE="$OUT_ROM.patched"
 fi
 echo "== Checking the ROM =="
-python3 -I "$TOOLS/build_rom/prepare_rom.py" "$SOURCE" "$OUT_ROM"
+"$PY" -I "$TOOLS/build_rom/prepare_rom.py" "$SOURCE" "$OUT_ROM"
 [ "$SOURCE" = "$ROM" ] || rm -f "$SOURCE"
 
 echo "== Framework ($FRAMEWORK at $(git -C "$FRAMEWORK" rev-parse --short HEAD)) =="
@@ -134,7 +136,7 @@ PROJECT_PARENT="$WORK/projects"; mkdir -p "$PROJECT_PARENT"
 before=$(ls "$PROJECT_PARENT")
 echo "== Scaffolding the project =="
 sh "$FRAMEWORK/tools/new_project/setup_project.sh" --rom "$OUT_ROM" --dir "$PROJECT_PARENT" --name "$NAME" --players 1 \
-    --recomp-ui --no-netplay --no-ci --no-fetch-boxart --no-github --no-generate --no-build --yes
+    --no-recomp-ui --no-netplay --no-ci --no-fetch-boxart --no-github --no-generate --no-build --yes
 PROJECT=$(comm -13 <(echo "$before") <(ls "$PROJECT_PARENT") | head -1)
 [ -n "$PROJECT" ] || { echo "the scaffold did not create a project (already exists in $PROJECT_PARENT?)" >&2; exit 1; }
 P="$PROJECT_PARENT/$PROJECT"
@@ -151,10 +153,10 @@ if [ "$INTERPRETED" = 1 ]; then
     echo "== --interpreted: no compile list =="
 else
     echo "== Seeding the compile list from the ROM =="
-    python3 -I "$TOOLS/compile_list/static_seed.py" "$P" "$OUT_ROM" ${SEED[@]+"${SEED[@]}"}
+    "$PY" -I "$TOOLS/compile_list/static_seed.py" "$P" "$OUT_ROM" ${SEED[@]+"${SEED[@]}"}
     if [ ${#COVERAGE[@]} -gt 0 ]; then
         echo "== Seeding the compile list from ${#COVERAGE[@]} coverage capture(s) =="
-        python3 -I "$TOOLS/compile_list/dyn_seed.py" "$P" "$OUT_ROM" "${COVERAGE[@]}"
+        "$PY" -I "$TOOLS/compile_list/dyn_seed.py" "$P" "$OUT_ROM" "${COVERAGE[@]}"
     fi
 fi
 # Region-paced timing: compiled code charges each opcode/operand fetch and data access at its memory region's speed and

@@ -18,7 +18,8 @@ At the end it prints the project path and the command that runs it. Everything i
 
 1. (optional) apply a BPS or IPS patch to a base ROM, `tools/build_rom/patch.py`;
 2. drop a copier header and read the cartridge mapping, `tools/build_rom/prepare_rom.py`;
-3. scaffold a project with `tools/new_project/setup_project.sh` of the framework checkout in use, and pin the project's
+3. scaffold a project without a pre-boot launcher (`--no-recomp-ui`: the host takes the ROM from `--rom`, `rom.cfg` or a
+   file picker) with `tools/new_project/setup_project.sh` of the framework checkout in use, and pin the project's
    `snesrecomp` to that checkout's committed `HEAD`;
 4. seed `recomp/symbols.toml` with `tools/compile_list/static_seed.py` (and `dyn_seed.py` for each `--coverage` file);
 5. generate the C (`tools/regen.sh` of the project) with `instruction_blocks`, `region_paced` and `aot_resume` on;
