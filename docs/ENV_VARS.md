@@ -1864,30 +1864,30 @@ SNESRECOMP_RESET_CLOCK default: on with the master-clock APU timeline (RtlApuUse
 
 SNESRECOMP_REWIND=0: disable rewind (other values leave it on).
 
-- Description from: comment above the read, [runner/src/snes_rewind.c:99](../runner/src/snes_rewind.c#L99)
+- Description from: comment above the read, [runner/src/snes_rewind.c:106](../runner/src/snes_rewind.c#L106)
 - Values (inferred from the read): enabled by a value starting with `0`
 - Read as: `off = getenv("SNESRECOMP_REWIND");`
-- Read at: [runner/src/snes_rewind.c:100](../runner/src/snes_rewind.c#L100)
+- Read at: [runner/src/snes_rewind.c:107](../runner/src/snes_rewind.c#L107)
 
 ### `SNESRECOMP_REWIND_DEPTH`
 
 SNESRECOMP_REWIND_DEPTH=\<n>: number of rewind snapshots kept (clamped 4..240; default 60 or the host's setting).
 
-- Description from: comment above the read, [runner/src/snes_rewind.c:103](../runner/src/snes_rewind.c#L103)
+- Description from: comment above the read, [runner/src/snes_rewind.c:110](../runner/src/snes_rewind.c#L110)
 - Values (inferred from the read): read through `env_int(name, def, lo, hi)`
 - Read as: `s_depth = env_int("SNESRECOMP_REWIND_DEPTH", def_depth, RW_DEPTH_MIN, RW_DEPTH_MAX);`
-- Read at: [runner/src/snes_rewind.c:105](../runner/src/snes_rewind.c#L105)
-- Set at: [tests/rewind/rewind_test.c:69](../tests/rewind/rewind_test.c#L69)
+- Read at: [runner/src/snes_rewind.c:112](../runner/src/snes_rewind.c#L112)
+- Set at: [tests/rewind/rewind_test.c:87](../tests/rewind/rewind_test.c#L87)
 
 ### `SNESRECOMP_REWIND_INTERVAL`
 
 SNESRECOMP_REWIND_INTERVAL=\<frames>: frames between rewind snapshots (clamped 1..60 default 6 or the host's setting).
 
-- Description from: comment above the read, [runner/src/snes_rewind.c:107](../runner/src/snes_rewind.c#L107)
+- Description from: comment above the read, [runner/src/snes_rewind.c:114](../runner/src/snes_rewind.c#L114)
 - Values (inferred from the read): read through `env_int(name, def, lo, hi)`
 - Read as: `s_interval = env_int("SNESRECOMP_REWIND_INTERVAL", def_interval, RW_INTERVAL_MIN, RW_INTERVAL_MAX);`
-- Read at: [runner/src/snes_rewind.c:109](../runner/src/snes_rewind.c#L109)
-- Set at: [runner/tests/run_mmx_state_tests.py:12](../runner/tests/run_mmx_state_tests.py#L12), [tests/rewind/rewind_test.c:70](../tests/rewind/rewind_test.c#L70)
+- Read at: [runner/src/snes_rewind.c:116](../runner/src/snes_rewind.c#L116)
+- Set at: [runner/tests/run_mmx_state_tests.py:12](../runner/tests/run_mmx_state_tests.py#L12), [tests/rewind/rewind_test.c:88](../tests/rewind/rewind_test.c#L88)
 
 ### `SNESRECOMP_ROM_PTR_TRACE`
 
@@ -2112,7 +2112,7 @@ SNESRECOMP_TIER2_VERBOSE=1: print the path of the per-run tier-2 coverage manife
 
 `SNESRECOMP_TIMING_HORIZON` (CMake, default `ON` since 2026-12-07; `OFF` compiles it out) compiles in a timing horizon: per-instruction timing work that provably does nothing is skipped or reduced to the stores it would make. Compiled out, every path is the reference one. Compiled in, the environment variable of the same name selects `0` (the reference path), `1` (the default) or `verify`, which runs the full path ...
 
-- Description from: first doc mention, [docs/PERFORMANCE.md:224](../docs/PERFORMANCE.md#L224)
+- Description from: first doc mention, [docs/PERFORMANCE.md:230](../docs/PERFORMANCE.md#L230)
 - Values (inferred from the read): enabled by a value starting with `0`; values `verify`
 - Read as: `const char *e = getenv("SNESRECOMP_TIMING_HORIZON");`
 - Read at: [runner/src/common_cpu_infra.c:1309](../runner/src/common_cpu_infra.c#L1309)

@@ -32,17 +32,35 @@ static uint32_t g_fake_frame;      /* "the machine": one number */
 static uint32_t g_restored;        /* what the last load put back */
 static int      g_refuse_load;
 
-size_t RtlSaveSnapshotToMemoryLocal(void *data, size_t capacity) {
-    if (capacity < sizeof(uint32_t) * 2) return 0;
-    ((uint32_t *)data)[0] = 0x5245574eu;      /* 'REWN' */
-    ((uint32_t *)data)[1] = g_fake_frame;
-    return sizeof(uint32_t) * 2;
+/* The rest of the machine: mostly zeros with a few bytes that move with the
+ * frame, including single bytes at block edges and in the short last block,
+ * and now and then a snapshot with no zeros at all. The ring drops the zeros,
+ * so a load checks that every byte came back. */
+#define FAKE_BYTES 5003
+static void fake_machine(uint8_t *p, uint32_t frame) {
+    memset(p, frame % 5 == 4 ? 0xA5 : 0, FAKE_BYTES);
+    p[255] = (uint8_t)(frame | 1);
+    p[1024 + frame % 1024] = 7;
+    p[4096] = (uint8_t)(frame & 1);
+    p[FAKE_BYTES - 1] = (uint8_t)(frame % 3);
+    ((uint32_t *)p)[0] = 0x5245574eu;      /* 'REWN' */
+    ((uint32_t *)p)[1] = frame;
 }
 
+size_t RtlSaveSnapshotToMemoryLocal(void *data, size_t capacity) {
+    if (capacity < FAKE_BYTES) return 0;
+    fake_machine(data, g_fake_frame);
+    return FAKE_BYTES;
+}
+
+static int g_damaged_loads;
 int RtlLoadSnapshotFromMemoryLocal(const void *data, size_t size) {
+    static uint32_t want[FAKE_BYTES / 4 + 1];
     if (g_refuse_load) return 0;
-    if (size < sizeof(uint32_t) * 2) return 0;
+    if (size != FAKE_BYTES) return 0;
     if (((const uint32_t *)data)[0] != 0x5245574eu) return 0;
+    fake_machine((uint8_t *)want, ((const uint32_t *)data)[1]);
+    if (memcmp(want, data, FAKE_BYTES)) { g_damaged_loads++; return 0; }
     g_restored = ((const uint32_t *)data)[1];
     g_fake_frame = g_restored;
     return 1;
@@ -129,6 +147,22 @@ int main(void) {
         snes_rewind_close();
         check(g_fake_frame == before, "closing without commit does not move the machine");
         check(!snes_rewind_is_open(), "and leaves the overlay closed");
+    }
+
+    /* Every slot, over several laps of the ring, comes back whole. */
+    {
+        int lap, back, ok = 1;
+        for (lap = 0; lap < 40; lap++) {
+            uint32_t newest;
+            advance(9);
+            newest = g_fake_frame;
+            back = lap % 8;
+            snes_rewind_open();
+            { int i; for (i = 0; i < back; i++) snes_rewind_step(-1); }
+            snes_rewind_commit();
+            if (g_fake_frame != newest - (uint32_t)back) ok = 0;
+        }
+        check(ok && !g_damaged_loads, "a snapshot comes back byte for byte");
     }
 
     snes_rewind_shutdown();
