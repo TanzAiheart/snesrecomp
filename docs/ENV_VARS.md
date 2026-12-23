@@ -539,9 +539,9 @@ DIAGNOSTIC (SNESRECOMP_AOT_RESUME_TRACE=\<lo>-\<hi>, hex pc24 range): why a susp
 
 Env-gated (SNESRECOMP_APURAM_TRACE_FILE), zero cost when off.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:838](../runner/src/common_rtl.c#L838)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:841](../runner/src/common_rtl.c#L841)
 - Read as: `const char *p = getenv("SNESRECOMP_APURAM_TRACE_FILE");`
-- Read at: [runner/src/common_rtl.c:847](../runner/src/common_rtl.c#L847), [runner/src/common_rtl.c:853](../runner/src/common_rtl.c#L853)
+- Read at: [runner/src/common_rtl.c:850](../runner/src/common_rtl.c#L850), [runner/src/common_rtl.c:856](../runner/src/common_rtl.c#L856)
 - Set at: [cosim/trace_recomp.py:30](../cosim/trace_recomp.py#L30)
 - Mentioned in: [docs/BENCHMARKING.md](../docs/BENCHMARKING.md)
 
@@ -605,10 +605,10 @@ Which emulator's APU conventions to follow where the two differ (SNESRECOMP_APU_
 
 SNESRECOMP_APU_TOUCH_CYCLES=20 to charge ~20 master cycles per touch.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2655](../runner/src/common_rtl.c#L2655)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2725](../runner/src/common_rtl.c#L2725)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_APU_TOUCH_CYCLES");`
-- Read at: [runner/src/common_rtl.c:2659](../runner/src/common_rtl.c#L2659)
+- Read at: [runner/src/common_rtl.c:2729](../runner/src/common_rtl.c#L2729)
 
 ### `SNESRECOMP_AUDIO_SHADOW`
 
@@ -860,9 +860,9 @@ SNESRECOMP_DSP1_TIMING_TRACE=1: log DSP-1 LLE cycles per command stage ([dsp1-ti
 
 SNESRECOMP_DSPOUT=path: write every S-DSP output sample to this file as raw 16-bit stereo PCM (~32040 Hz).
 
-- Description from: comment above the read, [runner/src/common_rtl.c:935](../runner/src/common_rtl.c#L935)
+- Description from: comment above the read, [runner/src/common_rtl.c:938](../runner/src/common_rtl.c#L938)
 - Read as: `const char *p = getenv("SNESRECOMP_DSPOUT");`
-- Read at: [runner/src/common_rtl.c:936](../runner/src/common_rtl.c#L936), [runner/src/common_rtl.c:955](../runner/src/common_rtl.c#L955)
+- Read at: [runner/src/common_rtl.c:939](../runner/src/common_rtl.c#L939), [runner/src/common_rtl.c:958](../runner/src/common_rtl.c#L958)
 - Set at: [cosim/trace_recomp.py:34](../cosim/trace_recomp.py#L34)
 - Mentioned in: [docs/BENCHMARKING.md](../docs/BENCHMARKING.md)
 
@@ -870,9 +870,9 @@ SNESRECOMP_DSPOUT=path: write every S-DSP output sample to this file as raw 16-b
 
 SNESRECOMP_DSPREG_TRACE_FILE=path: append per-frame changes of the 128 S-DSP registers to this file as JSON lines.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:893](../runner/src/common_rtl.c#L893)
+- Description from: comment above the read, [runner/src/common_rtl.c:896](../runner/src/common_rtl.c#L896)
 - Read as: `const char *p = getenv("SNESRECOMP_DSPREG_TRACE_FILE");`
-- Read at: [runner/src/common_rtl.c:894](../runner/src/common_rtl.c#L894), [runner/src/common_rtl.c:900](../runner/src/common_rtl.c#L900)
+- Read at: [runner/src/common_rtl.c:897](../runner/src/common_rtl.c#L897), [runner/src/common_rtl.c:903](../runner/src/common_rtl.c#L903)
 - Set at: [cosim/trace_recomp.py:32](../cosim/trace_recomp.py#L32)
 
 ### `SNESRECOMP_DSP_ENDX_AT`
@@ -1590,16 +1590,16 @@ SNESRECOMP_NO_VBLANK_FF=1: disable fast-forwarding the beam through recognized $
 
 SNESRECOMP_OFFRAILS_STDERR=1: print one stderr line (address, PB/DB/S, function) on the first off-rails ROM-pointer access; unset or 0 = silent.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:2299](../runner/src/common_rtl.c#L2299)
+- Description from: comment above the read, [runner/src/common_rtl.c:2369](../runner/src/common_rtl.c#L2369)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *verbose = getenv("SNESRECOMP_OFFRAILS_STDERR");`
-- Read at: [runner/src/common_rtl.c:2300](../runner/src/common_rtl.c#L2300)
+- Read at: [runner/src/common_rtl.c:2370](../runner/src/common_rtl.c#L2370)
 
 ### `SNESRECOMP_ORACLE`
 
 SNESRECOMP_ORACLE (snes/aot_oracle.c): keep the whole machine around a speculative interpreted re-run of one compiled call, from INSIDE a guest call -- where RtlGuestScopeRun refuses. The same parts as the scope: the device serializer, the Snes/DMA/PPU structs, the rollback residue (g_cpu, clocks, bridge pacing) and the tail-call context.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1881](../runner/src/common_rtl.c#L1881)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1945](../runner/src/common_rtl.c#L1945)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *o = getenv("SNESRECOMP_ORACLE"), *f = getenv("SNESRECOMP_ORACLE_FRAMES");`
 - Read at: [runner/src/common_rtl.c:201](../runner/src/common_rtl.c#L201), [runner/src/snes/aot_oracle.c:436](../runner/src/snes/aot_oracle.c#L436)
@@ -1658,15 +1658,15 @@ Dev hotspot sampler (SNESRECOMP_PHASE_MS): top EXACT PCs executed by the interpr
 
 - Description from: comment elsewhere in the file, [runner/src/snes/interp816.c:286](../runner/src/snes/interp816.c#L286)
 - Read as: `if (getenv("SNESRECOMP_PHASE_MS")) {`
-- Read at: [runner/src/common_rtl.c:3049](../runner/src/common_rtl.c#L3049), [runner/src/snes/interp816.c:359](../runner/src/snes/interp816.c#L359)
+- Read at: [runner/src/common_rtl.c:3119](../runner/src/common_rtl.c#L3119), [runner/src/snes/interp816.c:359](../runner/src/snes/interp816.c#L359)
 
 ### `SNESRECOMP_PORT_LOG`
 
 SNESRECOMP_PORT_LOG=1: every CPU access to $2140, "[pl] C\<R|W> \<val> \<master clock>".
 
-- Description from: comment above the reading function, [runner/src/common_rtl.c:2721](../runner/src/common_rtl.c#L2721)
+- Description from: comment above the reading function, [runner/src/common_rtl.c:2791](../runner/src/common_rtl.c#L2791)
 - Read as: `if (g_apu_port_log < 0) g_apu_port_log = getenv("SNESRECOMP_PORT_LOG") != NULL;`
-- Read at: [runner/src/common_rtl.c:2724](../runner/src/common_rtl.c#L2724), [runner/src/snes/apu.c:79](../runner/src/snes/apu.c#L79)
+- Read at: [runner/src/common_rtl.c:2794](../runner/src/common_rtl.c#L2794), [runner/src/snes/apu.c:79](../runner/src/snes/apu.c#L79)
 
 ### `SNESRECOMP_PPU_HEARTBEAT`
 
@@ -1681,9 +1681,9 @@ SNESRECOMP_PPU_HEARTBEAT=\<n>: every n frames print a PPU/DMA status line to std
 
 SNESRECOMP_PPU_READ_LOG=1: "[ppur] \<reg> \<val> \<cpu clock>" per PPU register read (a probe).
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2473](../runner/src/common_rtl.c#L2473)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2543](../runner/src/common_rtl.c#L2543)
 - Read as: `if (ppur_log < 0) ppur_log = getenv("SNESRECOMP_PPU_READ_LOG") != NULL;`
-- Read at: [runner/src/common_rtl.c:2475](../runner/src/common_rtl.c#L2475)
+- Read at: [runner/src/common_rtl.c:2545](../runner/src/common_rtl.c#L2545)
 
 ### `SNESRECOMP_PPU_RENDER_READS`
 
@@ -1736,10 +1736,10 @@ SNESRECOMP_RASTER_INSPECTION=1: allocate the per-scanline raster inspection hist
 
 SNESRECOMP_RAW_DPAD=1 does the same for live play.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1005](../runner/src/common_rtl.c#L1005)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1008](../runner/src/common_rtl.c#L1008)
 - Values (inferred from the read): enabled by a value starting with `1`
 - Read as: `if (env < 0) { const char *e = getenv("SNESRECOMP_RAW_DPAD"); env = (e && e[0] == '1') ? 1 : 0; }`
-- Read at: [runner/src/common_rtl.c:1010](../runner/src/common_rtl.c#L1010)
+- Read at: [runner/src/common_rtl.c:1013](../runner/src/common_rtl.c#L1013)
 
 ### `SNESRECOMP_RA_DUMP_SET`
 
@@ -2056,10 +2056,10 @@ set only if this prologue adopts a tailcall return context (below)
 
 SNESRECOMP_SYNC_WATCH=N: log APU master-clock syncs within 200 master clocks of CPU master cycle N to stderr.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:2827](../runner/src/common_rtl.c#L2827)
+- Description from: comment above the read, [runner/src/common_rtl.c:2897](../runner/src/common_rtl.c#L2897)
 - Values (inferred from the read): number
 - Read as: `if (watch == -2) { const char *e = getenv("SNESRECOMP_SYNC_WATCH"); watch = e ? atoll(e) : -1; }`
-- Read at: [runner/src/common_rtl.c:2828](../runner/src/common_rtl.c#L2828)
+- Read at: [runner/src/common_rtl.c:2898](../runner/src/common_rtl.c#L2898)
 
 ### `SNESRECOMP_TIER2`
 
@@ -2257,9 +2257,9 @@ SNESRECOMP_WLOG_STATE: when set, each SNESRECOMP_WLOG_ADDR line also records CPU
 
 SNESRECOMP_WRAM_TRACE_FILE=\<path>: append per-frame WRAM $0000-$1FFF changes as snesref-format jsonl to this file; unset = off.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:802](../runner/src/common_rtl.c#L802)
+- Description from: comment above the read, [runner/src/common_rtl.c:805](../runner/src/common_rtl.c#L805)
 - Read as: `const char *p = getenv("SNESRECOMP_WRAM_TRACE_FILE");`
-- Read at: [runner/src/common_rtl.c:803](../runner/src/common_rtl.c#L803), [runner/src/common_rtl.c:808](../runner/src/common_rtl.c#L808)
+- Read at: [runner/src/common_rtl.c:806](../runner/src/common_rtl.c#L806), [runner/src/common_rtl.c:811](../runner/src/common_rtl.c#L811)
 - Set at: [cosim/trace_recomp.py:28](../cosim/trace_recomp.py#L28)
 - Mentioned in: [docs/BENCHMARKING.md](../docs/BENCHMARKING.md)
 
@@ -2433,10 +2433,10 @@ SNESRECOMP_YIELD_STACK_DIAG (set): from frame 5390 on, log each consumed yield u
 
 SNES_COSIM_ACCURATE_APU=1, pace the SPC from the region-weighted master clock at the true SPC:master ratio (exactly like the interp816 ref), instead of the +256/APU-touch synthetic estimate. Two recomp instances that boot IDENTICALLY and differ ONLY in this pacing choice stay bit-identical until synthetic pacing first yields a different APU value — the off-cue's first observable effect, cleanly localized.
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2615](../runner/src/common_rtl.c#L2615)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:2685](../runner/src/common_rtl.c#L2685)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (s_accurate < 0) { const char *e = getenv("SNES_COSIM_ACCURATE_APU");`
-- Read at: [runner/src/common_rtl.c:2622](../runner/src/common_rtl.c#L2622)
+- Read at: [runner/src/common_rtl.c:2692](../runner/src/common_rtl.c#L2692)
 
 ### `SNES_COSIM_APU_SHARED`
 
@@ -2452,10 +2452,10 @@ Shared APU clock knob (common_rtl.h). Cached once; both A/B processes of a same-
 
 DETERMINISTIC AUDIO CONSUMER (SNES_COSIM_AUDIO=1). Production is paced by the guest frame (rtl_sync_apu_frame_boundary), NOT by the audio device. An earlier design had RtlRenderAudio cycle the SPC for its own shortfall so the consumer set the rate; that is retired — the callback only consumes. Headless has no audio thread, so the SPC starves (~40x slow).
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1125](../runner/src/common_rtl.c#L1125)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1128](../runner/src/common_rtl.c#L1128)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (s_audio < 0) { const char *e = getenv("SNES_COSIM_AUDIO");`
-- Read at: [runner/src/common_rtl.c:1137](../runner/src/common_rtl.c#L1137)
+- Read at: [runner/src/common_rtl.c:1140](../runner/src/common_rtl.c#L1140)
 
 ### `SNES_COSIM_AUDIT`
 
@@ -2471,10 +2471,10 @@ SNES_COSIM_AUDIT=\<n>: every n checkpoints, recompute the state hash from a fres
 
 SNES_COSIM_DRAW_PPU=0: in co-sim builds, skip the per-frame draw_ppu_frame() call (PPU render, HDMA, raster IRQ); default on.
 
-- Description from: comment above the read, [runner/src/common_rtl.c:1161](../runner/src/common_rtl.c#L1161)
+- Description from: comment above the read, [runner/src/common_rtl.c:1164](../runner/src/common_rtl.c#L1164)
 - Values (inferred from the read): enabled by a value starting with `0`
 - Read as: `if (s_draw < 0) { const char *e = getenv("SNES_COSIM_DRAW_PPU");`
-- Read at: [runner/src/common_rtl.c:1162](../runner/src/common_rtl.c#L1162)
+- Read at: [runner/src/common_rtl.c:1165](../runner/src/common_rtl.c#L1165)
 
 ### `SNES_COSIM_INSNDBG`
 
@@ -2497,10 +2497,10 @@ SNES_COSIM_ISTRIDE=\<n>: after SNES_COSIM_SYNC_PC is reached, checkpoint every n
 
 SNES_COSIM_OFF=1 skips the engine entirely (used by the harness standalone mode: no coordinator, free-run).
 
-- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1076](../runner/src/common_rtl.c#L1076)
+- Description from: comment elsewhere in the file, [runner/src/common_rtl.c:1079](../runner/src/common_rtl.c#L1079)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *s_co = getenv("SNES_COSIM_OFF");`
-- Read at: [runner/src/common_rtl.c:1079](../runner/src/common_rtl.c#L1079)
+- Read at: [runner/src/common_rtl.c:1082](../runner/src/common_rtl.c#L1082)
 
 ### `SNES_COSIM_PORT`
 
@@ -2534,10 +2534,10 @@ Instruction-granular lockstep (SNES_COSIM_SYNC_PC): frame-model + cycle-model di
 
 SNES_MULTITAP=port1|port2|both|off. Applied once, before the first frame, so a launcher or a soak script can turn a tap on without a rebuild. It overrides whatever the game asked for — an explicit launch flag outranks a built-in default.
 
-- Description from: comment above the reading function, [runner/src/common_rtl.c:1040](../runner/src/common_rtl.c#L1040)
+- Description from: comment above the reading function, [runner/src/common_rtl.c:1043](../runner/src/common_rtl.c#L1043)
 - Values (inferred from the read): values `off`, `none`, `0`, `port1`, `1`
 - Read as: `v = getenv("SNES_MULTITAP");`
-- Read at: [runner/src/common_rtl.c:1049](../runner/src/common_rtl.c#L1049)
+- Read at: [runner/src/common_rtl.c:1052](../runner/src/common_rtl.c#L1052)
 - Mentioned in: [docs/MULTITAP.md](../docs/MULTITAP.md)
 
 ### `SNES_NETPLAY`
@@ -3821,7 +3821,7 @@ The compiler is `$CC`, else the retcomm clang toolchain, else clang/gcc on `PATH
 
 - Description from: first doc mention, [docs/INSN_FUZZ.md:15](../docs/INSN_FUZZ.md#L15)
 - Read as: `cc = os.environ.get('CC')`
-- Read at: [fuzz/insnfuzz/run.py:34](../fuzz/insnfuzz/run.py#L34), [fuzz/spcfuzz/run.py:34](../fuzz/spcfuzz/run.py#L34), [tests/audio/run_dsp_mix_test.py:11](../tests/audio/run_dsp_mix_test.py#L11), [tests/ppu/run_legacy_mode7.py:17](../tests/ppu/run_legacy_mode7.py#L17), [tests/ppu/test_world_provider.py:14](../tests/ppu/test_world_provider.py#L14), [tests/superfx/run_idle_span.py:9](../tests/superfx/run_idle_span.py#L9), [tests/test_apu_ram_dsp_timing.py:12](../tests/test_apu_ram_dsp_timing.py#L12), [tests/test_audio_producer_pacing.py:24](../tests/test_audio_producer_pacing.py#L24), [tests/test_debug_screenshot.py:17](../tests/test_debug_screenshot.py#L17), [tests/test_dsp_capture.py:14](../tests/test_dsp_capture.py#L14), [tests/test_dsp_clock_snapshot.py:15](../tests/test_dsp_clock_snapshot.py#L15), [tests/test_dsp_clock_voice.py:13](../tests/test_dsp_clock_voice.py#L13), and 31 more
+- Read at: [fuzz/insnfuzz/run.py:34](../fuzz/insnfuzz/run.py#L34), [fuzz/spcfuzz/run.py:34](../fuzz/spcfuzz/run.py#L34), [tests/audio/run_dsp_mix_test.py:11](../tests/audio/run_dsp_mix_test.py#L11), [tests/ppu/run_legacy_mode7.py:17](../tests/ppu/run_legacy_mode7.py#L17), [tests/ppu/test_world_provider.py:14](../tests/ppu/test_world_provider.py#L14), [tests/superfx/run_idle_span.py:9](../tests/superfx/run_idle_span.py#L9), [tests/test_apu_ram_dsp_timing.py:12](../tests/test_apu_ram_dsp_timing.py#L12), [tests/test_audio_producer_pacing.py:24](../tests/test_audio_producer_pacing.py#L24), [tests/test_debug_screenshot.py:17](../tests/test_debug_screenshot.py#L17), [tests/test_diagnostic_comparisons.py:35](../tests/test_diagnostic_comparisons.py#L35), [tests/test_dsp_capture.py:14](../tests/test_dsp_capture.py#L14), [tests/test_dsp_clock_snapshot.py:15](../tests/test_dsp_clock_snapshot.py#L15), and 33 more
 - Mentioned in: [docs/INSN_FUZZ.md](../docs/INSN_FUZZ.md), [docs/ci/README.md](../docs/ci/README.md)
 
 ### `MMX_SELFTEST`
