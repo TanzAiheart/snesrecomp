@@ -27,6 +27,7 @@ void (*g_snes_late_nmi_hook)(void);
 
 /* Master clocks charged for general DMA since power-on (snes.h). */
 uint64_t g_snes_dma_charged;
+uint64_t g_cpu_aot_fetch_dma;   /* cpu_state.h, cpu_aot_fetch */
 
 int snes_frame_counter;
 static const double apuCyclesPerMaster = (32040 * 32) / (1364 * 262 * 60.0);
@@ -1267,12 +1268,15 @@ uint64_t snes_beam_quiet_until(const Snes *snes) {
 }
 
 /* The next point where the beam walk can run HDMA at all: this line's H=1104
- * point on a visible line, else the next line start. Never later than
+ * point on a visible line, line 0's set-up, else the next line start. Never later than
  * snes_next_beam_stall and O(1) without looking at the channels, for a caller
  * that checks every instruction and can afford a walk that charges nothing. */
 uint64_t snes_next_beam_point(const Snes *snes) {
   if (snes->hdmaBeamOff) return UINT64_MAX;
   const uint32_t h = snes->hPos;
+  /* Line 0's deferred set-up stalls the CPU too, before that line's H=1104. */
+  if (snes->hdmaSetupWork && snes->vPos == 0u && h < snes->hdmaSetupH)
+    return snes->beamMasterLast + (snes->hdmaSetupH - h);
   if (snes->vPos < 225u && h < 1104u) return snes->beamMasterLast + (1104u - h);
   const uint32_t len = snes_line_clocks(snes, snes->vPos, snes->fieldParity);
   return snes->beamMasterLast + (h < len ? len - h : 0u);

@@ -354,6 +354,11 @@ uint64_t snes_next_hdma_master(const Snes *snes, uint64_t after) {
     (void)after;
     return UINT64_MAX;
 }
+static uint64_t g_noted_clock;
+static void note_clock(CpuState *cpu, uint32_t pc) {
+    (void)pc;
+    g_noted_clock = cpu->master_cycles;
+}
 static void redirect_to_return(CpuState *cpu, uint32_t pc) {
     (void)cpu; (void)pc;
     interp_bridge_pre_opcode_redirect(0x008500);
@@ -3457,6 +3462,23 @@ int main(int argc, char **argv) {
       CHECK(r == RECOMP_RETURN_SKIP_1, "r=%d exp SKIP_1", (int)r);
       CHECK(g_c.S == 0x01FF,
             "S=%04X exp 01FF (inner JSR and outer JSL consumed)", g_c.S); }
+
+    /* S13b: compiled code calls an interpreted routine, and an HDMA stall
+     * falls inside that call instruction. The run settles it before its first
+     * instruction, not after it. */
+    { memset(RAM, 0, MEMSZ); init_cpu(); g_post_return_skip = 0;
+      uint8_t c[] = {0xEA,0x60};              /* NOP ; RTS */
+      load(0x8400, c, sizeof c);
+      cpu_push_jsr_return_frame(&g_c);
+      g_c.master_cycles = 1000;
+      g_test_stall_at = 990; g_test_stall_clocks = 42;
+      interp_bridge_set_pre_opcode_hook(0x008400, note_clock);
+      interp_tier_run_call_frame(&g_c, 0x008400, 0x0083FC, 2, NULL);
+      interp_bridge_set_pre_opcode_hook(0, NULL);
+      printf("S13b call into the interpreter settles a beam stall first\n");
+      CHECK(g_noted_clock == 1042, "first instruction at %llu exp 1042",
+            (unsigned long long)g_noted_clock);
+      g_test_stall_at = UINT64_MAX; }
 
     /* S14: redirecting an ordinary instruction or a call directly to RTS
      * must decode RTS anew and consume exactly the inherited return frame. */

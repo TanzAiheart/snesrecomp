@@ -125,6 +125,8 @@ void tier2_capture_set_build_digest(const char *digest) { (void)digest; abort();
  * reports (execution_mode.c, program_sources.c, the interpreter bridge and
  * the coprocessors, none linked here): the PE linker keeps them too. */
 uint8 g_cpu_dma_pending;
+uint64_t g_snes_dma_charged, g_cpu_aot_fetch_dma;
+uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) { (void)cpu; (void)bank; (void)addr; return 0; }
 void snes_grant_dma(Snes *snes) { (void)snes; abort(); }
 struct InterpIdleFfStats;
 void interp_bridge_idle_ff_stats(struct InterpIdleFfStats *out) { (void)out; abort(); }

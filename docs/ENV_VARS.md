@@ -488,7 +488,7 @@ AOT block-charge probe (2026-08-31): env SNESRECOMP_AOTBLK="lo-hi" (frame window
 
 - Description from: comment elsewhere in the file, [runner/src/cpu_trace.c:1248](../runner/src/cpu_trace.c#L1248)
 - Read as: `const char *_e = getenv("SNESRECOMP_AOTBLK");`
-- Read at: [runner/src/cpu_trace.c:1257](../runner/src/cpu_trace.c#L1257), [runner/src/snes/interp_bridge.c:4117](../runner/src/snes/interp_bridge.c#L4117)
+- Read at: [runner/src/cpu_trace.c:1257](../runner/src/cpu_trace.c#L1257), [runner/src/snes/interp_bridge.c:4122](../runner/src/snes/interp_bridge.c#L4122)
 - Mentioned in: [docs/REGION_PACED_TIMING.md](../docs/REGION_PACED_TIMING.md)
 
 ### `SNESRECOMP_AOT_PROF`
@@ -639,7 +639,7 @@ SNESRECOMP_BEAM_EXACT=1/0: force the beam driver's exact MesenCE interrupt and f
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_BEAM_EXACT");`
 - Read at: [runner/src/beam_frame_driver.c:392](../runner/src/beam_frame_driver.c#L392)
-- Set at: [tests/frame_driver/event_deadline_test.c:79](../tests/frame_driver/event_deadline_test.c#L79), [tests/frame_driver/exact_rules_test.c:84](../tests/frame_driver/exact_rules_test.c#L84), [tests/frame_driver/field_end_test.c:98](../tests/frame_driver/field_end_test.c#L98), [tests/frame_driver/interrupt_entry_test.c:143](../tests/frame_driver/interrupt_entry_test.c#L143), [tests/frame_driver/irq_approach_test.c:104](../tests/frame_driver/irq_approach_test.c#L104), [tests/frame_driver/irq_halt_test.c:111](../tests/frame_driver/irq_halt_test.c#L111), [tests/frame_driver/late_nmi_event_test.c:96](../tests/frame_driver/late_nmi_event_test.c#L96), [tests/frame_driver/native_pace_test.c:188](../tests/frame_driver/native_pace_test.c#L188), and 1 more
+- Set at: [tests/frame_driver/event_deadline_test.c:79](../tests/frame_driver/event_deadline_test.c#L79), [tests/frame_driver/exact_rules_test.c:84](../tests/frame_driver/exact_rules_test.c#L84), [tests/frame_driver/field_end_test.c:98](../tests/frame_driver/field_end_test.c#L98), [tests/frame_driver/interrupt_entry_test.c:143](../tests/frame_driver/interrupt_entry_test.c#L143), [tests/frame_driver/irq_approach_test.c:104](../tests/frame_driver/irq_approach_test.c#L104), [tests/frame_driver/irq_halt_test.c:121](../tests/frame_driver/irq_halt_test.c#L121), [tests/frame_driver/late_nmi_event_test.c:96](../tests/frame_driver/late_nmi_event_test.c#L96), [tests/frame_driver/native_pace_test.c:188](../tests/frame_driver/native_pace_test.c#L188), and 1 more
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
 ### `SNESRECOMP_BOOT_WATCHDOG_SECS`
@@ -664,9 +664,9 @@ SNESRECOMP_BOUNDARY_RING_ENTRIES=\<n>: boundary-audit ring size, 2^14..2^24, rou
 
 Env-gated diagnostic (SNESRECOMP_C2WATCH=1): log every interpreted opcode in the menu-blit range $C2:FC40-$C2:FF00 with the live mode bits and the instruction bytes AS THE RECOMP FETCHES THEM through the runtime mapping (cpu_read8). Decisive for the C2 AOT: runtime bytes vs static ROM at addr&0xFFFFF (SDD1 MMC) vs classic LoROM ((bank-0xC0)<<15 | (pc16-0x8000)), and the real entry/mx.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:5123](../runner/src/snes/interp_bridge.c#L5123)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:5128](../runner/src/snes/interp_bridge.c#L5128)
 - Read as: `if (s_c2w < 0) s_c2w = getenv("SNESRECOMP_C2WATCH") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:5132](../runner/src/snes/interp_bridge.c#L5132)
+- Read at: [runner/src/snes/interp_bridge.c:5137](../runner/src/snes/interp_bridge.c#L5137)
 
 ### `SNESRECOMP_CGRAM_15BIT`
 
@@ -736,7 +736,7 @@ SNESRECOMP_CYC_WATCH's line with the start clock (the interpreter's `start=`). T
 
 - Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:3175](../runner/src/snes/interp_bridge.c#L3175)
 - Read as: `const char *e = getenv("SNESRECOMP_CYC_WATCH");`
-- Read at: [runner/src/snes/interp_bridge.c:3191](../runner/src/snes/interp_bridge.c#L3191), [runner/src/snes/interp_bridge.c:5451](../runner/src/snes/interp_bridge.c#L5451)
+- Read at: [runner/src/snes/interp_bridge.c:3191](../runner/src/snes/interp_bridge.c#L3191), [runner/src/snes/interp_bridge.c:5456](../runner/src/snes/interp_bridge.c#L5456)
 - Mentioned in: [docs/PERFORMANCE.md](../docs/PERFORMANCE.md)
 
 ### `SNESRECOMP_DATA_DIR`
@@ -797,19 +797,19 @@ Own this override here so title-specific hosts using a fixed default participate
 
 SNESRECOMP_DMA_ALIGN (default 1): hardware alignment (snes_dma_halt_clocks), placed by where the write falls in the CPU's bus cycles (g_snes_dma_edge_hook). 0 keeps the old flat 12 + sum(8 + 8 n). SNESRECOMP_DMA_LEAD (master clocks from the instruction's start to the end of the bus cycle after the write) and SNESRECOMP_DMA_END_SPEED (the preempted cycle's speed) override the derived values, for experiments.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/snes.c:1792](../runner/src/snes/snes.c#L1792)
+- Description from: comment elsewhere in the file, [runner/src/snes/snes.c:1796](../runner/src/snes/snes.c#L1796)
 - Values (inferred from the read): enabled by a value starting with `0`
 - Read as: `const char *e = getenv("SNESRECOMP_DMA_ALIGN");`
-- Read at: [runner/src/snes/snes.c:1801](../runner/src/snes/snes.c#L1801), [tests/dma/general_dma_beam_test.c:75](../tests/dma/general_dma_beam_test.c#L75)
+- Read at: [runner/src/snes/snes.c:1805](../runner/src/snes/snes.c#L1805), [tests/dma/general_dma_beam_test.c:75](../tests/dma/general_dma_beam_test.c#L75)
 
 ### `SNESRECOMP_DMA_BEAM`
 
 SNESRECOMP_DMA_BEAM=0: every byte at the CPU's clock, as before.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/snes.c:265](../runner/src/snes/snes.c#L265)
+- Description from: comment elsewhere in the file, [runner/src/snes/snes.c:266](../runner/src/snes/snes.c#L266)
 - Values (inferred from the read): enabled by a value starting with `0`
 - Read as: `if (dma_beam < 0) { const char *e = getenv("SNESRECOMP_DMA_BEAM"); dma_beam = !(e && e[0] == '0'); }`
-- Read at: [runner/src/snes/snes.c:272](../runner/src/snes/snes.c#L272)
+- Read at: [runner/src/snes/snes.c:273](../runner/src/snes/snes.c#L273)
 - Set at: [tests/test_beam_events.py:71](../tests/test_beam_events.py#L71)
 
 ### `SNESRECOMP_DMA_DEBUG`
@@ -824,19 +824,19 @@ Debug logging gate: set SNESRECOMP_DMA_DEBUG=1 to enable the DMA config CGRAM / 
 
 SNESRECOMP_DMA_END_SPEED=N: override the speed (master clocks) of the bus cycle the DMA preempts.
 
-- Description from: comment above the read, [runner/src/snes/snes.c:1805](../runner/src/snes/snes.c#L1805)
+- Description from: comment above the read, [runner/src/snes/snes.c:1809](../runner/src/snes/snes.c#L1809)
 - Values (inferred from the read): number
 - Read as: `if ((e = getenv("SNESRECOMP_DMA_END_SPEED"))) dma_end_speed_env = atoi(e);`
-- Read at: [runner/src/snes/snes.c:1806](../runner/src/snes/snes.c#L1806)
+- Read at: [runner/src/snes/snes.c:1810](../runner/src/snes/snes.c#L1810)
 
 ### `SNESRECOMP_DMA_LEAD`
 
 SNESRECOMP_DMA_LEAD=N: override the master clocks from instruction start to the end of the bus cycle after the $420B write.
 
-- Description from: comment above the read, [runner/src/snes/snes.c:1803](../runner/src/snes/snes.c#L1803)
+- Description from: comment above the read, [runner/src/snes/snes.c:1807](../runner/src/snes/snes.c#L1807)
 - Values (inferred from the read): number
 - Read as: `if ((e = getenv("SNESRECOMP_DMA_LEAD"))) dma_lead_env = atoi(e);`
-- Read at: [runner/src/snes/snes.c:1804](../runner/src/snes/snes.c#L1804)
+- Read at: [runner/src/snes/snes.c:1808](../runner/src/snes/snes.c#L1808)
 
 ### `SNESRECOMP_DMA_LOG`
 
@@ -845,7 +845,7 @@ SNESRECOMP_DMA_LOG=\<nonzero>: print every DMA transfer (frame, channel, directi
 - Description from: comment above the read, [runner/src/ppu_dma_trace.c:139](../runner/src/ppu_dma_trace.c#L139)
 - Values (inferred from the read): read through `env_int(name)`
 - Read as: `if (!log_init) { log_on = env_int("SNESRECOMP_DMA_LOG"); log_init = 1; }`
-- Read at: [runner/src/ppu_dma_trace.c:140](../runner/src/ppu_dma_trace.c#L140), [runner/src/snes/snes.c:1854](../runner/src/snes/snes.c#L1854)
+- Read at: [runner/src/ppu_dma_trace.c:140](../runner/src/ppu_dma_trace.c#L140), [runner/src/snes/snes.c:1858](../runner/src/snes/snes.c#L1858)
 
 ### `SNESRECOMP_DSP1_TIMING_TRACE`
 
@@ -1260,10 +1260,10 @@ SNESRECOMP_GM14_TRACE_ENTRIES=\<n>: GameMode14 tick trace ring size, 2^14..2^22,
 
 SNESRECOMP_HBLANK_EXACT (default: on with the master-clock APU timeline, RtlApuUseMasterClock): $4212 bit 6 is H-blank at the read's own clock (2 clocks into its bus cycle), H >= 1096 or H < 4. 1096 is dot 274, where bsnes sets the flag; MesenCE's 1097 made a wait loop polling $4212 exit one iteration late against bsnes-recorded movies. 0: hPos >= 1024 at the beam's last sync.
 
-- Description from: comment above the reading function, [runner/src/snes/snes.c:727](../runner/src/snes/snes.c#L727)
+- Description from: comment above the reading function, [runner/src/snes/snes.c:728](../runner/src/snes/snes.c#L728)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (env == -2) { const char *e = getenv("SNESRECOMP_HBLANK_EXACT"); env = e ? e[0] != '0' : -1; }`
-- Read at: [runner/src/snes/snes.c:735](../runner/src/snes/snes.c#L735)
+- Read at: [runner/src/snes/snes.c:736](../runner/src/snes/snes.c#L736)
 - Set at: [tests/dma/hvbjoy_refresh_test.c:33](../tests/dma/hvbjoy_refresh_test.c#L33)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
@@ -1280,10 +1280,10 @@ SNESRECOMP_HEARTBEAT_WRAM is a comma-separated list of up to PPUDMA_WRAM_PROBE_M
 
 SNESRECOMP_HVBJOY_EXACT (default: on with the master-clock APU timeline, whose access clocks are exact): $4212 bits 7 and 0 at the read's own clock, and the automatic joypad read decided and latched at its own clock. 0: the beam's last sync, with the read latched as line 225 begins.
 
-- Description from: comment above the reading function, [runner/src/snes/snes.c:704](../runner/src/snes/snes.c#L704)
+- Description from: comment above the reading function, [runner/src/snes/snes.c:705](../runner/src/snes/snes.c#L705)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (env == -2) { const char *e = getenv("SNESRECOMP_HVBJOY_EXACT"); env = e ? e[0] != '0' : -1; }`
-- Read at: [runner/src/snes/snes.c:710](../runner/src/snes/snes.c#L710)
+- Read at: [runner/src/snes/snes.c:711](../runner/src/snes/snes.c#L711)
 - Set at: [tests/dma/hvbjoy_refresh_test.c:34](../tests/dma/hvbjoy_refresh_test.c#L34)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
@@ -1291,9 +1291,9 @@ SNESRECOMP_HVBJOY_EXACT (default: on with the master-clock APU timeline, whose a
 
 SNESRECOMP_HV_LOG (set): log each H/V counter latch ([hv] h clock, v, h dot, master clock).
 
-- Description from: comment above the read, [runner/src/snes/snes.c:330](../runner/src/snes/snes.c#L330)
+- Description from: comment above the read, [runner/src/snes/snes.c:331](../runner/src/snes/snes.c#L331)
 - Read as: `if (hv_log < 0) hv_log = getenv("SNESRECOMP_HV_LOG") != NULL;`
-- Read at: [runner/src/snes/snes.c:331](../runner/src/snes/snes.c#L331)
+- Read at: [runner/src/snes/snes.c:332](../runner/src/snes/snes.c#L332)
 
 ### `SNESRECOMP_IBRWATCH`
 
@@ -1335,10 +1335,10 @@ SNESRECOMP_INTERP_DTRACE (set): log every interpreted instruction that changes t
 
 SNESRECOMP_INTERP_MS_PROF=1: add host milliseconds per sampled PC to the interpreter histogram (SNESRECOMP_INTERP_PROFILE builds).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4078](../runner/src/snes/interp_bridge.c#L4078)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4083](../runner/src/snes/interp_bridge.c#L4083)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (_it_on < 0) { const char *_e = getenv("SNESRECOMP_INTERP_MS_PROF");`
-- Read at: [runner/src/snes/interp_bridge.c:4079](../runner/src/snes/interp_bridge.c#L4079)
+- Read at: [runner/src/snes/interp_bridge.c:4084](../runner/src/snes/interp_bridge.c#L4084)
 
 ### `SNESRECOMP_INTERP_NOAPU`
 
@@ -1361,10 +1361,10 @@ Dump the opcode-cost histogram (SNESRECOMP_INTERP_OPCODE_HIST) sorted by total h
 
 SNESRECOMP_INTERP_PCTRACE=N: print the PC every N steps. For the case the bail-time trace cannot reach -- a run that never bails and never returns, where the question is simply "where is it".
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4101](../runner/src/snes/interp_bridge.c#L4101)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:4106](../runner/src/snes/interp_bridge.c#L4106)
 - Values (inferred from the read): number
 - Read as: `if (pct < 0) { const char *e = getenv("SNESRECOMP_INTERP_PCTRACE");`
-- Read at: [runner/src/snes/interp_bridge.c:4105](../runner/src/snes/interp_bridge.c#L4105)
+- Read at: [runner/src/snes/interp_bridge.c:4110](../runner/src/snes/interp_bridge.c#L4110)
 
 ### `SNESRECOMP_INTERP_PROFILE_END`
 
@@ -1387,9 +1387,9 @@ SNESRECOMP_INTERP_PROFILE_START=\<frame>: first frame counted by the per-PC inte
 
 SNESRECOMP_INTERP_RATE_LOG (set): log host time per 8192 interpreted steps ([rate] ns/step) (SNESRECOMP_INTERP_PROFILE builds).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5053](../runner/src/snes/interp_bridge.c#L5053)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5058](../runner/src/snes/interp_bridge.c#L5058)
 - Read as: `if (_rl_on < 0) _rl_on = getenv("SNESRECOMP_INTERP_RATE_LOG") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:5054](../runner/src/snes/interp_bridge.c#L5054)
+- Read at: [runner/src/snes/interp_bridge.c:5059](../runner/src/snes/interp_bridge.c#L5059)
 
 ### `SNESRECOMP_INTERP_STEP_CAP`
 
@@ -1399,7 +1399,7 @@ SNESRECOMP_INTERP_STEP_CAP=N: max interpreter steps per uninterrupted run before
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_INTERP_STEP_CAP");`
 - Read at: [runner/src/snes/interp_bridge.c:3497](../runner/src/snes/interp_bridge.c#L3497)
-- Set at: [tests/interp816/bridge_test.c:2245](../tests/interp816/bridge_test.c#L2245), [tests/interp816/bridge_test.c:2247](../tests/interp816/bridge_test.c#L2247)
+- Set at: [tests/interp816/bridge_test.c:2250](../tests/interp816/bridge_test.c#L2250), [tests/interp816/bridge_test.c:2252](../tests/interp816/bridge_test.c#L2252)
 
 ### `SNESRECOMP_INTERP_TRACE`
 
@@ -1413,10 +1413,10 @@ Opt-in diagnostic (SNESRECOMP_INTERP_TRACE=1): on a step-cap BAIL, dump the entr
 
 ── Field-end load statistics (SNESRECOMP_LAGSTAT) ───────────────────────── "1": one stderr line per 60 fields and a total at exit; any other value that is not "0" names a file to append the same lines to. A busy field is one that ended with the CPU still running guest code into the field end (s_field_busy), which is where a console drops a frame.
 
-- Description from: comment elsewhere in the file, [runner/src/beam_frame_driver.c:638](../runner/src/beam_frame_driver.c#L638)
+- Description from: comment elsewhere in the file, [runner/src/beam_frame_driver.c:641](../runner/src/beam_frame_driver.c#L641)
 - Values (inferred from the read): values `0`, `1`
 - Read as: `const char *e = getenv("SNESRECOMP_LAGSTAT");`
-- Read at: [runner/src/beam_frame_driver.c:650](../runner/src/beam_frame_driver.c#L650)
+- Read at: [runner/src/beam_frame_driver.c:653](../runner/src/beam_frame_driver.c#L653)
 - Set at: [tests/frame_driver/native_pace_test.c:186](../tests/frame_driver/native_pace_test.c#L186)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md), [docs/NATIVE_PACE.md](../docs/NATIVE_PACE.md)
 
@@ -1427,7 +1427,7 @@ The late-NMI event stop (`SNESRECOMP_LATE_NMI_EVENT=1`, or `snes_beam_frame_driv
 - Description from: first doc mention, [docs/FRAME_MODEL_HOSTS.md:133](../docs/FRAME_MODEL_HOSTS.md#L133)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_LATE_NMI_EVENT");`
-- Read at: [runner/src/beam_frame_driver.c:601](../runner/src/beam_frame_driver.c#L601)
+- Read at: [runner/src/beam_frame_driver.c:604](../runner/src/beam_frame_driver.c#L604)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
 ### `SNESRECOMP_LAYER_MASK`
@@ -1534,7 +1534,7 @@ Permissive base resolution: if g.base names a directory, scan it and adopt the p
 - Description from: first doc mention, [docs/NATIVE_PACE.md:21](../docs/NATIVE_PACE.md#L21)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_NATIVE_PACE");`
-- Read at: [runner/src/beam_frame_driver.c:747](../runner/src/beam_frame_driver.c#L747)
+- Read at: [runner/src/beam_frame_driver.c:750](../runner/src/beam_frame_driver.c#L750)
 - Set at: [tests/frame_driver/native_pace_test.c:191](../tests/frame_driver/native_pace_test.c#L191), [tests/frame_driver/native_pace_test.c:193](../tests/frame_driver/native_pace_test.c#L193)
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md), [docs/NATIVE_PACE.md](../docs/NATIVE_PACE.md)
 
@@ -1545,7 +1545,7 @@ Permissive base resolution: if g.base names a directory, scan it and adopt the p
 - Description from: first doc mention, [docs/NATIVE_PACE.md:24](../docs/NATIVE_PACE.md#L24)
 - Values (inferred from the read): number
 - Read as: `const char *e = getenv("SNESRECOMP_NATIVE_PACE_CAP");`
-- Read at: [runner/src/beam_frame_driver.c:756](../runner/src/beam_frame_driver.c#L756)
+- Read at: [runner/src/beam_frame_driver.c:759](../runner/src/beam_frame_driver.c#L759)
 - Set at: [tests/frame_driver/native_pace_test.c:194](../tests/frame_driver/native_pace_test.c#L194)
 - Mentioned in: [docs/NATIVE_PACE.md](../docs/NATIVE_PACE.md)
 
@@ -1553,10 +1553,10 @@ Permissive base resolution: if g.base names a directory, scan it and adopt the p
 
 SNESRECOMP_NATIVE_PACE_STAT: one stderr line per 60 fields, and a total.
 
-- Description from: comment elsewhere in the file, [runner/src/beam_frame_driver.c:795](../runner/src/beam_frame_driver.c#L795)
+- Description from: comment elsewhere in the file, [runner/src/beam_frame_driver.c:798](../runner/src/beam_frame_driver.c#L798)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_NATIVE_PACE_STAT");`
-- Read at: [runner/src/beam_frame_driver.c:804](../runner/src/beam_frame_driver.c#L804)
+- Read at: [runner/src/beam_frame_driver.c:807](../runner/src/beam_frame_driver.c#L807)
 - Mentioned in: [docs/NATIVE_PACE.md](../docs/NATIVE_PACE.md)
 
 ### `SNESRECOMP_NO_D9FF`
@@ -1581,10 +1581,10 @@ SNESRECOMP_NO_POLLGATE=1 disables the shape recognizers for diagnostics. The rea
 
 SNESRECOMP_NO_VBLANK_FF=1: disable fast-forwarding the beam through recognized $4212 vblank-wait spin loops.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4360](../runner/src/snes/interp_bridge.c#L4360)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4365](../runner/src/snes/interp_bridge.c#L4365)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_e = getenv("SNESRECOMP_NO_VBLANK_FF");`
-- Read at: [runner/src/snes/interp_bridge.c:4361](../runner/src/snes/interp_bridge.c#L4361)
+- Read at: [runner/src/snes/interp_bridge.c:4366](../runner/src/snes/interp_bridge.c#L4366)
 
 ### `SNESRECOMP_OFFRAILS_STDERR`
 
@@ -1785,10 +1785,10 @@ SNESRECOMP_RB_PROBE_VERBOSE (any value): also log frames whose save/restore roun
 
 DRAM refresh points (SNESRECOMP_REFRESH_AT_BEAM; default: on with the master-clock APU timeline). The CPU and DMA stall 40 master clocks at a fixed place on every line: H = 538 - (the line's start clock & 7), 538 or 534 as lines alternate (MesenCE memoryManager.dramRefreshPosition).
 
-- Description from: comment above the reading function, [runner/src/snes/snes.c:64](../runner/src/snes/snes.c#L64)
+- Description from: comment above the reading function, [runner/src/snes/snes.c:65](../runner/src/snes/snes.c#L65)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (env == -2) { const char *e = getenv("SNESRECOMP_REFRESH_AT_BEAM"); env = e ? e[0] != '0' : -1; }`
-- Read at: [runner/src/snes/snes.c:70](../runner/src/snes/snes.c#L70)
+- Read at: [runner/src/snes/snes.c:71](../runner/src/snes/snes.c#L71)
 - Set at: [tests/dma/refresh_access_clock_test.c:38](../tests/dma/refresh_access_clock_test.c#L38), [tests/dma/refresh_access_settle_test.c:48](../tests/dma/refresh_access_settle_test.c#L48), [tests/dma/refresh_charge_test.c:21](../tests/dma/refresh_charge_test.c#L21), [tests/frame_driver/event_deadline_test.c:80](../tests/frame_driver/event_deadline_test.c#L80), [tests/frame_driver/exact_rules_test.c:85](../tests/frame_driver/exact_rules_test.c#L85), [tests/frame_driver/field_end_test.c:99](../tests/frame_driver/field_end_test.c#L99), [tests/frame_driver/interrupt_entry_test.c:144](../tests/frame_driver/interrupt_entry_test.c#L144), [tests/frame_driver/irq_approach_test.c:105](../tests/frame_driver/irq_approach_test.c#L105), and 5 more
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
@@ -1804,10 +1804,10 @@ SNESRECOMP_REGWRITE_DIAG=1: announce every hardware-register write BEFORE it is 
 
 SNESRECOMP_REG_TRACE=1 turns on the ad-hoc register breadcrumbs below. They are capped per run, so they are a boot-time aid, not a ring -- read them as "the first N", never as "all of them".
 
-- Description from: comment above the reading function, [runner/src/snes/snes.c:1548](../runner/src/snes/snes.c#L1548)
+- Description from: comment above the reading function, [runner/src/snes/snes.c:1552](../runner/src/snes/snes.c#L1552)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *e = getenv("SNESRECOMP_REG_TRACE");`
-- Read at: [runner/src/snes/snes.c:1554](../runner/src/snes/snes.c#L1554)
+- Read at: [runner/src/snes/snes.c:1558](../runner/src/snes/snes.c#L1558)
 
 ### `SNESRECOMP_RENDER_WORKERS`
 
@@ -1958,11 +1958,11 @@ Debug logging gate: set SNESRECOMP_SDD1_DEBUG=1 to enable the per-byte decompres
 
 The short scanline (SNESRECOMP_SHORT_LINE; default: on with the master clock APU timeline, RtlApuUseMasterClock). On NTSC without interlace, line 240 of every other field lasts 1360 master clocks, not 1364, and has no long dots (fullsnes; MesenCE SnesPpu), so fields alternate 357,368 and 357,364 clocks.
 
-- Description from: comment above the reading function, [runner/src/snes/snes.c:34](../runner/src/snes/snes.c#L34)
+- Description from: comment above the reading function, [runner/src/snes/snes.c:35](../runner/src/snes/snes.c#L35)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `if (env == -2) { const char *e = getenv("SNESRECOMP_SHORT_LINE"); env = e ? e[0] != '0' : -1; }`
-- Read at: [runner/src/snes/snes.c:43](../runner/src/snes/snes.c#L43)
-- Set at: [tests/dma/irq_match_test.c:119](../tests/dma/irq_match_test.c#L119), [tests/dma/short_line_test.c:25](../tests/dma/short_line_test.c#L25), [tests/frame_driver/event_deadline_test.c:81](../tests/frame_driver/event_deadline_test.c#L81), [tests/frame_driver/exact_rules_test.c:86](../tests/frame_driver/exact_rules_test.c#L86), [tests/frame_driver/field_end_test.c:100](../tests/frame_driver/field_end_test.c#L100), [tests/frame_driver/interrupt_entry_test.c:145](../tests/frame_driver/interrupt_entry_test.c#L145), [tests/frame_driver/irq_approach_test.c:106](../tests/frame_driver/irq_approach_test.c#L106), [tests/frame_driver/irq_halt_test.c:113](../tests/frame_driver/irq_halt_test.c#L113), and 3 more
+- Read at: [runner/src/snes/snes.c:44](../runner/src/snes/snes.c#L44)
+- Set at: [tests/dma/irq_match_test.c:119](../tests/dma/irq_match_test.c#L119), [tests/dma/short_line_test.c:25](../tests/dma/short_line_test.c#L25), [tests/frame_driver/event_deadline_test.c:81](../tests/frame_driver/event_deadline_test.c#L81), [tests/frame_driver/exact_rules_test.c:86](../tests/frame_driver/exact_rules_test.c#L86), [tests/frame_driver/field_end_test.c:100](../tests/frame_driver/field_end_test.c#L100), [tests/frame_driver/interrupt_entry_test.c:145](../tests/frame_driver/interrupt_entry_test.c#L145), [tests/frame_driver/irq_approach_test.c:106](../tests/frame_driver/irq_approach_test.c#L106), [tests/frame_driver/irq_halt_test.c:123](../tests/frame_driver/irq_halt_test.c#L123), and 3 more
 - Mentioned in: [docs/FRAME_MODEL_HOSTS.md](../docs/FRAME_MODEL_HOSTS.md)
 
 ### `SNESRECOMP_SPC_ACCESS_CYCLES`
@@ -2087,7 +2087,7 @@ SNESRECOMP_TIER2: fallback for SNESRECOMP_TIER2_CAPTURE when unset; 1/true/on/ye
 - Values (inferred from the read): values `0`
 - Read as: `v = getenv("SNESRECOMP_TIER2_JOURNAL");`
 - Read at: [runner/src/snes/tier2_capture.c:86](../runner/src/snes/tier2_capture.c#L86), [runner/src/snes/tier2_capture.c:251](../runner/src/snes/tier2_capture.c#L251), [runner/src/desktop/coverage_bundle.c:83](../runner/src/desktop/coverage_bundle.c#L83)
-- Set at: [tests/interp816/bridge_test.c:2236](../tests/interp816/bridge_test.c#L2236), [tests/interp816/bridge_test.c:2238](../tests/interp816/bridge_test.c#L2238), [tests/v2/test_mod_hook.py:685](../tests/v2/test_mod_hook.py#L685), [tests/v2/test_mod_hook.py:784](../tests/v2/test_mod_hook.py#L784)
+- Set at: [tests/interp816/bridge_test.c:2241](../tests/interp816/bridge_test.c#L2241), [tests/interp816/bridge_test.c:2243](../tests/interp816/bridge_test.c#L2243), [tests/v2/test_mod_hook.py:685](../tests/v2/test_mod_hook.py#L685), [tests/v2/test_mod_hook.py:784](../tests/v2/test_mod_hook.py#L784)
 - Mentioned in: [docs/COVERAGE_FEEDBACK.md](../docs/COVERAGE_FEEDBACK.md)
 
 ### `SNESRECOMP_TIER2_MANIFEST`
@@ -2103,10 +2103,10 @@ Explicit output names otherwise overwrite the last session's exclusive costs on 
 
 SNESRECOMP_TIER2_VERBOSE=1: print the path of the per-run tier-2 coverage manifest when it is written.
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6870](../runner/src/snes/interp_bridge.c#L6870)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6875](../runner/src/snes/interp_bridge.c#L6875)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *value = getenv("SNESRECOMP_TIER2_VERBOSE");`
-- Read at: [runner/src/snes/interp_bridge.c:6871](../runner/src/snes/interp_bridge.c#L6871)
+- Read at: [runner/src/snes/interp_bridge.c:6876](../runner/src/snes/interp_bridge.c#L6876)
 
 ### `SNESRECOMP_TIMING_HORIZON`
 
@@ -2138,9 +2138,9 @@ SNESRECOMP_TRAP_ANCESTOR_FRAMES=\<lo>-\<hi>: limit SNESRECOMP_TRAP_ANCESTOR fram
 
 DIAGNOSTIC (SNESRECOMP_TRAP_BADPB=1): the interpreter must never step into a program bank this cartridge does not have. For a LoROM image the valid exec banks are $00-$3F, their $80-$BF mirrors, and WRAM $7E/$7F; a PB in $40-$7D or $C0-$FF means a control transfer handed us a corrupted target (e.g. an RTL that popped a garbage return-frame bank byte).
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:5163](../runner/src/snes/interp_bridge.c#L5163)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:5168](../runner/src/snes/interp_bridge.c#L5168)
 - Read as: `if (_tbp < 0) _tbp = getenv("SNESRECOMP_TRAP_BADPB") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:5173](../runner/src/snes/interp_bridge.c#L5173)
+- Read at: [runner/src/snes/interp_bridge.c:5178](../runner/src/snes/interp_bridge.c#L5178)
 
 ### `SNESRECOMP_TRAP_NLR`
 
@@ -2171,10 +2171,10 @@ DIAGNOSTIC (SNESRECOMP_TRAP_YIELD=\<lo>-\<hi> hex pc24 range): print every LLE y
 
 SNESRECOMP_VFF_LOG=1: log each arrival at a recognized $4212 vblank-wait spin ([VFF] frame, pc, master clock, beam position).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4363](../runner/src/snes/interp_bridge.c#L4363)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:4368](../runner/src/snes/interp_bridge.c#L4368)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *_l = getenv("SNESRECOMP_VFF_LOG");`
-- Read at: [runner/src/snes/interp_bridge.c:4364](../runner/src/snes/interp_bridge.c#L4364)
+- Read at: [runner/src/snes/interp_bridge.c:4369](../runner/src/snes/interp_bridge.c#L4369)
 
 ### `SNESRECOMP_VRAM_RING_ENTRIES`
 
@@ -2231,10 +2231,10 @@ SNESRECOMP_WLOG_FUNC_PREFIX overrides the historical "vram_payload_handler_M" de
 
 SNESRECOMP_WLOG_INTERP_TARGET=\<hex pc24>: interpreted function whose writes go to the SNESRECOMP_WLOG write log (default BB8CB5).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6532](../runner/src/snes/interp_bridge.c#L6532)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:6537](../runner/src/snes/interp_bridge.c#L6537)
 - Values (inferred from the read): number
 - Read as: `const char *wlog_target_env = getenv("SNESRECOMP_WLOG_INTERP_TARGET");`
-- Read at: [runner/src/snes/interp_bridge.c:6533](../runner/src/snes/interp_bridge.c#L6533)
+- Read at: [runner/src/snes/interp_bridge.c:6538](../runner/src/snes/interp_bridge.c#L6538)
 
 ### `SNESRECOMP_WLOG_MAXCALLS`
 
@@ -2409,9 +2409,9 @@ SNESRECOMP_WS_YLOG=1: log widescreen margin vertical-shift estimates and the app
 
 Focused mode-switch trace (SNESRECOMP_XCE_TRACE=1): every interpreted XCE with pc/frame/e-before — localizes which guest routine leaves the frame in emulation mode when an A/B run splits on the E flag.
 
-- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:5091](../runner/src/snes/interp_bridge.c#L5091)
+- Description from: comment elsewhere in the file, [runner/src/snes/interp_bridge.c:5096](../runner/src/snes/interp_bridge.c#L5096)
 - Read as: `if (_xt < 0) _xt = getenv("SNESRECOMP_XCE_TRACE") ? 1 : 0;`
-- Read at: [runner/src/snes/interp_bridge.c:5096](../runner/src/snes/interp_bridge.c#L5096)
+- Read at: [runner/src/snes/interp_bridge.c:5101](../runner/src/snes/interp_bridge.c#L5101)
 
 ### `SNESRECOMP_YIELD_DIAG`
 
@@ -2425,9 +2425,9 @@ SNESRECOMP_YIELD_DIAG (set): log the interpreter spinning in a yield-flag wait l
 
 SNESRECOMP_YIELD_STACK_DIAG (set): from frame 5390 on, log each consumed yield unwind ([yield_stack] bounce target, SP before/after, resume PC).
 
-- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5679](../runner/src/snes/interp_bridge.c#L5679)
+- Description from: comment above the read, [runner/src/snes/interp_bridge.c:5684](../runner/src/snes/interp_bridge.c#L5684)
 - Read as: `s_yield_stack_diag = getenv("SNESRECOMP_YIELD_STACK_DIAG") != NULL;`
-- Read at: [runner/src/snes/interp_bridge.c:5680](../runner/src/snes/interp_bridge.c#L5680)
+- Read at: [runner/src/snes/interp_bridge.c:5685](../runner/src/snes/interp_bridge.c#L5685)
 
 ### `SNES_COSIM_ACCURATE_APU`
 
@@ -3766,42 +3766,42 @@ recompiler/ and recompiler-rs/: analysis and code generation
 
 Off unless SNESRECOMP_EMIT_AOT_DENY_GATE.
 
-- Description from: comment above the read, [recompiler/v2/emit_function.py:2427](../recompiler/v2/emit_function.py#L2427)
+- Description from: comment above the read, [recompiler/v2/emit_function.py:2468](../recompiler/v2/emit_function.py#L2468)
 - Read as: `if os.environ.get('SNESRECOMP_EMIT_AOT_DENY_GATE'):`
-- Read at: [recompiler/v2/emit_function.py:2428](../recompiler/v2/emit_function.py#L2428)
+- Read at: [recompiler/v2/emit_function.py:2469](../recompiler/v2/emit_function.py#L2469)
 
 ### `SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT`
 
 SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT: output JSON path for a debug snapshot of the target variant's exit equation once analysis is stable.
 
-- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:2038](../recompiler-rs/src/bin/analyze.rs#L2038)
+- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:2118](../recompiler-rs/src/bin/analyze.rs#L2118)
 - Read as: `std::env::var("SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT"),`
-- Read at: [recompiler-rs/src/bin/analyze.rs:2039](../recompiler-rs/src/bin/analyze.rs#L2039)
+- Read at: [recompiler-rs/src/bin/analyze.rs:2119](../recompiler-rs/src/bin/analyze.rs#L2119)
 
 ### `SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT_TARGET`
 
 SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT_TARGET: variant to snapshot, as PC24:M:X; both snapshot variables must be set.
 
-- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:2040](../recompiler-rs/src/bin/analyze.rs#L2040)
+- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:2120](../recompiler-rs/src/bin/analyze.rs#L2120)
 - Read as: `std::env::var("SNESRECOMP_NATIVE_ANALYSIS_SNAPSHOT_TARGET"),`
-- Read at: [recompiler-rs/src/bin/analyze.rs:2041](../recompiler-rs/src/bin/analyze.rs#L2041)
+- Read at: [recompiler-rs/src/bin/analyze.rs:2121](../recompiler-rs/src/bin/analyze.rs#L2121)
 
 ### `SNESRECOMP_NATIVE_ROUND_LOG`
 
 SNESRECOMP_NATIVE_ROUND_LOG: file path; when set, one JSON line of per-round analysis counts (nodes, poisoned, helpers, changes) is written there.
 
-- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:1503](../recompiler-rs/src/bin/analyze.rs#L1503)
+- Description from: comment above the read, [recompiler-rs/src/bin/analyze.rs:1618](../recompiler-rs/src/bin/analyze.rs#L1618)
 - Read as: `let mut round_log = std::env::var("SNESRECOMP_NATIVE_ROUND_LOG")`
-- Read at: [recompiler-rs/src/bin/analyze.rs:1504](../recompiler-rs/src/bin/analyze.rs#L1504)
+- Read at: [recompiler-rs/src/bin/analyze.rs:1619](../recompiler-rs/src/bin/analyze.rs#L1619)
 
 ### `SNESRECOMP_NLR_DEBUG`
 
 SNESRECOMP_NLR_DEBUG: set to 1 to print why each block is accepted or rejected as a non-local-return pattern to stderr.
 
-- Description from: comment above the read, [recompiler/v2/emit_function.py:1123](../recompiler/v2/emit_function.py#L1123)
+- Description from: comment above the read, [recompiler/v2/emit_function.py:1124](../recompiler/v2/emit_function.py#L1124)
 - Values (inferred from the read): `1` enables
 - Read as: `_NLR_DEBUG = os.environ.get('SNESRECOMP_NLR_DEBUG') == '1'`
-- Read at: [recompiler/v2/emit_function.py:1124](../recompiler/v2/emit_function.py#L1124)
+- Read at: [recompiler/v2/emit_function.py:1125](../recompiler/v2/emit_function.py#L1125)
 
 ## Tools (36)
 

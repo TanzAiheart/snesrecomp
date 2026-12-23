@@ -76,9 +76,12 @@ does both before the poll:
 
 - it calls `snes_refresh_charge()`, paying for any refresh point crossed since
   the last settlement;
-- when the clock has passed the next HDMA run point
-  (`snes_next_hdma_master`), it syncs the beam once, which runs that HDMA and
-  charges its stall.
+- when the clock has passed the next beam point (`snes_next_beam_point`: a
+  line's HDMA run at H=1104, line 0's HDMA set-up, the end of the line), it
+  syncs the beam once, which runs that HDMA and charges its stall.
+
+A compiled call to an interpreted routine has no boundary of its own after the
+call, so the interpreter does the same before its first instruction.
 
 Without these, a refresh or HDMA crossed inside compiled code was paid only at
 the next sync, often the interrupt dispatch itself. The poll in between ran
@@ -95,12 +98,23 @@ over 21 frames, offset 0. The game's state matched bsnes v115 at 30 of 31
 checkpoints, against 22 before. The remaining one diverges identically with
 everything interpreted, so it is not compiled-code timing.
 
+### A DMA that crosses the end of the field
+
+A `$420B` write's DMA runs in the first cycle of the next instruction. The
+frame driver needs those clocks apart from the instruction's own, to decide
+whether one more instruction runs before the NMI. A compiled instruction
+reports itself after its first fetch, so `cpu_aot_fetch` keeps the clocks of a
+DMA that ran there and the driver counts them with that instruction. A routine
+resumed while a DMA waits looks at its return frame with the request put
+aside: that look is the host's, not a CPU cycle, and must not start the DMA.
+
 ### Comparing clocks across tiers
 
 To check results rather than clocks, see [ORACLE.md](ORACLE.md).
 
-`SNESRECOMP_AOTBLK=lo-hi` (a trace build, `-DSNESRECOMP_ENABLE_TRACE=ON`)
-writes one line per instruction in that frame window:
+`SNESRECOMP_AOTBLK=lo-hi` (a trace build: `-DCMAKE_BUILD_TYPE=Debug
+-DSNESRECOMP_BUILD_PURPOSE=developer`; other builds log the interpreted
+instructions only) writes one line per instruction in that frame window:
 `[aotblk] f=FRAME pc=$PC24 master=CLOCK`. The clock is the one at the
 instruction's start; interpreted instructions end with ` I`. Two runs from one
 state, for example with `SNESRECOMP_LLE_BOUNCE=0` (everything interpreted)
