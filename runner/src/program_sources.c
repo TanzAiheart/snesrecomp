@@ -135,7 +135,28 @@ static int overlaps(size_t a, size_t n, size_t b, size_t m) {
     return n && m && a < b + m && b < a + n;
 }
 
-static int excluded_function(RecompReturn (*fn)(CpuState *)) {
+typedef RecompReturn (*SourceFunction)(CpuState *);
+
+static int compare_functions(const void *a, const void *b) {
+    uintptr_t x = (uintptr_t)*(const SourceFunction *)a, y = (uintptr_t)*(const SourceFunction *)b;
+    return (x > y) - (x < y);
+}
+
+/* Sorted functions of the excluded nodes. A title can have hundreds of
+ * thousands of resume labels, so filtering them must not scan every node.
+ * NULL when nothing could be allocated: callers then scan. */
+static SourceFunction *excluded_functions(unsigned *count) {
+    SourceFunction *list = malloc((s_active->node_count + 1) * sizeof(*list));
+    *count = 0;
+    if (!list) return NULL;
+    for (unsigned i = 0; i < s_active->node_count; ++i)
+        if (s_bad[i]) list[(*count)++] = s_active->nodes[i].function;
+    qsort(list, *count, sizeof(*list), compare_functions);
+    return list;
+}
+
+static int excluded_function(const SourceFunction *list, unsigned count, SourceFunction fn) {
+    if (list) return bsearch(&fn, list, count, sizeof(*list), compare_functions) != NULL;
     for (unsigned i = 0; i < s_active->node_count; ++i)
         if (s_bad[i] && s_active->nodes[i].function == fn) return 1;
     return 0;
@@ -178,14 +199,17 @@ static void select_tables(const uint8_t image_hash[32]) {
         cpu_select_program(p->dispatch, p->dispatch_count, p->guards, p->guard_count);
         cpu_select_program_resumes(p->resumes, p->resume_count);
     } else {
+        unsigned excluded_count;
+        SourceFunction *excluded = excluded_functions(&excluded_count);
         memcpy(s_dispatch, p->dispatch, p->dispatch_count * sizeof(*s_dispatch));
         for (unsigned i = 0; i < p->dispatch_count; ++i)
             for (unsigned mx = 0; mx < 4; ++mx)
-                if (s_dispatch[i].variant[mx] && excluded_function(s_dispatch[i].variant[mx]))
+                if (s_dispatch[i].variant[mx] && excluded_function(excluded, excluded_count, s_dispatch[i].variant[mx]))
                     s_dispatch[i].variant[mx] = NULL;
         unsigned count = 0;
         for (unsigned i = 0; i < p->resume_count; ++i)
-            if (!excluded_function(p->resumes[i].fn)) s_resumes[count++] = p->resumes[i];
+            if (!excluded_function(excluded, excluded_count, p->resumes[i].fn)) s_resumes[count++] = p->resumes[i];
+        free(excluded);
         cpu_select_program(s_dispatch, p->dispatch_count, p->guards, p->guard_count);
         cpu_select_program_resumes(s_resumes, count);
     }

@@ -2722,7 +2722,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
     in.brkHookEnabled = true;
     g_snes_dma_edge_hook = bridge_dma_edge;
     g_snes_hdma_edge_hook = bridge_hdma_edge;
-    const int wlog_state_sync = getenv("SNESRECOMP_WLOG_STATE") != NULL;
+    /* Read once: this function runs hundreds of times per frame. */
+    static int wlog_state_sync = -1;
+    if (wlog_state_sync < 0) wlog_state_sync = getenv("SNESRECOMP_WLOG_STATE") != NULL;
 
     sync_cpu_to_interp(cpu, &in);
     in.k  = (uint8)((entry_pc24 >> 16) & 0xFF);
