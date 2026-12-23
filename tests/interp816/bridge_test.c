@@ -410,6 +410,7 @@ bool (*g_snes_dma_edge_hook)(uint16_t adr, SnesDmaEdge *edge);
 static SnesDmaEdge g_dma_edge;
 static int g_dma_edge_ok = -1;
 void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {
+    if (addr == 0x420D && (bank & 0x7F) < 0x40) g_memsel = v & 1;
     (void)cpu; probe_access(addr); RAM[(((uint32)bank << 16) | addr) & 0xFFFFFF] = v;
     if (bank == 0 && addr == 0x0420) g_write_site_pc24 = g_interp_wlog_pc24;
     if ((bank & 0x7F) < 0x40 && addr == 0x420B && g_snes_dma_edge_hook)
@@ -2977,6 +2978,7 @@ int main(int argc, char **argv) {
           uint16_t X, Y, D, S; uint8_t z; uint8_t code[8]; int len;
           uint32_t data_at; uint8_t data[3]; int dlen;
           uint16_t S1; uint8_t e1, m1, x1;  /* what the instruction leaves */
+          uint8_t toggles_memsel;           /* it stores the other speed to $420D */
       } progs[] = {
         { "STZ abs,X", 0x008000, 0, 0, 1, 1, 1, 0, 0, 0x01FD, 0, {0x9E,0x48,0x7F, 0xCA, 0x60}, 5, 0, {0}, 0, 0x01FD, 0, 1, 1 },
         { "LDA (dp),Y crossing", 0x008000, 0, 0, 1, 1, 0, 1, 0, 0x01FD, 0, {0xB1,0x10, 0xEA, 0x60}, 4, 0x10, {0xFF,0x80}, 2, 0x01FD, 0, 1, 1 },
@@ -3002,6 +3004,9 @@ int main(int argc, char **argv) {
         { "TSB dp", 0x008000, 0, 0, 1, 1, 0, 0, 0, 0x01FD, 0, {0x04,0xAC, 0x60}, 3, 0, {0}, 0, 0x01FD, 0, 1, 1 },
         { "JSL fast ROM", 0xC08000, 1, 0, 1, 1, 0, 0, 0, 0x01FD, 0, {0x22,0x05,0x80,0xC0, 0x60, 0x6B}, 6, 0, {0}, 0, 0x01FA, 0, 1, 1 },
         { "STA long,X 16-bit to $71", 0x03B8AB, 0, 0, 0, 1, 6, 0, 0, 0x01FD, 0, {0x9F,0x2C,0x1A,0x71, 0xE8, 0x60}, 6, 0, {0}, 0, 0x01FD, 0, 0, 1 },
+        /* the store that changes the ROM speed itself runs at the old one; only what follows is at the new */
+        { "STZ $420D, fast to slow", 0xC08000, 1, 0, 1, 1, 0, 0, 0, 0x01FD, 0, {0x9C,0x0D,0x42, 0xE8, 0x6B}, 5, 0, {0}, 0, 0x01FD, 0, 1, 1, 1 },
+        { "STX $420D, slow to fast", 0xC08000, 0, 0, 1, 1, 1, 0, 0, 0x01FD, 0, {0x8E,0x0D,0x42, 0xE8, 0x6B}, 5, 0, {0}, 0, 0x01FD, 0, 1, 1, 1 },
       };
       static const uint64_t refresh_at[] = {UINT64_MAX, 10};
       printf("S33 HDMA edge inside a compiled instruction agrees with the interpreter\n");
@@ -3048,6 +3053,7 @@ int main(int argc, char **argv) {
                   } else {
                       g_c.PB = (uint8)(progs[p].pc >> 16);
                       cpu_aot_insn_begin(&g_c, progs[p].pc & 0xFFFF);
+                      if (progs[p].toggles_memsel) g_memsel = !progs[p].memsel;
                       g_c.S = progs[p].S1; g_c.emulation = progs[p].e1;
                       g_c.m_flag = progs[p].m1; g_c.x_flag = progs[p].x1; cpu_mirrors_to_p(&g_c);
                       g_c.master_cycles = end;           /* the instruction's charge */

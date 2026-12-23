@@ -382,10 +382,13 @@ static bool bridge_hdma_place(uint64_t i0, const BridgeCycle *cycles, unsigned n
  * cpu_aot_insn_begin reports it: where it is, its start clock and the CPU it
  * runs on. Set (`cpu` non-null) while it is the latest instruction: an
  * interpreted step clears it, and it supersedes the interpreter's s_last_insn.
- * Every compiled instruction pays these three stores; the beam walk that
- * places an event in it rebuilds its cycles (bridge_aot_cycles). */
+ * Every compiled instruction pays these four stores; the beam walk that
+ * places an event in it rebuilds its cycles (bridge_aot_cycles). `memsel` is
+ * the FastROM bit its cycles run at: a store to $420D has changed the live one
+ * by the time the walk runs. */
 static struct {
     uint32_t pc24;
+    uint8_t memsel;
     uint64_t start;
     const CpuState *cpu;
 } s_aot_insn;
@@ -445,6 +448,8 @@ static bool bridge_aot_cycles(uint64_t now, BridgeReplay *r, uint32_t *next_pc) 
     const CpuState *c = s_aot_insn.cpu;
     if (!c || !g_snes || now <= s_aot_insn.start) return false;
     Interp816 in;
+    const uint8_t memsel_now = g_memsel;
+    g_memsel = s_aot_insn.memsel;
     bridge_replay_once(c, s_aot_insn.pc24, c->S, r, &in);
     const uint16_t moved = (uint16_t)(in.sp - c->S);
     if (moved) {
@@ -452,6 +457,7 @@ static bool bridge_aot_cycles(uint64_t now, BridgeReplay *r, uint32_t *next_pc) 
         if (c->emulation) sp = (uint16_t)(0x100u | (sp & 0xffu));
         bridge_replay_once(c, s_aot_insn.pc24, sp, r, &in);
     }
+    g_memsel = memsel_now;  /* the next instruction's fetches use the live one */
     if (!r->n || r->n > kBridgeCycleMax) return false;
     const uint64_t i0 = s_aot_insn.start, charged = now - i0;
     if (charged != r->clock) {
@@ -2018,6 +2024,7 @@ void cpu_aot_insn_begin(const CpuState *cpu, uint32_t pc16) {
     const uint32_t pc24 = ((uint32_t)cpu->PB << 16) | (pc16 & 0xFFFF);
     /* The latest instruction now, for an event the next beam walk places. */
     s_aot_insn.pc24 = pc24;
+    s_aot_insn.memsel = g_memsel;
     s_aot_insn.start = cpu->master_cycles;
     s_aot_insn.cpu = cpu;
     if (g_interp_bridge_pc_hook)
