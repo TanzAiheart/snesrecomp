@@ -547,6 +547,9 @@ static uint64_t fp_fnv1a(const uint8_t *p, size_t n) {
 #define RTL_SAV_VERSION 20u
 /* States are build-specific. Older blobs lack required live DSP phases. */
 #define RTL_SAV_VERSION_MIN RTL_SAV_VERSION
+/* The one older layout that still loads: rtl_upgrade_v19 turns it into the
+ * current one first, so nothing after it sees two layouts. */
+#define RTL_SAV_VERSION_V19 19u
 /* Independent of sizes supplied by an untrusted snapshot or title payload. */
 #define RTL_SAV_MAX_SIZE (16u * 1024u * 1024u)
 
@@ -1485,6 +1488,50 @@ static void battery_keep_after_load(uint8 *kept) {
   free(kept);
 }
 
+/* What v20 added after the PPU ports: the MDMAEN request and its four clocks. */
+#define RTL_V20_DMA_BYTES (1u + 4u * sizeof(uint64_t))
+_Static_assert(RTL_SAV_VERSION == 20u,
+               "rtl_upgrade_v19 makes a v20 state: extend it for the new layout");
+
+/* A v19 state in the v20 layout, or NULL. A v19 machine ran a general DMA at
+ * the write that asked for it, so none is ever waiting: the added fields are
+ * zero. v20 also keeps the two vertical mosaic counters in bytes that were
+ * padding of the PPU ports; the PPU sets both again on the next picture. The
+ * caller frees the result; *size becomes its size. */
+static uint8 *rtl_upgrade_v19(const void *data, size_t *size) {
+  size_t clock_at = SIZE_MAX;
+  MemorySli count = {{&memory_sli_func}, NULL, 0, sizeof(uint32)*2, true, false};
+  count.locate = &g_snes->dmaGrantClock;
+  count.locate_size = sizeof g_snes->dmaGrantClock;
+  count.locate_offset = &clock_at;
+  RtlApuLock();
+  uint32 previous = snes_saveload_get_version();
+  bool e = g_snes->cpu->e;  /* cleared by the serializer, also when counting */
+  snes_saveload_set_version(RTL_SAV_VERSION);
+  snes_saveload(g_snes, &count.base);
+  snes_saveload_set_version(previous);
+  g_snes->cpu->e = e;
+  RtlApuUnlock();
+  if (count.error || clock_at == SIZE_MAX) return NULL;
+  const size_t at = clock_at - 1;  /* the request mask comes first */
+  if (at < sizeof(PpuRollbackResidue) || *size < at ||
+      *size > RTL_SAV_MAX_SIZE - RTL_V20_DMA_BYTES) return NULL;
+  uint8 *made = malloc(*size + RTL_V20_DMA_BYTES);
+  if (!made) return NULL;
+  memcpy(made, data, at);
+  memset(made + at, 0, RTL_V20_DMA_BYTES);
+  memcpy(made + at + RTL_V20_DMA_BYTES, (const uint8 *)data + at, *size - at);
+  uint8 *ports = made + at - sizeof(PpuRollbackResidue);
+  ports[offsetof(PpuRollbackResidue, mosaicVcounter)] = 0;
+  ports[offsetof(PpuRollbackResidue, mosaicVoffset)] = 0;
+  const uint32 version = RTL_SAV_VERSION;
+  memcpy(made + sizeof(uint32), &version, sizeof version);
+  *size += RTL_V20_DMA_BYTES;
+  return made;
+}
+
+static bool rtl_load_snapshot_payload(const void *data, size_t size, bool user_file);
+
 static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_file,
                                      bool local) {
   if (!data || size > RTL_SAV_MAX_SIZE) return false;
@@ -1497,10 +1544,24 @@ static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_fi
   if (!data || size < sizeof(uint32) * 2) return false;
   uint32 hdr[2];
   memcpy(hdr, data, sizeof hdr);
-  if (hdr[0] != RTL_SAV_MAGIC || hdr[1] < RTL_SAV_VERSION_MIN ||
-      hdr[1] > RTL_SAV_VERSION ||
+  if (hdr[0] != RTL_SAV_MAGIC ||
       (g_rtl_game_info && hdr[1] < g_rtl_game_info->minimum_state_version))
     return false;
+  if (hdr[1] == RTL_SAV_VERSION_V19 && !local) {
+    uint8 *made = rtl_upgrade_v19(data, &size);
+    bool ok = made && rtl_load_snapshot_payload(made, size, user_file);
+    if (ok) fprintf(stderr, "[saves] state from an earlier version (layout 19) loaded\n");
+    free(made);
+    return ok;
+  }
+  if (hdr[1] < RTL_SAV_VERSION_MIN || hdr[1] > RTL_SAV_VERSION) return false;
+  return rtl_load_snapshot_payload(data, size, user_file);
+}
+
+/* The unwrapped stream, in the current layout. */
+static bool rtl_load_snapshot_payload(const void *data, size_t size, bool user_file) {
+  uint32 hdr[2];
+  memcpy(hdr, data, sizeof hdr);
   /* Drop an MSU-1 trailer before anything measures the payload. */
   size_t msu1_size = 0;
   const uint8 *msu1_image = rtl_split_msu1_trailer(data, &size, &msu1_size);
@@ -1574,6 +1635,9 @@ static bool rtl_load_snapshot_memory(const void *data, size_t size, bool user_fi
 
 #define RTL_RB_RESIDUE_MAGIC 0x53524252u /* 'RBRS' */
 #define RTL_RB_RESIDUE_VERSION 11u
+/* v10 is v11 without the mosaic counters, in what was padding then. A state
+ * file may hold one (rtl_upgrade_v19); a rollback never does. */
+#define RTL_RB_RESIDUE_VERSION_V10 10u
 
 typedef struct RtlRollbackResidue {
   uint32 magic;
@@ -2009,7 +2073,8 @@ bool RtlExecutionStateValid(const void *data, size_t size) {
   /* Check the bool representation through bytes before reading that member. */
   const uint8 *raw = (const uint8 *)&r.apu_port;
   if (raw[offsetof(ApuPortSched, timeValid)] > 1 ||
-      r.magic != RTL_RB_RESIDUE_MAGIC || r.version != RTL_RB_RESIDUE_VERSION ||
+      r.magic != RTL_RB_RESIDUE_MAGIC ||
+      (r.version != RTL_RB_RESIDUE_VERSION && r.version != RTL_RB_RESIDUE_VERSION_V10) ||
       r.cpu.ram != NULL || r.cpu.m_flag > 1 || r.cpu.x_flag > 1 ||
       r.cpu.emulation > 1 || r.cpu._flag_N > 1 || r.cpu._flag_V > 1 ||
       r.cpu._flag_Z > 1 || r.cpu._flag_C > 1 || r.cpu._flag_I > 1 ||
@@ -2046,6 +2111,11 @@ bool RtlLoadExecutionState(SaveLoadInfo *sli) {
   if (size != sizeof(s_loaded_execution)) return false;
   memset(&s_loaded_execution, 0, sizeof(s_loaded_execution));
   sli->func(sli, &s_loaded_execution, size);
+  if (s_loaded_execution.version == RTL_RB_RESIDUE_VERSION_V10) {
+    s_loaded_execution.ppu_rb.mosaicVcounter = 0;
+    s_loaded_execution.ppu_rb.mosaicVoffset = 0;
+    s_loaded_execution.version = RTL_RB_RESIDUE_VERSION;
+  }
   cx4_saveload_clock(g_snes->cart->cx4, sli);
   dsp1_saveload_clock(g_snes->cart->dsp1, sli);
   return s_loaded_execution_valid =
