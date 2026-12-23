@@ -4,7 +4,8 @@
 #
 #   tools/build_rom/build_rom.sh --rom GAME.sfc [--name NAME] [--work DIR]
 #   tools/build_rom/build_rom.sh --rom BASE.sfc --patch CHANGES.bps|CHANGES.ips [--name NAME] [--work DIR]
-#              [--interpreted]   (compile nothing: the interpreter-only reference build, for tests)
+#              [--interpreted]   (a reference build that runs everything in the interpreter, for tests;
+#                                 start it with the SNESRECOMP_PROGRAM_FALLBACK setting printed at the end)
 #              [--no-build]      (stop after generating the C)
 #              [--framework DIR] (build with this snesrecomp checkout at its committed HEAD instead of the one this
 #                                 script is in: the scaffold templates, the generator and the project's framework
@@ -75,6 +76,14 @@ if [ -z "${NO_CCACHE:-}" ] && command -v ccache >/dev/null; then
     CMAKE_CC+=("-DCMAKE_C_COMPILER_LAUNCHER=cmake;-E;env;CCACHE_BASEDIR=$BASE;ccache" "-DCMAKE_CXX_COMPILER_LAUNCHER=cmake;-E;env;CCACHE_BASEDIR=$BASE;ccache")
 fi
 
+# --interpreted: the generator still compiles what the CPU vectors reach, so the reference is a trace build (optimized),
+# which can be told to leave every compiled routine out.
+RUN_ENV=
+if [ "$INTERPRETED" = 1 ]; then
+    RUN_ENV="SNESRECOMP_PROGRAM_FALLBACK=interpreter "
+    CMAKE_CC+=(-DSNESRECOMP_BUILD_PURPOSE=developer -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-O2 -DCMAKE_CXX_FLAGS_DEBUG=-O2)
+fi
+
 # Routines whose control flow depends on run-time data (return-address rewrites, computed jumps off the stack, jumps into
 # code built in RAM) cannot run compiled: find them in what was generated, keep them interpreted and regenerate, until
 # none is left compiled.
@@ -119,7 +128,7 @@ if [ "$REBUILD" = 1 ]; then
     echo "== Building =="
     cmake -S "$P" -B "$P/build" -G Ninja -DCMAKE_BUILD_TYPE=Release "${CMAKE_CC[@]}"
     cmake --build "$P/build"
-    echo; echo "Project: $P"; echo "Run:     \"$P/build/$PROJECT\" --rom \"$OUT_ROM\""
+    echo; echo "Project: $P"; echo "Run:     $RUN_ENV\"$P/build/$PROJECT\" --rom \"$OUT_ROM\""
     exit 0
 fi
 
@@ -178,4 +187,4 @@ if [ "$BUILD" = 1 ]; then
 fi
 echo
 echo "Project: $P"
-echo "Run:     \"$P/build/$PROJECT\" --rom \"$OUT_ROM\""
+echo "Run:     $RUN_ENV\"$P/build/$PROJECT\" --rom \"$OUT_ROM\""

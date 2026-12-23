@@ -38,7 +38,7 @@ Needs `git`, Python 3.11+, `clang`, `cmake`, `ninja`, the SDL3 development files
 | `--name NAME` | short name; the ROM is written to `WORK/NAME.sfc` and the project is `NameSNESRecomp`. Default: from the file name |
 | `--work DIR` | work directory, one project per directory. Default `./work-NAME` |
 | `--framework DIR` | build with this snesrecomp checkout at its committed `HEAD` (templates, generator and the project's framework copy); default the checkout the script is in. Uncommitted changes are refused |
-| `--interpreted` | compile nothing: the interpreter-only reference build, for comparisons |
+| `--interpreted` | the interpreter-only reference build, for comparisons: an optimized trace build. Run it with `SNESRECOMP_PROGRAM_FALLBACK=interpreter` (printed at the end); without that it runs the routines the CPU vectors reach compiled. Its exit report should show an S-CPU `native_percent` near 0 |
 | `--no-build` | stop after generating the C |
 | `--rebuild` | with `--work DIR` of an earlier build and `--framework DIR`: move the project to that framework commit, regenerate only if the recompiler or its inputs changed, rebuild incrementally. Same result as a fresh build at that commit; refuses (exit 3) when the scaffold templates changed |
 | `--coverage FILE` | also seed from a coverage capture of an interpreter run (`dyn_seed.py`); repeatable |
