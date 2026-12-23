@@ -164,6 +164,19 @@ pub struct FunctionDecodeGraph {
     /// whole-function value idioms (the TSC/TCS entry-stack restore) are not
     /// proven. Port of the Python graph's `mod_hook_barrier`.
     pub mod_hook_barrier: bool,
+    /// Tail jumps taken with this function's own bytes still pushed, whose
+    /// return was followed through the target (see `resolve_framed_tails`).
+    /// Set only on the copy the exit analysis reads, never by a decode.
+    pub framed_tails: HashMap<DecodeKey, FramedTail>,
+}
+
+/// Exits of a tail jump that was followed with the jumper's stack height.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FramedTail {
+    /// Widths of the returns reached with the entry stack restored.
+    pub modes: BTreeSet<(u8, u8)>,
+    /// Ordinary tail jumps reached with the entry stack restored.
+    pub tails: BTreeSet<(u32, u8, u8)>,
 }
 
 impl FunctionDecodeGraph {
@@ -2500,6 +2513,158 @@ fn direct_tail_exit_keys(graph: &FunctionDecodeGraph, di: &DecodedInsn) -> Vec<(
     Vec::new()
 }
 
+/// Follow the tail jumps this function takes while its own bytes are still on
+/// the stack.
+///
+/// `A: PHD ... JML B` / `B: ... JML A2` / `A2: ... PLD; RTS` returns to A's
+/// caller, but A2 summarized alone pulls a frame it did not push, so its RTS
+/// reads as an outer caller's and A inherits "never returns" through the tail
+/// jumps. A patched ROM is full of these: the patch jumps out of the middle of
+/// a routine and back. Here each fragment's stack heights are taken relative
+/// to the height it was entered with (the unbalanced-left summaries of Reps,
+/// Horwitz & Sagiv, POPL 1995), so only a return that restores A's entry stack
+/// counts as A's exit. The generated tail call already inherits A's return
+/// context, so such a return is a normal one at run time.
+///
+/// `fetch` returns a fragment's graph, or None when it is not completely
+/// decoded. A site is resolved only when every path from it is: otherwise the
+/// ordinary tail dependency stands. Returns the graph with `framed_tails` set,
+/// or None when there is nothing to add.
+pub fn resolve_framed_tails(
+    graph: &FunctionDecodeGraph,
+    fetch: &mut dyn FnMut((u32, u8, u8)) -> Option<FunctionDecodeGraph>,
+) -> Option<FunctionDecodeGraph> {
+    const MAX_FRAGMENTS: usize = 64;
+    let sites: Vec<_> = graph
+        .insns()
+        .iter()
+        .map(|di| (di, direct_tail_exit_keys(graph, di)))
+        .filter(|(_, targets)| !targets.is_empty())
+        .collect();
+    if sites.is_empty() || graph.mod_hook_barrier {
+        return None;
+    }
+    let (heights, _) = stack_delta_dataflow(graph);
+    let mut framed = HashMap::new();
+    for (di, targets) in sites {
+        let Some(held) = positive_heights(heights.get(&di.key)) else {
+            continue;
+        };
+        let mut pending: Vec<((u32, u8, u8), i32)> = targets
+            .iter()
+            .flat_map(|&target| held.iter().map(move |&h| (target, h)))
+            .collect();
+        let mut seen = HashSet::new();
+        let mut result = FramedTail::default();
+        let mut proven = true;
+        while let Some((target, base)) = pending.pop() {
+            if !seen.insert((target, base)) {
+                continue;
+            }
+            proven = seen.len() <= MAX_FRAGMENTS
+                && fetch(target).is_some_and(|fragment| {
+                    follow_fragment(&fragment, base, &mut result, &mut pending)
+                });
+            if !proven {
+                break;
+            }
+        }
+        if proven {
+            framed.insert(di.key.clone(), result);
+        }
+    }
+    if framed.is_empty() {
+        return None;
+    }
+    let mut resolved = graph.clone();
+    resolved.framed_tails = framed;
+    Some(resolved)
+}
+
+/// The heights of a site where every path holds bytes of its own.
+fn positive_heights(states: Option<&HashSet<Option<i32>>>) -> Option<BTreeSet<i32>> {
+    let held: BTreeSet<i32> = states?
+        .iter()
+        .map(|state| state.filter(|&h| h > 0))
+        .collect::<Option<_>>()?;
+    (!held.is_empty()).then_some(held)
+}
+
+/// One fragment entered `base` bytes above the summarized function's entry
+/// stack. False when some path cannot be followed.
+fn follow_fragment(
+    fragment: &FunctionDecodeGraph,
+    base: i32,
+    result: &mut FramedTail,
+    pending: &mut Vec<((u32, u8, u8), i32)>,
+) -> bool {
+    let (heights, returns) = stack_delta_dataflow(fragment);
+    let mut leave = |states: Option<&HashSet<Option<i32>>>, target: (u32, u8, u8)| {
+        let Some(states) = states.filter(|states| !states.is_empty()) else {
+            return false;
+        };
+        for state in states {
+            match state.map(|h| h + base) {
+                Some(0) => {
+                    result.tails.insert(target);
+                }
+                Some(total) if total > 0 => pending.push((target, total)),
+                _ => return false,
+            }
+        }
+        true
+    };
+    for di in fragment.insns() {
+        let ins = &di.insn;
+        // This PLP pulls a P the fragment did not push, so the widths it was
+        // decoded with after it are a guess.
+        if ins.mnem == "PLP"
+            && heights
+                .get(&di.key)
+                .is_none_or(|states| states.iter().any(|s| s.is_none_or(|h| h < 0)))
+        {
+            return false;
+        }
+        if is_function_return(ins) {
+            let (Some(frame), Some(states)) =
+                (return_frame_size(ins), returns.get(&(ins.addr & 0xFFFFFF)))
+            else {
+                return false;
+            };
+            for state in states {
+                match state.map(|h| h + base) {
+                    Some(0) => {
+                        result.modes.insert((ins.m_flag & 1, ins.x_flag & 1));
+                    }
+                    Some(total) if total < frame => {}
+                    _ => return false,
+                }
+            }
+            continue;
+        }
+        for target in direct_tail_exit_keys(fragment, di) {
+            if !leave(heights.get(&di.key), target) {
+                return false;
+            }
+        }
+        if ins.dispatch_entries.is_some()
+            && di.successors.is_empty()
+            && matches!(ins.mnem, "JSL" | "JMP")
+        {
+            return false;
+        }
+    }
+    for (site, target) in &fragment.boundary_exits {
+        let target = (target.pc & 0xFFFFFF, target.m & 1, target.x & 1);
+        for di in fragment.insns() {
+            if di.key.pc & 0xFFFFFF == site & 0xFFFFFF && !leave(heights.get(&di.key), target) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Prove the narrow `TSC; STA scratch ... LDA scratch; TCS` entry-stack
 /// restore idiom used by DKC2's 3D background builder.
 fn entry_stack_restore_tcs_keys(graph: &FunctionDecodeGraph) -> HashSet<DecodeKey> {
@@ -3436,6 +3601,11 @@ pub fn function_exit_mx_equation(
             local_modes.insert((ins.m_flag & 1, ins.x_flag & 1));
             continue;
         }
+        if let Some(framed) = graph.framed_tails.get(&di.key) {
+            local_modes.extend(framed.modes.iter().copied());
+            dependencies.extend(framed.tails.iter().copied());
+            continue;
+        }
         let tail_keys = direct_tail_exit_keys(graph, di);
         if !tail_keys.is_empty() {
             dependencies.extend(
@@ -3583,8 +3753,23 @@ pub fn analyze_function_exit_mx(
             );
             continue;
         }
-        let tail_keys = direct_tail_exit_keys(graph, di);
-        if !tail_keys.is_empty() {
+        let framed = graph.framed_tails.get(&di.key);
+        for &(em, ex) in framed.iter().flat_map(|framed| &framed.modes) {
+            accumulate(
+                em,
+                ex,
+                &mut exit_m,
+                &mut exit_x,
+                &mut have_any,
+                &mut m_ambig,
+                &mut x_ambig,
+            );
+        }
+        let tail_keys = match framed {
+            Some(framed) => framed.tails.iter().copied().collect(),
+            None => direct_tail_exit_keys(graph, di),
+        };
+        if framed.is_some() || !tail_keys.is_empty() {
             for (target, site_m, site_x) in tail_keys {
                 let Some((em, ex)) =
                     lookup_exit_mx(mapping, callee_exit_mx, target, site_m, site_x)
@@ -3700,8 +3885,13 @@ pub fn analyze_function_exit_mx_modes_with_sets(
             modes.insert((ins.m_flag & 1, ins.x_flag & 1));
             continue;
         }
-        let tail_keys = direct_tail_exit_keys(graph, di);
-        if !tail_keys.is_empty() {
+        let framed = graph.framed_tails.get(&di.key);
+        modes.extend(framed.iter().flat_map(|framed| &framed.modes));
+        let tail_keys = match framed {
+            Some(framed) => framed.tails.iter().copied().collect(),
+            None => direct_tail_exit_keys(graph, di),
+        };
+        if framed.is_some() || !tail_keys.is_empty() {
             for (target, site_m, site_x) in tail_keys {
                 modes.extend(lookup_exit_mx_modes(
                     mapping,

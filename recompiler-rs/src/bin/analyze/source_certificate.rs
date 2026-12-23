@@ -113,6 +113,7 @@ fn replay_direct_exit(
     (modes.len() != 1).then_some(modes)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct FinalFacts<'a> {
     pub exact: &'a HashMap<ExitDependency, (u8, u8)>,
     pub sets: &'a HashMap<ExitDependency, Vec<(u8, u8)>>,
@@ -187,55 +188,9 @@ pub(super) fn certify(
         }
         let bank = key.pc24 >> 16;
         let pc = key.pc24 & 0xFFFF;
-        let mirror = mirror_bank(mapping, bank);
-        let cfg = inputs
-            .cfg_index
-            .get(&bank)
-            .or_else(|| mirror.and_then(|m| inputs.cfg_index.get(&m)))
-            .map(|&i| &inputs.cfgs[i]);
-        let entry = inputs
-            .entries
-            .get(&key.pc24)
-            .or_else(|| mirror_pc24(mapping, key.pc24).and_then(|p| inputs.entries.get(&p)));
-        let end = entry.and_then(|e| e.end);
-        let mut siblings = inputs
-            .sibling_entries
-            .get(&bank)
-            .or_else(|| mirror.and_then(|m| inputs.sibling_entries.get(&m)))
-            .cloned()
-            .unwrap_or_default();
-        siblings.remove(&pc);
-        let env = DecodeEnv {
-            rom_mapping: mapping,
-            rom_image_size: Some(inputs.rom_image_size),
-            max_insns: Some(max_insns),
-            dispatch_helpers: Some(helpers),
-            indirect_dispatch: Some(&inputs.indirect_dispatch),
-            hle_dispatch: Some(&inputs.hle_dispatch),
-            authority_bytes: Some(&inputs.authority_bytes),
-            authority_data: Some(&inputs.authority_data),
-            longjmp_slots: Some(&inputs.longjmp_slots),
-            data_regions: Some(&inputs.data_regions),
-            callee_exit_mx: Some(exact),
-            callee_exit_mx_modes: Some(sets),
-            sibling_entry_pcs: Some(&siblings),
-            hle_entry_pcs: inputs
-                .hle_entries
-                .get(&bank)
-                .or_else(|| mirror.and_then(|m| inputs.hle_entries.get(&m))),
-            callee_inline_skip: Some(inline_args),
-            callee_stack_args: Some(&inputs.stack_args),
-            inline_dispatch_loop_pcs: cfg.map(|c| &c.inline_dispatch_loops),
-            terminal_jsr_sites: Some(&inputs.terminal_jsr_sites),
-            live_operand_sites: Some(&inputs.live_operand_sites),
-            mod_hook_sites: Some(&inputs.mod_hook_sites),
-            mod_hook_target_sites: Some(&inputs.mod_hook_target_sites),
-            brk_rti_sites: Some(&inputs.brk_rti_sites),
-            global_inline_skip: Some(inline_args),
-            stop_on_unknown_callee_exit: true,
-            reloc_regions: Some(&inputs.reloc_regions),
-            ..Default::default()
-        };
+        let end = entry_end(inputs, mapping, key.pc24);
+        let siblings = sibling_entries(inputs, mapping, key.pc24);
+        let env = node_env(inputs, mapping, max_insns, facts, key.pc24, &siblings);
         let support_mirror = mirror_pc24(mapping, key.pc24);
         let mut row = NodeReads {
             discovery_witness: parents.get(&key).copied(),
@@ -339,6 +294,8 @@ pub(super) fn certify(
                 // outside the image) can never become one, so its fact stays
                 // absent; that answer is the recorded code-target test.
                 let analyzed = program_node || target_is_code(key, inputs, rom, mapping);
+                let framed = framed_exit_graph(&graph, inputs, rom, mapping, max_insns, facts);
+                let graph = framed.unwrap_or(graph);
                 match replay_equation(&graph, effective_node).filter(|_| analyzed) {
                     Some(eq) => {
                         for &(p, m, x) in eq
