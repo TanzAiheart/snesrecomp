@@ -739,6 +739,11 @@ echo "=== header SRAM size decoding ==="
     -o "$OUT/sram_size_header_test"
 "$OUT/sram_size_header_test"
 
+echo "=== when the battery save is written ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 -I "$ROOT/runner/src" \
+    "$ROOT/tests/sram/sram_watch_test.c" -o "$OUT/sram_watch_test"
+"$OUT/sram_watch_test"
+
 echo "=== unmapped cartridge reads return open bus ==="
 "$CC" -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 \
     -ffunction-sections -fdata-sections \

@@ -110,7 +110,7 @@ bool (*battery_has_save)(const uint8_t *sram, size_t size);   /* RtlGameInfo */
 ```
 
 A save state carries the whole battery save from the moment it was made, and
-the host writes battery memory to disk at exit. So a slot loaded by accident
+the host writes battery memory to disk at exit and soon after the game saves. So a slot loaded by accident
 can put an old or empty save over the player's real ones (the `.bak` beside the
 file holds only the revision before the last write). Set this hook and a slot
 load keeps the saves the player has now.

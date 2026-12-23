@@ -118,6 +118,7 @@ static void StandardReviewPresented(void);
 #include "snes_overlay_panel.h"
 #include "snes_hud.h"
 #include "snes_osd.h"
+#include "sram_autosave.h"
 #include "snes_runahead.h"
 #include "snes_ra.h"
 #if SNESRECOMP_TRACE
@@ -8469,6 +8470,7 @@ error_reading:;
   MkDir("saves");
   if (!g_netplay_session && (!game->sram_read_allowed || game->sram_read_allowed()))
     RtlReadSram();
+  if (!g_netplay_session) SnesHostSramAutosaveStart();
 
   /* Before the pads open: a script with `pad` lines attaches the virtual one,
    * and real controllers then stay closed. */
@@ -9331,6 +9333,7 @@ error_reading:;
     }
     lua_bridge_frame_end();
     if (!prepare_frame) ApplyScriptForcePokes();
+    if (!g_netplay_session) SnesHostSramAutosaveFrame(game->sram_write_allowed);
     snes_osd_note_frame();
     ProfileEnd(kProfileGuest, profile_start);
     frameCtr++;
@@ -9641,6 +9644,7 @@ error_reading:;
     WriteConfigFile(g_active_config_file);
 
   if (game->on_shutdown) game->on_shutdown();
+  SnesHostSramAutosaveStop();
   if (!g_netplay_session && (!game->sram_write_allowed || game->sram_write_allowed()))
     RtlWriteSram();
   fprintf(stderr, "{\"snesrecomp_frame_outputs\":{\"enhanced_fields_produced\":%llu,"

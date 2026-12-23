@@ -3445,6 +3445,8 @@ static char s_save_root[RTL_SAVE_ROOT_MAX] = "saves";
 static char s_save_base[RTL_SAVE_ROOT_MAX] = "saves";
 static char s_save_context[RTL_SAVE_ROOT_MAX] = "saves";
 static char s_quick_save_root[RTL_SAVE_ROOT_MAX];
+static void (*s_sram_file_hook)(void);
+void RtlSetSramFileHook(void (*hook)(void)) { s_sram_file_hook = hook; }
 
 static bool save_path_safe(const char *path) {
   if (!path || !*path) return false;
@@ -3624,6 +3626,7 @@ void RtlReadSram(void) {
   if (!g_sram || g_sram_size <= 0)
     return;
   char path[RTL_SAVE_PATH_MAX];
+  if (s_sram_file_hook) s_sram_file_hook();
   RtlMigrateLegacySram(g_rtl_game_info->title);
   RtlSramFilePath(path, sizeof(path));
   if (!path[0]) {
@@ -3636,56 +3639,63 @@ void RtlReadSram(void) {
       fprintf(stderr, "Error reading %s\n", path);
     fclose(f);
   }
+  if (s_sram_file_hook) s_sram_file_hook();   /* memory holds the file now */
 }
 
 int RtlWriteSramImage(const char *path, const uint8 *bytes, size_t size) {
   if (!path || !*path || (!bytes && size))
     return 0;
-  size_t length = strlen(path);
-  if (length > SIZE_MAX / 2 - 5)
-    return 0;
-  char *bak = malloc((length + 5) * 2);
-  if (!bak)
-    return 0;
-  char *tmp = bak + length + 5;
-  memcpy(bak, path, length); memcpy(bak + length, ".bak", 5);
-  memcpy(tmp, path, length); memcpy(tmp + length, ".tmp", 5);
-  /* The shared backend owns unique temporary creation, durable writes and
-   * staging publication. SNES keeps its one-revision backup/rollback policy. */
-  if (!recomp_atomic_file_store(tmp, bytes, size)) {
-    fprintf(stderr, "Unable to write %s\n", tmp);
-    free(bak);
-    return 0;
-  }
-  /* Keep exactly one previous revision. A missing current file (first save
-   * in this namespace) is not an error. */
-  remove(bak);
+  /* The file already holds these bytes: keep it, and keep the backup one
+   * revision behind it. */
+  uint8 *previous = NULL;
+  size_t previous_size = 0;
   FILE *cur = fopen(path, "rb");
   if (cur) {
+    long length = -1;
+    if (fseek(cur, 0, SEEK_END) == 0) length = ftell(cur);
+    if (length >= 0 && fseek(cur, 0, SEEK_SET) == 0)
+      previous = malloc(length ? (size_t)length : 1);
+    const int read = previous && fread(previous, 1, (size_t)length, cur) == (size_t)length;
     fclose(cur);
-    if (rename(path, bak) != 0) {
-      fprintf(stderr, "Unable to rotate %s to %s\n", path, bak);
-      remove(tmp);
-      free(bak);
+    if (!read) {
+      fprintf(stderr, "Unable to back up %s\n", path);
+      free(previous);
       return 0;
     }
+    previous_size = (size_t)length;
+    if (previous_size == size && (!size || memcmp(previous, bytes, size) == 0)) {
+      free(previous);
+      return 1;
+    }
   }
-  if (rename(tmp, path) != 0) {
-    fprintf(stderr, "Unable to publish %s\n", path);
-    /* Put the previous revision back so the namespace still has a file. */
-    rename(bak, path);
-    remove(tmp);
+  /* Both files are replaced in one step each, the backup first: whenever the
+   * process dies, `path` is a complete old or a complete new save. */
+  int ok = 1;
+  if (previous) {
+    const size_t length = strlen(path);
+    char *bak = malloc(length + 5);
+    ok = bak != NULL;
+    if (ok) {
+      memcpy(bak, path, length);
+      memcpy(bak + length, ".bak", 5);
+      ok = recomp_atomic_file_store(bak, previous, previous_size);
+    }
     free(bak);
-    return 0;
+    free(previous);
+    if (!ok) fprintf(stderr, "Unable to back up %s\n", path);
   }
-  free(bak);
-  return 1;
+  if (ok && !recomp_atomic_file_store(path, bytes, size)) {
+    fprintf(stderr, "Unable to write %s\n", path);
+    ok = 0;
+  }
+  return ok;
 }
 
 int RtlTryWriteSram(void) {
   if (!g_sram || g_sram_size <= 0)
     return 1;
   char path[RTL_SAVE_PATH_MAX];
+  if (s_sram_file_hook) s_sram_file_hook();
   RtlEnsureSaveDir();
   RtlSramFilePath(path, sizeof(path));
   if (!path[0]) {

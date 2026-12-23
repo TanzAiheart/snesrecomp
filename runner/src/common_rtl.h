@@ -335,6 +335,10 @@ void RtlReadSram();
  * (the previous file is left in place). */
 int RtlWriteSram(void);
 int RtlTryWriteSram(void);
+/* Called on the caller's thread before RtlTryWriteSram/RtlWriteSram/RtlReadSram
+ * touch the save file, and again after a read. The desktop host finishes its own
+ * background write there (sram_autosave.c), so one file never has two writers. */
+void RtlSetSramFileHook(void (*hook)(void));
 /* Publish an immutable SRAM image to an explicit file using the same durable
  * temporary-file/backup protocol. The caller creates its directory and keeps
  * the bytes alive until return. Does not read guest globals or save-root state;
