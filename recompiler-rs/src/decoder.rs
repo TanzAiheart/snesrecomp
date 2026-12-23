@@ -3054,11 +3054,12 @@ fn proven_stack_restores(
     unreachable!()
 }
 
-/// One pushed 16-bit word: the values it may hold, or `None` when unknown.
-type PushedWord = Option<BTreeSet<u16>>;
-/// Words this function pushed and still holds, keyed by the local stack
-/// height just after the push (the word occupies heights h-1 and h).
-type PushedWords = BTreeMap<i32, PushedWord>;
+/// The words this function pushed and still holds whose possible values are
+/// known, keyed by the local stack height just after the push (the word
+/// occupies heights h-1 and h). A word that is not here is unknown: storing
+/// unknowns made a loop that pushes on one path and pulls on another carry
+/// dozens of them for each of its 129 heights, and take minutes to settle.
+type PushedWords = BTreeMap<i32, BTreeSet<u16>>;
 
 /// RTSes that pop a word this function pushed, with the local-goto targets
 /// (popped value + 1, in the RTS's bank).
@@ -3102,7 +3103,7 @@ fn rts_continuation_targets(
                 let Some(h) = *height else {
                     return false;
                 };
-                let Some(Some(values)) = words.get(&h).filter(|_| h >= 2) else {
+                let Some(values) = words.get(&h).filter(|_| h >= 2) else {
                     return false;
                 };
                 values.iter().all(|&value| {
@@ -3312,17 +3313,16 @@ fn stack_state_dataflow(
 ) -> StackFlow {
     fn merge_words(into: &mut PushedWords, from: &PushedWords) -> bool {
         let mut changed = false;
-        let heights: BTreeSet<i32> = into.keys().chain(from.keys()).copied().collect();
-        for h in heights {
-            let merged = match (into.get(&h), from.get(&h)) {
-                (Some(Some(a)), Some(Some(b))) => Some(a.union(b).copied().collect()),
-                _ => None,
-            };
-            if into.get(&h) != Some(&merged) {
-                into.insert(h, merged);
+        into.retain(|h, known| {
+            let Some(values) = from.get(h) else {
                 changed = true;
-            }
-        }
+                return false;
+            };
+            let before = known.len();
+            known.extend(values);
+            changed |= known.len() != before;
+            true
+        });
         changed
     }
     let mut flow = StackFlow {
@@ -3361,7 +3361,7 @@ fn stack_state_dataflow(
             .get(&key)
             .copied()
             .or_else(|| local_stack_delta(ins));
-        let pushed_value: PushedWord = match ins.mnem {
+        let pushed_value: Option<BTreeSet<u16>> = match ins.mnem {
             "PEA" => Some(BTreeSet::from([(ins.operand & 0xFFFF) as u16])),
             "PHA" if !ins.rts_push_targets.is_empty() => Some(
                 ins.rts_push_targets
@@ -3394,13 +3394,16 @@ fn stack_state_dataflow(
                 match (height, delta) {
                     (Some(h), Some(d)) => {
                         if ins.dispatch_rts_pop {
-                            popped = words.get(&h).cloned().flatten();
+                            popped = words.get(&h).cloned();
                         }
                         let nh = (h + d).clamp(-64, 64);
                         let mut w = words.clone();
                         w.retain(|&at, _| at <= nh);
                         if d == 2 {
-                            w.insert(nh, pushed_value.clone());
+                            match &pushed_value {
+                                Some(values) => w.insert(nh, values.clone()),
+                                None => w.remove(&nh),
+                            };
                         }
                         (Some(nh), w)
                     }
@@ -3408,9 +3411,7 @@ fn stack_state_dataflow(
                 }
             };
             if clobbers_stack {
-                for word in new_words.values_mut() {
-                    *word = None;
-                }
+                new_words.clear();
             }
             flow.out_heights
                 .entry(key.clone())
@@ -5715,6 +5716,27 @@ mod tests {
     }
 
     #[test]
+    fn unknown_pushed_words_are_not_carried() {
+        // A loop that pushes on one path and pulls on another reaches every
+        // height up to the clamp. Its words are all unknown: carrying them
+        // for each height made Terranigma's $85:85A6 take minutes.
+        // 8000 BEQ $8007 / PHY / PHX / INX / BRA $8000
+        // 8007 BMI $800C / PLY / BRA $8000 / 800C RTL
+        let rom = rom_at_8000(&[
+            0xF0, 0x05, 0x5A, 0xDA, 0xE8, 0x80, 0xF9, 0x30, 0x03, 0x7A, 0x80, 0xF4, 0x6B,
+        ]);
+        let graph = decode_function(&rom, 0, 0x8000, 0, 0, None, &DecodeEnv::default());
+        let flow = stack_state_dataflow(&graph, &HashMap::new());
+        let entry = &flow.in_states[graph.entry.as_ref().unwrap()];
+        assert!(entry.len() > 60);
+        assert!(flow
+            .in_states
+            .values()
+            .flat_map(|states| states.values())
+            .all(|words| words.is_empty()));
+    }
+
+    #[test]
     fn cop_operands_are_skipped() {
         // COP #$05, two parameter bytes that would decode as BRK, then a COP
         // that never comes back, followed by data.
@@ -5727,11 +5749,7 @@ mod tests {
             ..Default::default()
         };
         let graph = decode_function(&bytes, 0, 0x8000, 0, 0, None, &env);
-        let pcs: Vec<u32> = graph
-            .insns()
-            .iter()
-            .map(|d| d.insn.addr & 0xFFFF)
-            .collect();
+        let pcs: Vec<u32> = graph.insns().iter().map(|d| d.insn.addr & 0xFFFF).collect();
         assert_eq!(pcs, vec![0x8000, 0x8004]);
     }
 

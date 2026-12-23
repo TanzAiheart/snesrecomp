@@ -1740,9 +1740,11 @@ mod_hook 9110 A
 
     #[test]
     fn cop_operands_parse() {
-        let cfg =
-            parse_bank_cfg("bank = 80\ncop_operands CB 4\ncop_operands 1F end\n", "test.cfg")
-                .unwrap();
+        let cfg = parse_bank_cfg(
+            "bank = 80\ncop_operands CB 4\ncop_operands 1F end\n",
+            "test.cfg",
+        )
+        .unwrap();
         assert_eq!(cfg.cop_operands.get(&0xCB), Some(&Some(4)));
         assert_eq!(cfg.cop_operands.get(&0x1F), Some(&None));
         for bad in ["CB", "CB x", "100 1", "CB 256", "CB 1\ncop_operands CB 1"] {

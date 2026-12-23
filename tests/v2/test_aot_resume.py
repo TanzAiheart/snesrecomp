@@ -629,7 +629,7 @@ static int s_aot_resume_n;
     source += _c_function(bridge, 'aot_resume_switch_stack')
     source += r'''
 static void put(uint32_t pc, uint16_t s, uint16_t e) {
-  s_aot_resume[s_aot_resume_n++] = (AotResumeRec){ pc, s, e, 3, NULL };
+  s_aot_resume[s_aot_resume_n++] = (AotResumeRec){ pc, s, e, 3, 0, NULL };
 }
 int main(void) {
   /* The scheduler, with a frame pending on its own stack, switches down to
@@ -691,7 +691,7 @@ def test_resume_walk_records_innermost_dispatch_abi_frame(tmp_path):
 typedef int RecompReturn;
 typedef struct CpuState CpuState;
 typedef struct AotResumeRec {
-  uint32_t pc; uint16_t s, entry_s; uint8_t hrv;
+  uint32_t pc; uint16_t s, entry_s; uint8_t hrv, wait_len;
   RecompReturn (*fn)(CpuState *);
 } AotResumeRec;
 static RecompReturn (*cpu_entry_frame_fn(int slot))(CpuState *) {

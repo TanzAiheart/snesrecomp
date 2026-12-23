@@ -3729,18 +3729,17 @@ def _longjmp_restore_keys(graph: 'FunctionDecodeGraph') -> Set[DecodeKey]:
     return out
 
 
-def _merge_pushed_words(into: Dict[int, Optional[frozenset]],
-                        from_: Dict[int, Optional[frozenset]]) -> bool:
+def _merge_pushed_words(into: Dict[int, frozenset],
+                        from_: Dict[int, frozenset]) -> bool:
+    """Only words with known values are stored; one that either side does not
+    know is unknown."""
     changed = False
-    for h in set(into) | set(from_):
-        a = into.get(h)
-        b = from_.get(h)
-        if h in into and h in from_ and a is not None and b is not None:
-            merged = a | b
-        else:
-            merged = None
-        if h not in into or into[h] != merged:
-            into[h] = merged
+    for h in list(into):
+        if h not in from_:
+            del into[h]
+            changed = True
+        elif not from_[h] <= into[h]:
+            into[h] = into[h] | from_[h]
             changed = True
     return changed
 
@@ -3763,11 +3762,12 @@ def _stack_state_dataflow(graph: 'FunctionDecodeGraph',
 
     Returns (out_heights, returns, in_states): heights after each non-return
     instruction, heights reaching each architectural return (by pc24), and
-    height -> {height_after_push: values-or-None} reaching each key.
+    height -> {height_after_push: known values} reaching each key (a word
+    that is not listed is unknown).
     Peer: stack_state_dataflow in decoder.rs."""
     out_heights: Dict[DecodeKey, Set[Optional[int]]] = defaultdict(set)
     returns: Dict[int, Set[Optional[int]]] = defaultdict(set)
-    in_states: Dict[DecodeKey, Dict[Optional[int], Dict[int, Optional[frozenset]]]] = {}
+    in_states: Dict[DecodeKey, Dict[Optional[int], Dict[int, frozenset]]] = {}
     if graph.entry is None:
         return {}, {}, {}
     restoring_tcs = _entry_stack_restore_tcs_keys(graph)
@@ -3827,12 +3827,15 @@ def _stack_state_dataflow(graph: 'FunctionDecodeGraph',
                 nh = clamp(height + delta)
                 new_words = {at: v for at, v in words.items() if at <= nh}
                 if delta == 2:
-                    new_words[nh] = pushed_value
+                    if pushed_value is None:
+                        new_words.pop(nh, None)
+                    else:
+                        new_words[nh] = pushed_value
                 new_height = nh
             else:
                 new_height, new_words = None, {}
             if clobbers_stack:
-                new_words = {at: None for at in new_words}
+                new_words = {}
             out_heights[key].add(new_height)
             nxt.append((new_height, new_words, popped))
         for succ in di.successors:
