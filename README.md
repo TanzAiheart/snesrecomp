@@ -60,6 +60,7 @@ doing anything. **Opt-in** means the port or the player turns it on.
 | An on-screen table of where each frame's time goes (`FrameTimePanel`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
 | Slowdown removal: the game finishes its frame instead of dropping it | Opt-in | [Native Pace](docs/NATIVE_PACE.md) |
 | RetroArch `.slangp` shader presets | Opt-in | [Slang shaders](docs/SLANG_SHADERS.md) |
+| Picture filters on Android (CRT, LCD, sharp pixels) | Opt-in | [Android filters](docs/ANDROID_SHADERS.md) |
 | Blurred borders instead of black bars (`BlurBorders`) | Opt-in | [`blur_borders.h`](runner/src/desktop/blur_borders.h) |
 | Colour-blind filters | Opt-in | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
 

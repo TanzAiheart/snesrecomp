@@ -340,6 +340,15 @@ if(SNESRECOMP_SDL_GLES2_ONLY)
     set(SNESRECOMP_SDL_BACKEND "SDL2" CACHE STRING
         "Desktop SDL backend (SDL3 or SDL2)" FORCE)
 endif()
+# GLSL picture presets on Android, through an OpenGL ES 3 context made only once
+# a preset is chosen (docs/ANDROID_SHADERS.md). Elsewhere, ON builds the phone's
+# presenters in place of desktop OpenGL, to test them on a PC: that needs
+# SNESRECOMP_GLES3_INCLUDE_DIR (GLES3/gl3.h) and SNESRECOMP_GLES3_LIBRARY.
+if(ANDROID)
+    option(SNESRECOMP_GLES3_SHADERS "Run GLSL presets on OpenGL ES 3" ON)
+else()
+    option(SNESRECOMP_GLES3_SHADERS "Test build: the Android presenters on a PC" OFF)
+endif()
 set(SNESRECOMP_SDL_BACKEND "SDL3" CACHE STRING
     "Desktop SDL backend (SDL3 or SDL2)")
 set_property(CACHE SNESRECOMP_SDL_BACKEND PROPERTY STRINGS SDL3 SDL2)
@@ -365,6 +374,10 @@ set(SNESRECOMP_SDL3_FETCH_SHA256
     CACHE STRING "sha256 of the SDL3 release tarball")
 
 function(snesrecomp_target_sdl target)
+    set(_snesrecomp_phone_presenters 0)
+    if(SNESRECOMP_GLES3_SHADERS AND NOT ANDROID)
+        set(_snesrecomp_phone_presenters 1)
+    endif()
     set(_snesrecomp_sdl_runtime_target "")
     if(_SNESRECOMP_SDL_BACKEND STREQUAL "SDL3")
         find_package(SDL3 CONFIG QUIET)
@@ -407,7 +420,7 @@ function(snesrecomp_target_sdl target)
         target_link_libraries(${target} PRIVATE SDL3::SDL3)
         target_compile_definitions(${target} PRIVATE
             SNESRECOMP_SDL3=1
-            SNESRECOMP_SDL_GLES2_ONLY=0
+            SNESRECOMP_SDL_GLES2_ONLY=${_snesrecomp_phone_presenters}
             LNG_SDL3=1
             SDL_MAIN_HANDLED)
         if(WIN32 AND TARGET SDL3::SDL3-shared)
@@ -424,7 +437,7 @@ function(snesrecomp_target_sdl target)
         endif()
         target_compile_definitions(${target} PRIVATE
             SNESRECOMP_SDL3=0
-            SNESRECOMP_SDL_GLES2_ONLY=$<BOOL:${SNESRECOMP_SDL_GLES2_ONLY}>
+            SNESRECOMP_SDL_GLES2_ONLY=$<BOOL:$<OR:$<BOOL:${SNESRECOMP_SDL_GLES2_ONLY}>,${_snesrecomp_phone_presenters}>>
             SDL_MAIN_HANDLED)
         if(TARGET SDL2::SDL2)
             target_link_libraries(${target} PRIVATE SDL2::SDL2)
@@ -1135,6 +1148,19 @@ function(snesrecomp_target_glsl_shader target)
     endif()
 endfunction()
 
+function(snesrecomp_target_gles3_shaders target)
+    snesrecomp_target_glsl_shader(${target})
+    target_sources(${target} PRIVATE
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/gles_present.c)
+    target_compile_definitions(${target} PRIVATE SNESRECOMP_GLES3_SHADERS=1)
+    if(ANDROID)
+        target_link_libraries(${target} PRIVATE GLESv3)
+    else()
+        target_include_directories(${target} PRIVATE ${SNESRECOMP_GLES3_INCLUDE_DIR})
+        target_link_libraries(${target} PRIVATE ${SNESRECOMP_GLES3_LIBRARY})
+    endif()
+endfunction()
+
 # RetroArch slang presets (.slangp) through librashader, loaded at run time
 # (docs/SLANG_SHADERS.md). OFF: a .slangp choice reports that this build has
 # no support and the plain picture is drawn. ON: needs only librashader's MIT
@@ -1453,6 +1479,13 @@ function(snesrecomp_target_desktop_host target)
         target_sources(${target} PRIVATE
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
+        if(SNESRECOMP_GLES3_SHADERS)
+            snesrecomp_target_gles3_shaders(${target})
+        endif()
+    elseif(SNESRECOMP_GLES3_SHADERS)
+        target_sources(${target} PRIVATE
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
+        snesrecomp_target_gles3_shaders(${target})
     elseif(NOT SNESRECOMP_SDL_GLES2_ONLY)
         snesrecomp_target_opengl(${target})
     endif()

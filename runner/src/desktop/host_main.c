@@ -245,6 +245,9 @@ void OpenGLRenderer_Create(struct RendererFuncs *funcs);
 #include "opengl.h"   /* snesrecomp_opengl_set_vsync */
 #include "slang_shader.h"
 #endif
+#if SNESRECOMP_GLES3_SHADERS
+#include "gles_present.h"
+#endif
 
 /* ── Symbols the framework leaves to the host ─────────────────────────────── */
 
@@ -3518,6 +3521,9 @@ static uint32 OverlayNavInputs(void) {
  * keyboard player never saw it, and the headless self-test injects pad words
  * below the event layer, so it never saw it either. Returns true when the
  * event was one of ours. */
+#if SNESRECOMP_GLES3_SHADERS
+static void GlesContextLost(void);
+#endif
 static bool HandleDeviceEvent(const SDL_Event *event) {
   if (g_window) {
     g_mouse_buttons = keybinds_mouse_event(g_mouse_buttons, SDL_GetWindowID(g_window), event);
@@ -3525,6 +3531,11 @@ static bool HandleDeviceEvent(const SDL_Event *event) {
   }
   GamepadInfo *gi;
   switch (event->type) {
+#if SNESRECOMP_GLES3_SHADERS
+  case SDL_RENDER_DEVICE_RESET:
+    GlesContextLost();
+    return false;
+#endif
   case SDL_CONTROLLERDEVICEADDED:
     OpenOneGamepad(event->cdevice.which);
     return true;
@@ -5333,7 +5344,12 @@ static int g_shader_count;
 static void ShaderAdd(const char *file) {
   size_t n = strlen(file), ext = 6;
   if (g_shader_count >= kMaxShaderChoices || n < 6 || n > 60) return;
-  if (n >= 7 && (!strcmp(file + n - 7, ".slangp") || !strcmp(file + n - 7, ".SLANGP"))) ext = 7;
+  if (n >= 7 && (!strcmp(file + n - 7, ".slangp") || !strcmp(file + n - 7, ".SLANGP"))) {
+#if SNESRECOMP_GLES3_SHADERS
+    return;   /* librashader needs the desktop presenter */
+#endif
+    ext = 7;
+  }
   else if (strcmp(file + n - 6, ".glslp") != 0 && strcmp(file + n - 6, ".GLSLP") != 0) return;
   /* The same preset found beside the exe and in the working folder. */
   for (int j = 1; j < g_shader_count; j++)
@@ -5431,8 +5447,14 @@ static int SetShaderGet(void *ud) {
  * own frames then show it. Under a split preview only the live side changes
  * (opengl.c hands the outgoing chain to the baseline). 1 when the running
  * presenter applies it, 0 when only OpenGL could (chosen at start-up). */
+#if SNESRECOMP_GLES3_SHADERS
+static bool GlesApplyShader(void);
+#endif
 static int PresenterApplyShader(const char *path) {
   g_config.shader = path && path[0] ? path : NULL;
+#if SNESRECOMP_GLES3_SHADERS
+  return GlesApplyShader() ? 1 : 0;
+#endif
   if (g_config.output_method == kOutputMethod_OpenGL) {
     if (g_renderer_funcs.Reconfigure) g_renderer_funcs.Reconfigure();
     return 1;
@@ -5446,9 +5468,13 @@ static void SetShaderSet(void *ud, int v) {
   g_config_dirty = true;
   /* The presenter is chosen at start-up; only OpenGL runs shaders. */
   if (!PresenterApplyShader(v ? g_shader_paths[v] : NULL))
+#if SNESRECOMP_GLES3_SHADERS
+    snes_osd_push("This filter does not run on this device", 4000);
+#else
     snes_osd_push(!g_config.renderer[0] || !strcmp(g_config.renderer, "auto")
                       ? "Shader: restart the game to apply"
                       : "Shaders need the OpenGL renderer", 4000);
+#endif
 }
 
 /* Presenter setters for titles (docs/TITLE_UI_HOOKS.md, "Presenter
@@ -5583,7 +5609,11 @@ static void RegisterHostSettings(void) {
     memset(&it, 0, sizeof(it));
     it.kind = kSnesSetting_Choice; it.label = "SHADER";
     it.get = SetShaderGet; it.set = SetShaderSet; it.choices = g_shader_labels; it.count = g_shader_count;
+#if SNESRECOMP_GLES3_SHADERS
+    it.help = "A PICTURE FILTER: CRT, LCD OR SHARP PIXELS. USES A LITTLE MORE BATTERY.";
+#else
     it.help = "A PICTURE FILTER: CRT, LCD, SHARP PIXELS OR SMOOTH UPSCALERS. NEEDS OPENGL OUTPUT.";
+#endif
     it.previewable = 1;
     snes_settings_menu_add(&it);
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
@@ -5937,6 +5967,9 @@ void snesrecomp_desktop_audio_diagnostics(int enabled,
     context.audio_driver = audio_live ? SDL_GetCurrentAudioDriver() : NULL;
     context.requested_renderer = g_config.renderer[0] ? g_config.renderer : "auto";
     context.renderer = video_live && g_renderer ? snesrecomp_sdl_renderer_name(g_renderer) :
+#if SNESRECOMP_GLES3_SHADERS
+        video_live && SnesGlesPresent_Active() ? "OpenGL ES 3" :
+#endif
         video_live && g_config.output_method == kOutputMethod_OpenGL ? "OpenGL" : "unavailable";
 #if SNESRECOMP_SDL3
     context.device = audio_live && g_audio_device ? SDL_GetAudioDeviceName(g_audio_device) : "not open";
@@ -5951,8 +5984,10 @@ void snesrecomp_desktop_audio_diagnostics(int enabled,
 
 static bool SdlRenderer_Init(SDL_Window *window) {
   (void)window;
+#if !SNESRECOMP_GLES3_SHADERS
   if (g_config.shader)
     fprintf(stderr, "Warning: Shaders are supported only with the OpenGL backend\n");
+#endif
 
   /* SDL3 dropped the renderer flags argument (software vs accelerated is
    * chosen by driver name, vsync is set separately) and removed
@@ -6007,6 +6042,8 @@ static void SdlRenderer_Destroy(void) {
   g_blur_sdl_texture = NULL;
   SDL_DestroyTexture(g_texture);
   SDL_DestroyRenderer(g_renderer);
+  g_texture = NULL;
+  g_renderer = NULL;
 }
 
 static void SdlRenderer_GetOutputSize(int *width, int *height) {
@@ -6016,21 +6053,9 @@ static void SdlRenderer_GetOutputSize(int *width, int *height) {
   }
 }
 
-static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pitch) {
-  /* SDL_QueryTexture is gone in SDL3; the shim reads w/h either way. */
-  int texture_width = 0, texture_height = 0;
-  snesrecomp_sdl_get_texture_size(g_texture, &texture_width, &texture_height);
-  if (texture_width != width || texture_height != height) {
-    SDL_DestroyTexture(g_texture);
-    g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
-                                  SDL_TEXTUREACCESS_STREAMING, width, height);
-    if (!g_texture)
-      Die("SDL texture allocation failed");
-    snesrecomp_sdl_set_texture_linear(g_texture, g_config.linear_filtering);
-  }
-  snesrecomp_sdl_set_texture_opaque(g_texture);
-  int output_width = 0, output_height = 0;
-  SdlRenderer_GetOutputSize(&output_width, &output_height);
+/* Where a width x height frame goes in the output; kept for the draw and for
+ * the pointer mapping. */
+static void ComputePresentRect(int width, int height, int output_width, int output_height) {
   SnesDisplayViewport viewport;
   const int logical_width = width / g_present_horizontal_scale / g_present_supersample;
   const int logical_height = height / g_present_supersample;
@@ -6052,6 +6077,24 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
       viewport.x, viewport.y, viewport.width, viewport.height};
   g_sdl_renderer_rect.w = width;
   g_sdl_renderer_rect.h = height;
+}
+
+static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pitch) {
+  /* SDL_QueryTexture is gone in SDL3; the shim reads w/h either way. */
+  int texture_width = 0, texture_height = 0;
+  snesrecomp_sdl_get_texture_size(g_texture, &texture_width, &texture_height);
+  if (texture_width != width || texture_height != height) {
+    SDL_DestroyTexture(g_texture);
+    g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
+                                  SDL_TEXTUREACCESS_STREAMING, width, height);
+    if (!g_texture)
+      Die("SDL texture allocation failed");
+    snesrecomp_sdl_set_texture_linear(g_texture, g_config.linear_filtering);
+  }
+  snesrecomp_sdl_set_texture_opaque(g_texture);
+  int output_width = 0, output_height = 0;
+  SdlRenderer_GetOutputSize(&output_width, &output_height);
+  ComputePresentRect(width, height, output_width, output_height);
   HostProfileToken lock_start=ProfileStart();
   if (!snesrecomp_sdl_lock_texture(g_texture, &g_sdl_renderer_rect,
                                    (void **)pixels, pitch)) {
@@ -6068,7 +6111,7 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
 static bool SdlBlurWanted(void) {
   if (!g_config.blur_borders || !g_sdl_locked_pixels) return false;
   int ow = 0, oh = 0;
-  SdlRenderer_GetOutputSize(&ow, &oh);
+  g_renderer_funcs.GetOutputSize(&ow, &oh);
   return g_sdl_present_rect.w < ow || g_sdl_present_rect.h < oh;
 }
 
@@ -6291,6 +6334,9 @@ static int PresenterSwapInterval(void) {
   if (g_config.output_method == kOutputMethod_OpenGL)
     return snesrecomp_opengl_swap_interval();
 #endif
+#if SNESRECOMP_GLES3_SHADERS
+  if (SnesGlesPresent_Active()) return SnesGlesPresent_SwapInterval();
+#endif
   return g_renderer ? snesrecomp_sdl_get_render_vsync(g_renderer) : -2;
 }
 
@@ -6335,6 +6381,9 @@ static void HostObserve(SnesHostObservationKind kind,unsigned phase,
     width=w;height=h;window_flags=flags;
   }
   o.width=width;o.height=height;
+#if SNESRECOMP_GLES3_SHADERS
+  if (SnesGlesPresent_Active()) { o.backend="OpenGL ES 3"; o.shader_loaded=SnesGlesPresent_ShaderLoaded(); }
+#endif
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
   SnesHdGpuStats stats={0};
   if (g_config.output_method==kOutputMethod_OpenGL) {
@@ -6356,6 +6405,117 @@ static const struct RendererFuncs kSdlRendererFuncs = {
   &SdlRenderer_EndDraw,
   &SdlRenderer_Reconfigure,
 };
+
+#if SNESRECOMP_GLES3_SHADERS
+/* ── OpenGL ES 3 presenter (gles_present.h) ──
+ * In place of SDL_Renderer from the moment a preset is chosen. Choosing NONE
+ * afterwards keeps it, drawing the plain picture; the next start is SDL's
+ * again. The picture rectangle and the blurred borders are the SDL
+ * presenter's own, so taps and layouts do not move. */
+static uint32_t *g_gles_pixels;
+static size_t g_gles_capacity;
+static const uint32_t *g_gles_overlay;
+static int g_gles_overlay_w, g_gles_overlay_h;
+
+static void GlesRenderer_Destroy(void) {
+  SnesGlesPresent_Close();
+  free(g_gles_pixels);
+  g_gles_pixels = NULL;
+  g_gles_capacity = 0;
+}
+
+static void GlesRenderer_GetOutputSize(int *width, int *height) {
+  *width = *height = 0;
+  snesrecomp_sdl_get_drawable_size(g_window, width, height);
+}
+
+static void GlesRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pitch) {
+  const size_t need = (size_t)width * (size_t)height;
+  if (need > g_gles_capacity) {
+    free(g_gles_pixels);
+    g_gles_pixels = calloc(need, 4);
+    if (!g_gles_pixels) Die("Frame allocation failed");
+    g_gles_capacity = need;
+  }
+  int output_width, output_height;
+  GlesRenderer_GetOutputSize(&output_width, &output_height);
+  ComputePresentRect(width, height, output_width, output_height);
+  *pixels = g_sdl_locked_pixels = (uint8 *)g_gles_pixels;
+  *pitch = g_sdl_locked_pitch = width * 4;
+}
+
+static void GlesRenderer_EndDraw(void) {
+  static uint32 blur[kBlurSdlW * kBlurSdlH];
+  const bool blurred = !g_present_unseen && SdlBlurWanted() && SdlBlurPrepare(blur);
+  g_sdl_locked_pixels = NULL;
+  const uint32_t *overlay = g_gles_overlay;
+  g_gles_overlay = NULL;                          /* one EndDraw only */
+  if (g_present_unseen) return;
+  HostProfileToken phase = ProfileStart();
+  SnesGlesPresent_Draw(&(SnesGlesFrame){
+      .pixels = g_gles_pixels, .w = g_sdl_renderer_rect.w, .h = g_sdl_renderer_rect.h,
+      .out_w = g_sdl_presented_viewport.drawable_w, .out_h = g_sdl_presented_viewport.drawable_h,
+      .x = g_sdl_present_rect.x, .y = g_sdl_present_rect.y,
+      .view_w = g_sdl_present_rect.w, .view_h = g_sdl_present_rect.h,
+      .linear = g_config.linear_filtering,
+      .blur = blurred ? blur : NULL, .blur_w = kBlurSdlW, .blur_h = kBlurSdlH,
+      .overlay = overlay, .overlay_w = g_gles_overlay_w, .overlay_h = g_gles_overlay_h});
+  ProfileEnd(SNES_HOST_BLIT, phase);
+  phase = ProfileStart();
+  if (FrameDelayWanted()) NoteSwapStarted();
+  SnesGlesPresent_Swap();
+  ProfileEnd(SNES_HOST_SWAP, phase);
+}
+
+static void GlesRenderer_Reconfigure(void) {
+  SnesGlesPresent_SetSwapInterval(VSyncInterval());
+}
+
+static void GlesRenderer_SetOverlay(const uint32_t *argb, int w, int h) {
+  g_gles_overlay = argb;
+  g_gles_overlay_w = w;
+  g_gles_overlay_h = h;
+}
+
+static const struct RendererFuncs kGlesRendererFuncs = {
+  NULL,   /* GlesApplyShader takes the window over from SDL_Renderer */
+  &GlesRenderer_Destroy,
+  &GlesRenderer_GetOutputSize,
+  &GlesRenderer_BeginDraw,
+  &GlesRenderer_EndDraw,
+  &GlesRenderer_Reconfigure,
+  &GlesRenderer_SetOverlay,
+};
+
+/* Make the running presenter match g_config.shader. False when the preset
+ * cannot run here; the picture is then the plain one. */
+static bool GlesApplyShader(void) {
+  if (SnesGlesPresent_Active()) return SnesGlesPresent_SetShader(g_config.shader);
+  if (!g_config.shader || !g_config.shader[0]) return true;
+  if (!g_window || !g_renderer || g_config.output_method == kOutputMethod_SDLSoftware ||
+      !SnesGlesPresent_Open(g_window, g_config.shader))
+    return false;
+  SdlRenderer_Destroy();          /* its context, not the window */
+  g_renderer_funcs = kGlesRendererFuncs;
+  GlesRenderer_Reconfigure();     /* also makes our context current again */
+  host_report_breadcrumb("renderer: OpenGL ES 3 for shader '%s'", g_config.shader);
+  return true;
+}
+
+/* Back from the background without a GL context: start over, and with the SDL
+ * presenter if the preset no longer builds. */
+static void GlesContextLost(void) {
+  if (!SnesGlesPresent_Active()) return;
+  SnesGlesPresent_ContextLost();
+  if (SnesGlesPresent_Open(g_window, g_config.shader)) {
+    GlesRenderer_Reconfigure();
+    return;
+  }
+  GlesRenderer_Destroy();
+  g_renderer_funcs = kSdlRendererFuncs;
+  if (!SdlRenderer_Init(g_window)) Die("The picture could not be restored");
+}
+#endif
 
 void MkDir(const char *s) {
 #if defined(_WIN32)
@@ -8428,7 +8588,13 @@ error_reading:;
     return 1;
     }
   }
+#if SNESRECOMP_GLES3_SHADERS
+  if (!capture_mode && game->shader_supported) GlesApplyShader();
+#endif
   host_report_breadcrumb("renderer initialized: %s",
+#if SNESRECOMP_GLES3_SHADERS
+      SnesGlesPresent_Active() ? "opengl es 3" :
+#endif
       g_config.output_method == kOutputMethod_OpenGL ? "opengl" :
       g_config.output_method == kOutputMethod_SDLSoftware ? "sdl-software" : "sdl");
 
