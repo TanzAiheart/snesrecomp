@@ -27,6 +27,16 @@ int main(void) {
   assert(asked == 2);
   sram_watch_kept(&w);
 
+  memory[5] = 1;                                   /* failed: asked again soon, without a new change */
+  while (!sram_watch_look(&w, memory)) {}
+  for (int again = 0; again < 2; ++again) {
+    sram_watch_failed(&w);
+    for (int i = 1; i < kSramWatchRetry; ++i) assert(!sram_watch_look(&w, memory));
+    assert(sram_watch_look(&w, memory));
+  }
+  sram_watch_kept(&w);
+  for (int i = 0; i < 500; ++i) assert(!sram_watch_look(&w, memory));
+
   asked = 0;                                       /* working memory: every limit */
   for (int i = 0; i < 3 * kSramWatchLimit; ++i) {
     memory[3] = (uint8_t)(i + 1);

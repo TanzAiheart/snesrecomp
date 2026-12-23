@@ -1015,6 +1015,20 @@ else
     echo "  (skipped: no SDL headers)"
 fi
 
+echo "=== battery save: a failed write is tried again ==="
+if [ -n "$KB_SDL_LIBS" ]; then
+    "$CC" -std=c11 -Wall -Wextra -O1 -DSDL_MAIN_HANDLED $KB_SDL_DEF $KB_SDL_CFLAGS \
+        -I "$ROOT/runner/src" -I "$ROOT/runner/src/desktop" \
+        -I "$ROOT/external/shared-cores/recomp-persistence-core/include" \
+        "$ROOT/tests/sram/sram_autosave_test.c" \
+        "$ROOT/runner/src/desktop/sram_autosave.c" \
+        "$ROOT/external/shared-cores/recomp-persistence-core/src/atomic_file.c" \
+        $KB_SDL_LIBS -o "$OUT/sram_autosave_test"
+    ( cd "$OUT" && ./sram_autosave_test )
+else
+    echo "  (skipped: no SDL headers)"
+fi
+
 echo "=== config.ini round trip (launcher-editable settings) ==="
 # Needs SDL headers for the keycode names config.c resolves [KeyMap] through
 # (no window, no device). Skipped rather than failed where they are absent.

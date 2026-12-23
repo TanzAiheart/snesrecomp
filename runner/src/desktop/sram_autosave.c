@@ -30,6 +30,7 @@ static uint8_t *s_image;
 static size_t s_image_size;
 static char s_image_path[RTL_SAVE_PATH_MAX];
 static SaveAtomic s_done;
+static bool s_failing;   /* the last write failed */
 
 static int SaveThread(void *unused) {
   (void)unused;
@@ -41,7 +42,13 @@ static int SaveThread(void *unused) {
 static void SaveFinished(int ok) {
   free(s_image);
   s_image = NULL;
-  if (!ok) snes_osd_push("The save could not be written to disk", 6000);
+  if (ok) sram_watch_kept(&s_watch);
+  else sram_watch_failed(&s_watch);
+  /* Said once, not at every retry, and again when it is on the disk. */
+  if (!ok != s_failing)
+    snes_osd_push(ok ? "The save is on the disk now"
+                     : "The save could not be written to disk, trying again", 6000);
+  s_failing = !ok;
 }
 
 static void JoinSave(void) {
@@ -72,17 +79,16 @@ void SnesHostSramAutosaveStart(void) {
   RtlSetSramFileHook(OtherSramAccess);
 }
 
-static bool StartSave(void) {
+static void StartSave(void) {
   s_image_size = s_watch.size;
   s_image = malloc(s_image_size);
-  if (!s_image) return false;
+  if (!s_image) { sram_watch_failed(&s_watch); return; }
   memcpy(s_image, s_watch.seen, s_image_size);
   memcpy(s_image_path, s_path, sizeof(s_image_path));
   RtlEnsureSaveDir();
   SaveSet(&s_done, 0);
   s_thread = SDL_CreateThread(SaveThread, "battery-save", NULL);
   if (!s_thread) SaveFinished(SaveThread(NULL));   /* no worker: write here */
-  return true;
 }
 
 void SnesHostSramAutosaveFrame(int (*allowed)(void)) {
@@ -103,7 +109,7 @@ void SnesHostSramAutosaveFrame(int (*allowed)(void)) {
   if (s_thread) return;   /* a very slow disk: look again when it is done */
   if (!sram_watch_look(&s_watch, g_sram)) return;
   if (!s_path[0] || (allowed && !allowed())) return;
-  if (StartSave()) sram_watch_kept(&s_watch);
+  StartSave();
 }
 
 void SnesHostSramAutosaveStop(void) {
@@ -111,5 +117,5 @@ void SnesHostSramAutosaveStop(void) {
   RtlSetSramFileHook(NULL);
   JoinSave();
   sram_watch_free(&s_watch);
-  s_started = false;
+  s_started = s_failing = false;
 }

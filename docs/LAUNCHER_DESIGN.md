@@ -151,7 +151,8 @@ every 30 seconds or so. Titles need no code for this.
 - `sram_write_allowed` is asked before each write. Netplay keeps its own rules.
 - Loading a save state or rewinding writes nothing by itself: the older save
   inside the state reaches the disk only when the game saves again, or at exit.
-- A failed write shows a message and is tried again with the next save, and at exit.
+- A failed write (file locked, disk full) shows a message and is tried again
+  about every five seconds until it works, and at exit.
 
 The rules are in `runner/src/desktop/sram_watch.h`, the file handling in
 `sram_autosave.c` beside it.
