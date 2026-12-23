@@ -1303,6 +1303,16 @@ void WatchdogCheck(void) {
    * the very first NMI only fires after I_RESET returns and frame 1
    * starts. */
   if (snes_frame_counter == 0) return;
+  if (elapsed > 5.0 && interp_bridge_master_deadline_armed()) {
+    /* A run with a master-clock deadline cannot loop forever, so this frame is
+     * slow, not stuck: a starved emulator or phone, or a host that slept in the
+     * middle of it (clock() is wall time on Windows). Abandoning it would leave
+     * the bridge and the guest's stack half unwound, which crashes. */
+    g_watchdog_enabled = 0;
+    fprintf(stderr, "[watchdog] frame %d took over %.1fs; it is bounded, so it goes on\n",
+            snes_frame_counter, elapsed);
+    return;
+  }
   if (elapsed > 5.0) {
     fprintf(stderr,
       "\n=== WATCHDOG: Frame %d exceeded %.1fs ===\n"
