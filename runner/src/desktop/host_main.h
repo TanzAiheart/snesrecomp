@@ -146,6 +146,7 @@ typedef struct SnesDesktopHostGame {
   int frame_width, frame_height;
   /* Use the runner's widened PPU field instead of a game-owned compositor. */
   int native_widescreen;
+  int widescreen_off_by_default; /* with native_widescreen: until config.ini or the menu asks */
   int display_aspect_supported; /* expose the three SNES pixel-aspect choices */
   int shader_supported;        /* expose GLSL presets (OpenGL; OpenGL ES 3 on Android) */
   int blur_borders_supported;  /* BLURRED BORDERS row (OpenGL presenter) */

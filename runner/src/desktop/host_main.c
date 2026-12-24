@@ -7897,7 +7897,7 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
   /* Before after_config, so a port that wants to inspect the parsed rewind
    * settings sees the same opt-in the writer will honour. */
   if (game->native_widescreen && !ConfigHasWidescreen())
-    g_config.widescreen = true;
+    g_config.widescreen = !game->widescreen_off_by_default;
   if (game->rewind_settings) ConfigEnableRewindKeys();
   char app_save_root[RTL_SAVE_PATH_MAX]="saves";
   if(game->save_root)snprintf(app_save_root,sizeof(app_save_root),"%s",game->save_root);
@@ -10640,8 +10640,8 @@ static const char *DefaultConfigIni(void) {
     const char *anchor = strstr(src, "NoSpriteLimits = 1\n");
     if (anchor) {
       size_t split = (size_t)(anchor - src) + strlen("NoSpriteLimits = 1\n");
-      snprintf(ws_buf, sizeof(ws_buf), "%.*sWidescreen = 1\n%s",
-               (int)split, src, src + split);
+      snprintf(ws_buf, sizeof(ws_buf), "%.*sWidescreen = %d\n%s",
+               (int)split, src, !g_game->widescreen_off_by_default, src + split);
       src = ws_buf;
     }
   }

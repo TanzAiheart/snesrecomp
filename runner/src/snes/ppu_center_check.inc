@@ -91,6 +91,7 @@ static bool CenterMoves(const Ppu *ppu, int layer, int y) {
   if (layer == 4)
     return ppu->wsHudOamHeight && (ppu->wsHudOamSlots || ppu->wsHudOamSlots2);
   if (layer > 4) return false;
+  if (ppu->wsNativeEdgeLayers & (1u << layer)) return true;
   if (layer == 2 && y < (ppu->wsHudSplitHeight & 0x7f)) return true;
   for (int slot = 0; slot < kPpuWsAnchorBands; slot++)
     if (y >= ppu->wsAnchorY0[slot][layer] && y < ppu->wsAnchorY1[slot][layer] &&

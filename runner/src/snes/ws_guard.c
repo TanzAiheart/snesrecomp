@@ -44,8 +44,9 @@ static void Forget(WsGuard *g) {
 WsGuard *WsGuardCreate(const WsGuardConfig *config) {
   WsGuard *g = (WsGuard *)calloc(1, sizeof(*g));
   if (!g) return NULL;
-  g->config = config ? *config : (WsGuardConfig){23, 46, 2, false};
+  g->config = config ? *config : (WsGuardConfig){23, 46, 2, false, 0};
   if (g->config.start_frames < 1) g->config.start_frames = 1;
+  if (g->config.edge < 0 || g->config.edge > 64) g->config.edge = 0;
   if (g->config.keep_percent < g->config.start_percent)
     g->config.keep_percent = g->config.start_percent;
   atomic_init(&g->remembered, 0);
@@ -159,7 +160,9 @@ bool WsGuardCheck(WsGuard *g, const Ppu *ppu, int layer, uint32_t world_x,
   const int shift = PPU_bigTiles(ppu, layer) ? 4 : 3, size = 1 << shift;
   /* Only cells wholly on screen: a cell the picture cuts may be one the game
    * has not drawn yet, or no longer keeps. */
-  const uint32_t x0 = (world_x + size - 1) >> shift, x1 = (world_x + 256) >> shift;
+  const uint32_t edge = (uint32_t)g->config.edge;
+  const uint32_t x0 = (world_x + edge + size - 1) >> shift;
+  const uint32_t x1 = (world_x + 256 - edge) >> shift;
   const uint32_t y0 = (world_y + size - 1) >> shift, y1 = (world_y + 224) >> shift;
   const uint32_t map_x = (ppu->hScroll[layer] - world_x) >> shift;
   const uint32_t map_y = (ppu->vScroll[layer] - world_y) >> shift;

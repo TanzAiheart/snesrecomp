@@ -411,6 +411,9 @@ changes or a filled cell comes on or goes off screen. Use large cells on a large
   middle of the picture. `PpuSetWidescreenWindowOpen` (window 1),
   `PpuSetWidescreenWindow2Open` (window 2) and `PpuSetWidescreenLayerViewportInset`
   (tiles; works without a line enhancer) take them away while a side is open.
+  The hidden columns then usually hold old tiles: draw them from the title's map
+  too (`WsShadowSetNativeEdge`), and keep the guard away from them
+  (`WsGuardConfig.edge`), or it remembers them as the game's own drawing.
 - A game that streams a bigger map through mode 7's 1024 pixels has loaded what its
   own picture needs. Far rows of a wider one reach past it and show the other side of
   the tilemap. `PpuSetWidescreenMode7Source` asks the title for those tiles; it is

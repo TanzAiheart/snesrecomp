@@ -37,6 +37,7 @@ typedef struct WsShadowLayer {
   WsShadowWorldProvider provider;
   void *providerContext;
   bool providerNativeOverrides;
+  int nativeEdge;
   WsShadowVramMarginFilter vramMarginFilter;
   void *vramMarginContext;
   uint16_t mapBaseWord;
@@ -328,6 +329,7 @@ void WsShadowReset(void) {
     layer->provider = NULL;
     layer->providerContext = NULL;
     layer->providerNativeOverrides = false;
+  layer->nativeEdge = 0;
     layer->haveLastOrigin = false;
     layer->haveRetainMapBase = false;
     layer->havePrevLive = false;
@@ -373,6 +375,7 @@ void WsShadowSetWorld(int layerIndex, uint32_t worldX, uint32_t worldY) {
   layer->provider = NULL;
   layer->providerContext = NULL;
   layer->providerNativeOverrides = false;
+  layer->nativeEdge = 0;
   if (layer->haveWorldAnchor && worldX != layer->worldX)
     layer->dir = ((int32_t)(worldX - layer->worldX) > 0) ? 1 : -1;
   layer->haveWorldAnchor = true;
@@ -390,6 +393,13 @@ void WsShadowSetWorldProvider(int layerIndex, WsShadowWorldProvider provider,
   s_layers[layerIndex].providerNativeOverrides = provider && nativeOverrides;
 }
 
+void WsShadowSetNativeEdge(Ppu *ppu, int layerIndex, int pixels) {
+  if (layerIndex < 0 || layerIndex >= kLayers) return;
+  s_layers[layerIndex].nativeEdge = pixels < 0 ? 0 : pixels > 64 ? 64 : pixels;
+  if (pixels > 0) ppu->wsNativeEdgeLayers |= (uint8_t)(1u << layerIndex);
+  else ppu->wsNativeEdgeLayers &= (uint8_t)~(1u << layerIndex);
+}
+
 void WsShadowUseVram(int layerIndex) {
   if (layerIndex < 0 || layerIndex >= kLayers) return;
   WsShadowLayer *layer = &s_layers[layerIndex];
@@ -399,6 +409,7 @@ void WsShadowUseVram(int layerIndex) {
   layer->provider = NULL;
   layer->providerContext = NULL;
   layer->providerNativeOverrides = false;
+  layer->nativeEdge = 0;
   layer->vramMarginFilter = NULL;
   layer->vramMarginContext = NULL;
 }
@@ -1679,12 +1690,14 @@ static uint16_t WsShadowTileImpl(int layerIndex, int screenX,
    * an exact one-tile seam before margin rendering begins.
    */
   const int tile_pixels = 1 << (layer->tileShift ? layer->tileShift : 3);
-  const bool native = screenX < 256 && screenX + tile_pixels > 0;
+  const int edge = layer->provider ? layer->nativeEdge : 0;
+  const bool native = edge ? screenX < 256 - edge && screenX + tile_pixels > edge
+                           : screenX < 256 && screenX + tile_pixels > 0;
   if (layer->vramMarginFilter)
     return native ? realTile : layer->vramMarginFilter(
         layer->vramMarginContext, mapWordAdr, realTile);
   if (!layer->active ||
-      (screenX >= 0 && screenX + tile_pixels <= 256 &&
+      (native && screenX >= 0 && screenX + tile_pixels <= 256 &&
        !layer->providerNativeOverrides))
     return realTile;
 

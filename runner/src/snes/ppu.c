@@ -419,6 +419,7 @@ static inline void PpuResetLayerPolicies(Ppu *ppu) {
   ppu->wsWindowScaleWindows = 0;
   ppu->wsWindowOpenLayers = 0;
   ppu->wsWindow2OpenLayers = 0;
+  ppu->wsNativeEdgeLayers = 0;
   ppu->wsMode7Source = NULL;
   ppu->wsMode7Context = NULL;
   ppu->wsViewAnchor = 0;

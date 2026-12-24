@@ -38,7 +38,8 @@ The Controls tab writes the `overlay` preferences: `visible` (absent = automatic
 
 A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
 true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
-`g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it.
+`g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
+`widescreen_off_by_default` too, or a new `config.ini` starts wide.
 
 Set `RtlGameInfo.battery_has_save` if loading a save state must not replace the
 in-game saves.

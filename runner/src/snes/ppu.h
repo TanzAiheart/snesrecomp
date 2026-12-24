@@ -315,6 +315,7 @@ struct Ppu {
   uint8_t wsWindowScaleLayers, wsWindowScaleWindows;
   uint8_t wsWindowOpenLayers;  // window 1 clips nothing on these layers
   uint8_t wsWindow2OpenLayers; // the same for window 2
+  uint8_t wsNativeEdgeLayers;  // WsShadowSetNativeEdge is on (set by it)
   PpuMode7TileSource *wsMode7Source; // PpuSetWidescreenMode7Source
   void *wsMode7Context;
   // Strict decode of ambiguous left-margin OAM positions. A NULL hint pointer
