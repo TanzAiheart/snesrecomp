@@ -24,3 +24,6 @@ A white square flashes when the game asks, a green one when the sound should be
 heard, so a video of the screen can be checked against its own sound track.
 The panel keeps to effects a button caused, so a landing does not replace its
 jump. Every effect is also written to the run log as `[sound] ...`.
+
+When the output changes (headphones on or off) the menu waits 1.5 s and has the
+host reopen its stream: one opened during the switch stays on the slow path.

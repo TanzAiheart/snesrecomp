@@ -2,6 +2,7 @@ package io.snesrecomp.menu;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.graphics.Canvas;
@@ -100,7 +101,7 @@ public class GameMenu extends View {
 
     // SnesAndroidCommand (runner/src/desktop/android_host.h)
     static final int SAVE_STATE = 0, LOAD_STATE = 1, RESET = 2, SPEED = 3, VOLUME = 4, SHOW_FPS = 5,
-            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8;
+            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9;
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
@@ -164,6 +165,43 @@ public class GameMenu extends View {
         engine.post(SCREEN, SHAPE_VALUES[shape()], null);
         if (shader() != 0) applyShader(shader());
         applyTiming();
+    }
+
+    // ---- sound output ----
+
+    /** Android needs a moment to move the sound; until then a new stream is slow. */
+    private static final int OUTPUT_SETTLES_MS = 1500;
+    private String output;
+    private final Runnable outputChanged = this::outputChanged;
+
+    private void outputChanged() {
+        String now = engine.output();
+        if (now.equals(output)) return;
+        output = now;
+        engine.post(AUDIO_OUTPUT, 0, now);
+    }
+
+    private final AudioDeviceCallback outputs = new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { settle(); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { settle(); }
+        private void settle() {
+            removeCallbacks(outputChanged);
+            postDelayed(outputChanged, OUTPUT_SETTLES_MS);
+        }
+    };
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        output = engine.output();
+        getContext().getSystemService(AudioManager.class).registerAudioDeviceCallback(outputs, null);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        getContext().getSystemService(AudioManager.class).unregisterAudioDeviceCallback(outputs);
+        removeCallbacks(outputChanged);
+        super.onDetachedFromWindow();
     }
 
     public void opened() { applyTiming(); armed = null; dragging = false; invalidate(); }

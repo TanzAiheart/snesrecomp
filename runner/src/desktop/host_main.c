@@ -10430,6 +10430,42 @@ static void HandleVolumeAdjustment(int volume_adjustment) {
 }
 
 #if SNES_HOST_ANDROID_REQUESTS
+/* The sound moved to another output (headphones on or off). SDL rebuilds its
+ * stream the moment the old output goes, while Android is still switching,
+ * and is then left on the long path: about 280 ms instead of 40 on a phone's
+ * speaker. A stream opened once the switch is over gets the short one. */
+static bool ReopenAudioDevice(const char *output) {
+#if SNESRECOMP_SDL3
+  if (!g_audio_stream) return true;   /* sound is off */
+  SDL_AudioSpec spec;
+  if (!SDL_GetAudioStreamFormat(g_audio_stream, &spec, NULL)) return false;
+  const bool paused = SDL_AudioStreamDevicePaused(g_audio_stream);
+  /* First the old one: SDL shares one Android stream among all of its own. */
+  SDL_DestroyAudioStream(g_audio_stream);
+  g_audio_device = 0;
+  for (int tries = 0; tries < 3; tries++) {
+    g_audio_stream = SDL_OpenAudioDeviceStream(
+        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, AudioStreamCallback, NULL);
+    if (g_audio_stream) break;
+    SDL_Delay(100);
+  }
+  if (!g_audio_stream) {
+    host_report_breadcrumb("audio device reopen for %s FAILED: %s", output, SDL_GetError());
+    return false;
+  }
+  g_audio_device = SDL_GetAudioStreamDevice(g_audio_stream);
+  ResetAudioTimeline();
+  if (!paused) SDL_ResumeAudioStreamDevice(g_audio_stream);
+  host_report_breadcrumb("audio device reopened for %s", output);
+#endif
+  SoundTimingSetOutput(output);
+  if (SoundTimingEnabled()) {
+    SoundTimingProbe(false);
+    SoundTimingProbe(true);
+  }
+  return true;
+}
+
 /* The app's own menu keeps these choices, so none is written to config.ini. */
 static bool RunAndroidRequest(const SnesAndroidRequest *r) {
   char path[RTL_SAVE_PATH_MAX];
@@ -10462,6 +10498,8 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
     SoundTimingSetOutput(r->text);
     SoundTimingSetEnabled(r->value != 0);
     return true;
+  case kSnesAndroid_AudioOutput:
+    return ReopenAudioDevice(r->text);
   case kSnesAndroid_Screen:
     g_config.ignore_aspect_ratio = r->value < 0;
     /* A port with native_widescreen reads this in its prepare_frame. */
