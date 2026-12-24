@@ -82,8 +82,13 @@ static uint64_t s_hdma_trigger;
 static uint64_t s_hdma_start;
 static uint32_t s_hdma_cc;
 static bool s_hdma_known;
+/* The refresh point after the request, as the host reads it from the hook: the
+ * beam's position and clock must agree there, however long the walk was. */
+static uint64_t s_hdma_refresh;
+static uint64_t refresh_of(uint64_t line) { return line + 538u - (line & 7u); }
 static bool hdma_hook(uint64_t trigger, uint64_t *start, uint32_t *preempted) {
   s_hdma_trigger = trigger;
+  s_hdma_refresh = snes_next_refresh(&s, trigger);
   if (!s_hdma_known) return false;
   *start = trigger + s_hdma_start;
   *preempted = s_hdma_cc;
@@ -123,6 +128,10 @@ static void hdma_cases(void) {
   g_snes_hdma_edge_hook = hdma_hook;
   s_hdma_known = false;
   assert(hdma_run(10, 1000, 200) == fixed && s_hdma_trigger == s_line + 1104u);
+  for (unsigned h = 0; h < 1104u; h += 92u) {
+    assert(hdma_run(10, h, 1110u - h) == fixed && s_hdma_trigger == s_line + 1104u);
+    assert(s_hdma_refresh == refresh_of(s_line + 1364u));
+  }
   s_hdma_known = true;
   for (uint64_t after = 0; after < 16; after += 2) {
     for (uint32_t cc = 6; cc <= 12; cc += 2) {
@@ -147,6 +156,7 @@ static void hdma_cases(void) {
     assert(hdma_run(261, h, 1364u - h + 11u) == 0);  /* not yet at the request */
     const uint64_t request = line0 + 12u + (line0 & 7u);
     assert(hdma_run(261, h, (uint32_t)(request - s_line) - h) == 8 + 18 && s_hdma_trigger == request);
+    assert(s_hdma_refresh == refresh_of(line0));
     s_hdma_known = true; s_hdma_start = 6; s_hdma_cc = 8;
     assert(hdma_run(261, h, (uint32_t)(request - s_line) - h + 40u) ==
            snes_dma_halt_clocks(request + 6u, 8, 8, NULL, NULL));

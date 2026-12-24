@@ -72,5 +72,18 @@ int main(void) {
   assert(at((const uint8_t[]){0x5C, 0, 0, 0x80}, 4, 0) == 8);                /* JML long: 3rd operand byte */
   g_cpu.emulation = 0;
   puts("last cycle: M/X widths, straddles, RMW, pushes, jumps PASS");
+
+  /* Two-cycle instructions: 8-bit immediates by their own width flag, a branch not taken, the implied ones. */
+#define TWO(...) (at((const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}), 0), \
+                  snes_instruction_has_two_cycles(0x7E1000))
+  g_cpu.m_flag = 1; g_cpu.x_flag = 0; g_cpu._flag_Z = 1;
+  assert(TWO(0xA9, 0));  assert(!TWO(0xA2, 0, 0));     /* LDA #.b, LDX #.w */
+  g_cpu.m_flag = 0; g_cpu.x_flag = 1;
+  assert(!TWO(0xA9, 0, 0)); assert(TWO(0xA2, 0));      /* LDA #.w, LDX #.b */
+  assert(!TWO(0xF0, 4)); assert(TWO(0xD0, 4));         /* BEQ taken, BNE not */
+  assert(TWO(0x18)); assert(TWO(0xEA));                /* CLC, NOP */
+  assert(!TWO(0x64, 0xE2)); assert(!TWO(0x9C, 0, 0x42)); assert(!TWO(0xC2, 0x20)); assert(!TWO(0xEB));
+  assert(!TWO(0x4C, 0, 0)); assert(!TWO(0x5C, 0, 0, 0)); assert(!TWO(0x48));
+  puts("two-cycle instructions PASS");
   return 0;
 }

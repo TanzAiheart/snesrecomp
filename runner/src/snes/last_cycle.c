@@ -191,3 +191,12 @@ bool snes_idle_cycle_reads_for_interrupt(uint32_t pc24) {
   }
   return false;
 }
+
+bool snes_instruction_has_two_cycles(uint32_t pc24) {
+  if (snes_idle_cycle_reads_for_interrupt(pc24)) return true;
+  const uint8_t opc = peek(pc24 >> 16, pc24 & 0xFFFF);
+  const Op op = decode(opc);
+  if (op.mode == BR) return !branch_taken(opc);
+  if (op.mode != IMM || opc == 0x4C || opc == 0x5C) return false;
+  return op.width == WM ? g_cpu.m_flag : op.width == WX ? g_cpu.x_flag : true;
+}

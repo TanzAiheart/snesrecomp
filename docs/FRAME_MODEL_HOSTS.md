@@ -125,7 +125,7 @@ has its own switch (`=0` turns it off, `=1` on regardless of the timeline):
 | `SNESRECOMP_RESET_CLOCK` | driver | The CPU starts at master clock 186, the beam at 0 |
 | `SNESRECOMP_HVBJOY_EXACT` | snes.c | `$4212` bits 7 and 0 at the read's own clock, as bit 6 (`SNESRECOMP_HBLANK_EXACT`); the automatic read from the first clock 128 mod 256 at least 3 after line 225 begins, for 4352 clocks |
 | `SNESRECOMP_REFRESH_AT_BEAM` | runtime | DRAM refresh: 40 clocks at H = 538 - (line start & 7) of every line, per point the CPU crosses, also in front of an APU port access |
-| `SNESRECOMP_BEAM_EXACT` | driver | The interrupt sequence (8 cycles, 60 clocks); the field's NMI after the first instruction with a cycle from V=225 H=6 (`snes/last_cycle.h`); an NMI enabled inside vblank fires after the next instruction; slices end at each refresh point; the beam follows the CPU after each slice |
+| `SNESRECOMP_BEAM_EXACT` | driver | The interrupt sequence (8 cycles, 60 clocks); the field's NMI after the first instruction with a cycle from V=225 H=6 (`snes/last_cycle.h`), where a DMA counts as running after the first cycle of the instruction that follows the `$420B` write, and the cycle right after it does not look at the line; an NMI enabled inside vblank fires after the next instruction; slices end at each refresh point; the beam follows the CPU after each slice |
 
 No host needs to walk the beam ahead of the CPU or move it after a field for
 these. A host adds its own work through `SnesBeamFrameHooks` (field start,

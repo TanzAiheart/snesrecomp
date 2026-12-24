@@ -287,11 +287,40 @@ void snes_beam_frame_driver_deadlines(uint64_t *deadline, uint64_t *hard) {
 /* The instructions a slice starts: the last one decides the field's NMI. */
 static void (*s_prev_pc_hook)(uint32_t pc24, int m_flag, int x_flag);
 static uint64_t s_last_dma; /* g_snes_dma_charged as the last instruction started */
+static uint64_t s_last_start; /* the CPU clock then */
 uint32_t snes_beam_frame_driver_last_pc(void) { return s_last_pc; }
 static void record_pc(uint32_t pc24, int m_flag, int x_flag) {
   if (s_prev_pc_hook) s_prev_pc_hook(pc24, m_flag, x_flag);
   s_last_pc = pc24;
   s_last_dma = g_snes_dma_charged;
+  s_last_start = g_cpu.master_cycles;
+}
+
+/* The clock the last instruction's last bus cycle started at, as the
+ * interrupt rules see it.
+ *
+ * A DMA started by a $420B write runs after the first cycle of the next
+ * instruction. The rest of that instruction follows the DMA, so an interrupt
+ * that rose during it is taken after that instruction, unless its last cycle
+ * is the one right after the DMA (a two-cycle instruction): the CPU does not
+ * look at its interrupt lines there (bsnes status.irqLock, Mesen
+ * _state.IrqLock) and one more instruction runs. Compiled code reports an
+ * instruction after its fetch, so after such a DMA, and the interpreter
+ * before it: the DMA is recognized by its own clocks, not by what was charged
+ * since the report.
+ *
+ * Any other DMA charged to the instruction followed its last cycle (a word
+ * store to $420B, or a host without DMA grants): its clocks are not a cycle
+ * of the instruction. */
+static uint64_t last_cycle_start(void) {
+  const unsigned last = snes_last_cycle_clocks(s_last_pc, s_resume_pc);
+  const uint64_t now = g_cpu.master_cycles;
+  if (g_snes_dma_fetch_end && g_snes_dma_fetch_end >= s_last_start && g_snes_dma_fetch_end <= now) {
+    if (snes_instruction_has_two_cycles(s_last_pc))
+      return g_snes_dma_fetch_start + cpu_region_speed(s_last_pc);
+    return now - last;
+  }
+  return now - (g_snes_dma_charged - s_last_dma) - last;
 }
 
 /* One CPU slice to `deadline`; `hard` is the first stop that is not a DRAM
@@ -370,14 +399,10 @@ static void take_nmi(uint64_t frame_end) {
 }
 
 /* After the slice that reached V=225 H=12: one instruction more when the last
- * one's last cycle started before H=6. A DMA that instruction started ($420B)
- * runs in the next instruction's first cycle on hardware: its clocks, charged
- * to the write here, are not a cycle of this instruction. */
+ * one's last cycle started before H=6 (last_cycle_start). */
 static void finish_nmi_approach(uint64_t frame_end) {
   if (!s_last_pc || g_cpu.master_cycles < frame_end + BFD_NMI_SEEN_CLOCKS) return;
-  const uint64_t dma = g_snes_dma_charged - s_last_dma;
-  const unsigned last = snes_last_cycle_clocks(s_last_pc, s_resume_pc);
-  if (g_cpu.master_cycles - dma - last >= frame_end + BFD_NMI_LINE_CLOCKS) return;
+  if (last_cycle_start() >= frame_end + BFD_NMI_LINE_CLOCKS) return;
   (void)run_slice(g_cpu.master_cycles + 1u, g_cpu.master_cycles + 1u);
 }
 
@@ -390,9 +415,7 @@ static void finish_nmi_approach(uint64_t frame_end) {
 static bool irq_seen_by_last_instruction(void) {
   if (cart_irq_pending() || !g_snes->inIrq || !g_snes->irqMatchMaster || !s_last_pc) return true;
   const uint64_t seen = g_snes->irqMatchMaster + SNES_IRQ_SEEN_DELAY;
-  const uint64_t dma = g_snes_dma_charged - s_last_dma;
-  const unsigned last = snes_last_cycle_clocks(s_last_pc, s_resume_pc);
-  return g_cpu.master_cycles - dma - last >= seen;
+  return last_cycle_start() >= seen;
 }
 
 static void finish_irq_approach(void) {
@@ -403,12 +426,13 @@ static void finish_irq_approach(void) {
      * instruction that ran before it is still the last one, and the next slice
      * runs it. Without this, no last instruction reads as "parked" and the IRQ
      * is taken one instruction early. */
-    const uint64_t before = g_cpu.master_cycles, dma = s_last_dma;
+    const uint64_t before = g_cpu.master_cycles, dma = s_last_dma, start = s_last_start;
     const uint32_t last_pc = s_last_pc;
     (void)run_slice(before + 1u, before + 1u);
     if (g_cpu.master_cycles == before && !s_last_pc) {
       s_last_pc = last_pc;
       s_last_dma = dma;
+      s_last_start = start;
     } else {
       ran++;
     }
@@ -454,6 +478,7 @@ static uint64_t clocks_to_field_end(void) {
 static void run_frame_exact(void) {
   const bool booting = s_resume_pc == 0;
   int slices = 0, late_steps = 0;
+  g_snes_dma_fetch_end = 0; /* no state carries it: a loaded one may be earlier */
   uint64_t frame_end = g_snes->beamMasterLast + clocks_to_field_end();
   if (s_hooks && s_hooks->frame_start) s_hooks->frame_start(frame_end, booting);
   if (booting) {

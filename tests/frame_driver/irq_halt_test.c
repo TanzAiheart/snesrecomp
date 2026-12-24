@@ -8,6 +8,10 @@
  *
  * - A general DMA started by the instruction's write ($420B) runs after the write cycle, which was the last
  *   cycle: the DMA clocks come after the last cycle's start, are in g_snes_dma_charged and are subtracted.
+ * - A DMA granted after the first cycle of the instruction that follows the write comes before that instruction's
+ *   later cycles: they start after it and see the line. Not so for a two-cycle instruction, whose last cycle comes
+ *   right after the DMA (bsnes irqLock): one more runs. The same clock has to come out whether the instruction is
+ *   reported before the DMA, as the interpreter does, or after it, as compiled code does.
  */
 #define main hdma_harness_main
 #include "../dma/hdma_timing_test.c"
@@ -37,6 +41,8 @@ void ppu_rasterApplyLine(Ppu *ppu, int line) { (void)ppu; (void)line; }
 void snes_refresh_charge(void) {}
 void snes_refresh_exempt(void) {}
 unsigned snes_last_cycle_clocks(uint32_t pc24, uint32_t next_pc24) { (void)pc24; (void)next_pc24; return 8; }
+static bool s_two_cycles;
+bool snes_instruction_has_two_cycles(uint32_t pc24) { (void)pc24; return s_two_cycles; }
 bool snes_idle_cycle_reads_for_interrupt(uint32_t pc24) { (void)pc24; return false; }
 uint32_t cpu_region_speed(uint32_t adr) { return (uint32_t)snes_region_speed(adr, 0); }
 uint8 interp_bridge_irq_poll_i(const CpuState *cpu) { return cpu->_flag_I; }
@@ -45,6 +51,7 @@ void interp_bridge_irq_poll_reset(void) {}
 static uint64_t s_bridge_deadline;
 static uint32_t s_pc = 0x808000;
 static int s_empty_slices;   /* unused here */
+enum { DMA_NONE, DMA_AFTER, DMA_FETCH, DMA_FETCH_LATE_REPORT };
 static int s_halt_instr = -1, s_halt_dma;   /* the instruction (by index from the first) that carries the halt */
 static int s_n;
 static uint64_t s_irq_at;    /* the clock the IRQ was taken at (0: not yet) */
@@ -55,9 +62,17 @@ int interp_bridge_run_until_quiescent(CpuState *cpu, uint32_t entry_pc24) {
   s_pc = entry_pc24;
   if (s_empty_slices > 0 && g_snes->inIrq) { s_empty_slices--; return 1; }   /* the approach slices */
   while (!s_bridge_deadline || cpu->master_cycles < s_bridge_deadline) {
-    if (g_interp_bridge_pc_hook) g_interp_bridge_pc_hook(s_pc, 1, 1);
+    const bool fetch = s_n == s_halt_instr && s_halt_dma >= DMA_FETCH;
+    if (g_interp_bridge_pc_hook && !(fetch && s_halt_dma == DMA_FETCH_LATE_REPORT)) g_interp_bridge_pc_hook(s_pc, 1, 1);
+    if (fetch) {
+      g_snes_dma_fetch_start = cpu->master_cycles;
+      cpu->master_cycles += 40;
+      g_snes_dma_charged += 40;
+      g_snes_dma_fetch_end = cpu->master_cycles;
+      if (g_interp_bridge_pc_hook && s_halt_dma == DMA_FETCH_LATE_REPORT) g_interp_bridge_pc_hook(s_pc, 1, 1);
+    }
     cpu->master_cycles += 8;
-    if (s_n++ == s_halt_instr) {
+    if (s_n++ == s_halt_instr && !fetch) {
       cpu->master_cycles += 40;
       if (s_halt_dma) g_snes_dma_charged += 40;
     }
@@ -115,6 +130,15 @@ int main(void) {
    * started at L+10: not seen; the next instruction (last cycle at L+58) takes it, ending at L+66. */
   assert(irq_clock(171, 1) == 66);
 
+  /* A DMA after the fetch of the instruction that starts at L+2 (index 170): it ends at L+50 and its last cycle
+   * starts at L+42, or at L+10 as the CPU sees it when that cycle is the one right after the DMA. */
+  for (int report = DMA_FETCH; report <= DMA_FETCH_LATE_REPORT; report++) {
+    s_two_cycles = false;
+    assert(irq_clock(170, report) == 50);
+    s_two_cycles = true;
+    assert(irq_clock(170, report) == 58);
+  }
   puts("irq halt subtraction: a $420B DMA after the last cycle is subtracted PASS");
+  puts("irq after a DMA in the next instruction's fetch: same clock however it is reported PASS");
   return 0;
 }

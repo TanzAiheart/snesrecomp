@@ -43,6 +43,7 @@ void snes_refresh_exempt(void) {}
 unsigned snes_last_cycle_clocks(uint32_t pc24, uint32_t next_pc24) { (void)pc24; (void)next_pc24; return 8; }
 /* Set by a test: the instruction just run ends in an internal cycle that an interrupt turns into an opcode read. */
 static bool s_last_is_implied;
+bool snes_instruction_has_two_cycles(uint32_t pc24) { (void)pc24; return false; }
 bool snes_idle_cycle_reads_for_interrupt(uint32_t pc24) { (void)pc24; return s_last_is_implied; }
 uint32_t cpu_region_speed(uint32_t adr) { return (uint32_t)snes_region_speed(adr, g_memsel); }
 

@@ -673,7 +673,10 @@ static void cpu_bus_write_byte(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) 
 void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {
     uint8 pending = g_cpu_dma_pending;
     cpu_bus_write_byte(cpu, bank, addr, v);
-    if (pending && g_snes && g_snes->grantDma) g_snes->grantDma(g_snes);
+    if (pending && g_snes && g_snes->grantDma) {
+        g_snes->dmaGrantAtWrite = true; /* after the store's own last cycle */
+        g_snes->grantDma(g_snes);
+    }
 }
 
 void cpu_guest_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {

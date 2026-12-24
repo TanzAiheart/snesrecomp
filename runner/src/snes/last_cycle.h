@@ -7,6 +7,10 @@
  * and left the CPU at next_pc24 (a conditional branch: taken or not). */
 unsigned snes_last_cycle_clocks(uint32_t pc24, uint32_t next_pc24);
 
+/* Does the instruction at pc24, which just ran, have only two cycles? Its last
+ * one then directly follows its opcode fetch. */
+bool snes_instruction_has_two_cycles(uint32_t pc24);
+
 /* Does the instruction at pc24 end in an internal cycle that becomes a read at the next opcode when an interrupt is
  * to be taken after it? The 2-cycle implied and accumulator opcodes do (CLC CLD CLI CLV SEC SED SEI, TAX TAY TXA TXY
  * TYA TYX TCD TCS TDC TSC TSX TXS, INC INX INY DEC DEX DEY, ASL LSR ROL ROR, NOP, XCE): that cycle then costs the

@@ -41,6 +41,7 @@ struct Snes {
   uint8_t *cpuDmaRequest;
   bool guestDmaWrite;
   void (*grantDma)(Snes *snes);
+  bool dmaGrantAtWrite;  /* set for one grant that follows a write, not a fetch */
   uint64_t dmaGrantClock, dmaStartup, dmaTail, dmaMaster;
 
   // ram data port ($2180-$2183)
@@ -335,5 +336,11 @@ extern int snes_frame_counter;
  * needs to tell an instruction's own cycles from the DMA it started (the DMA
  * runs in the next instruction's first cycle on hardware) reads the change. */
 extern uint64_t g_snes_dma_charged;
+/* The last general DMA that took the bus after an instruction's first cycle
+ * (the opcode fetch after the $420B write): the CPU clock before and after it.
+ * That instruction's later cycles follow the DMA. `end` is 0 when there is
+ * none, or when the DMA followed the last cycle of the store itself (the high
+ * byte of a word written to $420B). */
+extern uint64_t g_snes_dma_fetch_start, g_snes_dma_fetch_end;
 
 #endif
