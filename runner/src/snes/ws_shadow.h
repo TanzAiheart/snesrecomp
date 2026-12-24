@@ -53,6 +53,12 @@ typedef WsShadowSource (*WsShadowWorldProvider)(void *context, uint32_t worldTil
 void WsShadowSetWorldProvider(int layer, WsShadowWorldProvider provider,
                               void *context, bool nativeOverrides);
 
+/* The outer `pixels` columns of the native picture on both sides are answered
+ * like the margins: tiles wholly inside them, and the ones the native edge cuts.
+ * For a title that hides those columns because its streamer leaves old tiles in
+ * them, once the port has opened them (P2d). Register after SetWorld each
+ * frame; 0 = off. */
+void WsShadowSetNativeEdge(struct Ppu *ppu, int layer, int pixels);
 /* PPU scroll used to address the streaming VRAM tilemap window and to convert
  * scanline-wrapped Y back to world Y. Defaults to the SetWorld values. */
 void WsShadowSetScroll(int layer, uint32_t scrollX, uint32_t scrollY);

@@ -110,7 +110,7 @@ int main(void) {
 #define MAP_AT(tx, ty) ppu->vram[0x5000 + ((((tx) + 5) & 32) << 5) + \
                                  (((ty) + 2) & 31) * 32 + (((tx) + 5) & 31)]
   for (int on = 0; on < 2; on++) {
-    WsGuardConfig config = {23, 46, 2, on != 0};
+    WsGuardConfig config = {23, 46, 2, on != 0, 0};
     g = WsGuardCreate(&config);
     CHECK(g);
     s_bridge = false;
@@ -140,6 +140,23 @@ int main(void) {
     WsGuardGetStats(g, &st);
     CHECK(st.offscreen == (on ? 5u : 0u));
     CHECK(WsGuardProvide(g, 64, 10, &e) == kWsShadowExact && e == Map(64, 10));
+    WsGuardDestroy(g);
+  }
+
+  /* edge: old tiles in the outer columns are neither a miss nor remembered. */
+  for (int edge = 0; edge <= 16; edge += 16) {
+    WsGuardConfig config = {23, 46, 2, false, edge};
+    g = WsGuardCreate(&config);
+    CHECK(g);
+    for (uint32_t ty = 0; ty < 29; ty++)
+      for (uint32_t tx = 80; tx < 112; tx++)
+        MAP_AT(tx, ty) = tx >= 82 && tx < 110 ? Map(tx, ty) : 0x2abc;
+    WsGuardCheck(g, ppu, 0, 640, 0, 1, Source, NULL);
+    CHECK(WsGuardCheck(g, ppu, 0, 640, 0, 1, Source, NULL));
+    WsGuardGetStats(g, &st);
+    CHECK(edge ? st.misses == 0 : st.misses > 0);
+    CHECK(WsGuardProvide(g, 80, 10, &e) == kWsShadowExact);
+    CHECK(e == (edge ? Map(80, 10) : 0x2abc));
     WsGuardDestroy(g);
   }
   free(ppu);
