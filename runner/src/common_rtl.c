@@ -3212,8 +3212,16 @@ void RtlAudioSetFastForward(bool active) {
  *
  * All bridge state is guarded by the APU lock. */
 #define RTL_AUDIO_NATIVE_RATE 32040.0
-/* Startup/refill cushion: four 534-native frames (~67 ms). */
-#define RTL_AUDIO_TARGET_MS (2136.0 * 1000.0 / RTL_AUDIO_NATIVE_RATE)
+/* Startup/refill cushion, in 534-native frames: four (~67 ms), three (~50 ms)
+ * on Android, whose own output already adds more delay than a desktop's. */
+#ifndef RTL_AUDIO_TARGET_FRAMES
+#ifdef __ANDROID__
+#define RTL_AUDIO_TARGET_FRAMES 3
+#else
+#define RTL_AUDIO_TARGET_FRAMES 4
+#endif
+#endif
+#define RTL_AUDIO_TARGET_MS (RTL_AUDIO_TARGET_FRAMES * 534.0 * 1000.0 / RTL_AUDIO_NATIVE_RATE)
 /* Holds a full DSP FIFO (8192 natives, 256 ms) without an overflow drop. */
 #define RTL_AUDIO_RING_MS 320.0
 /* A stall that outlasted the bounded concealment and drained the bridge
@@ -3235,6 +3243,9 @@ static double s_audio_bridge_pace;
 static bool s_audio_bridge_primed;
 static bool s_audio_bridge_failed;
 static uint64_t s_audio_bridge_underruns;
+/* How full delivery was at each device block since boot, primed blocks only. */
+static double s_audio_fill_sum, s_audio_fill_max;
+static uint64_t s_audio_fill_blocks;
 static uint64_t s_audio_bridge_recoveries;
 static uint64_t s_audio_bridge_fast_forward_drops;
 static rab_stats s_audio_bridge_past; /* counters from bridge runs before the last reset */
@@ -3374,6 +3385,11 @@ static void rtl_audio_deliver(Dsp *dsp, int16 *out, int frames) {
     if (fill >= RTL_AUDIO_TARGET_MS) s_audio_bridge_primed = true;
     else audio_trace_on_output_priming(occupancy);
   }
+  if (s_audio_bridge_primed) {
+    s_audio_fill_sum += fill;
+    if (fill > s_audio_fill_max) s_audio_fill_max = fill;
+    ++s_audio_fill_blocks;
+  }
   recomp_audio_pull(s_audio_bridge, out, frames);
   rab_stats stats;
   recomp_audio_stats(s_audio_bridge, &stats);
@@ -3405,6 +3421,21 @@ void RtlRenderAudio(int16 *audio_buffer, int samples, int channels) {
   RtlApuUnlock();
 }
 
+int RtlAudioDeliverySummary(char *out, size_t capacity) {
+  RtlApuLock();
+  rab_stats now = {0};
+  if (s_audio_bridge) recomp_audio_stats(s_audio_bridge, &now);
+  const double mean = s_audio_fill_blocks ? s_audio_fill_sum / (double)s_audio_fill_blocks : 0;
+  const int n = snprintf(out, capacity,
+      "output_hz=%.0f target_ms=%.0f mean_ms=%.1f max_ms=%.1f underruns=%llu stretches=%llu recoveries=%llu",
+      s_render_output_rate, RTL_AUDIO_TARGET_MS, mean, s_audio_fill_max,
+      (unsigned long long)(s_audio_bridge_past.underrun_events + now.underrun_events),
+      (unsigned long long)(s_audio_bridge_past.stretch_events + now.stretch_events),
+      (unsigned long long)s_audio_bridge_recoveries);
+  RtlApuUnlock();
+  return n;
+}
+
 int RtlAudioDeliveryStatsJson(char *out, size_t capacity) {
   rab_stats stats = {0};
   double fill = 0;
@@ -3418,13 +3449,16 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity) {
   const uint64_t recoveries = s_audio_bridge_recoveries;
   const uint64_t ff_drops = s_audio_bridge_fast_forward_drops;
   const double rate = s_render_output_rate;
+  const double fill_mean = s_audio_fill_blocks ? s_audio_fill_sum / (double)s_audio_fill_blocks : 0;
+  const double fill_max = s_audio_fill_max;
   RtlApuUnlock();
   return snprintf(out, capacity,
       "{\"open\":%s,\"core\":\"recomp-audio-core\",\"profile\":\"gba\","
       "\"source_hz\":%.0f,\"output_hz\":%.0f,\"target_ms\":%.3f,\"fill_ms\":%.3f,"
       "\"correction\":%.6f,\"pushed_frames\":%llu,\"pulled_frames\":%llu,"
       "\"underrun_events\":%llu,\"overflow_drops\":%llu,\"stretch_events\":%llu,"
-      "\"stretch_frames\":%llu,\"fast_forward_drops\":%llu,\"recoveries\":%llu}",
+      "\"stretch_frames\":%llu,\"fast_forward_drops\":%llu,\"recoveries\":%llu,"
+      "\"mean_fill_ms\":%.1f,\"max_fill_ms\":%.1f}",
       open ? "true" : "false", RTL_AUDIO_NATIVE_RATE, rate, RTL_AUDIO_TARGET_MS, fill,
       stats.last_correction,
       (unsigned long long)(past.pushed_frames + stats.pushed_frames),
@@ -3433,7 +3467,7 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity) {
       (unsigned long long)(past.overflow_drops + stats.overflow_drops),
       (unsigned long long)(past.stretch_events + stats.stretch_events),
       (unsigned long long)(past.stretch_frames + stats.stretch_frames),
-      (unsigned long long)ff_drops, (unsigned long long)recoveries);
+      (unsigned long long)ff_drops, (unsigned long long)recoveries, fill_mean, fill_max);
 }
 
 /* Battery-backed SRAM + savestate slots live under RtlSaveRoot() (default

@@ -313,6 +313,8 @@ void RtlAudioResetDelivery(void);
 uint32_t RtlAudioQueuedNatives(void);
 /* recomp-audio-core delivery counters as one JSON object; returns its length. */
 int RtlAudioDeliveryStatsJson(char *out, size_t capacity);
+/* One line for the run log: how much sound was queued for the device. */
+int RtlAudioDeliverySummary(char *out, size_t capacity);
 /* Notify the shared audio runner of host fast-forward state. Guest-frame SPC
  * synchronization is automatic inside RtlRunFrame; while it is set, delivery
  * keeps only the newest PCM that fits its cushion, so turbo leaves no stale

@@ -8661,6 +8661,15 @@ error_reading:;
     want.freq = g_config.audio_freq;
     want.format = AUDIO_S16;
     want.channels = 2;
+#if SNESRECOMP_SDL3 && defined(__ANDROID__)
+    /* Android only gives its short, low-latency path to a stream at the
+     * device's own rate, 48000 Hz on practically every phone. Asked for the
+     * S-DSP's rate, SDL opens 44100 Hz, which Android resamples once more on
+     * the long path. The bridge converts straight to 48000 instead, and
+     * 10 ms blocks (SDL's default here is 20) halve SDL's own three buffers. */
+    want.freq = 48000;
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "480");
+#endif
 #if SNESRECOMP_SDL3
     /* SDL3 has no `samples`/`callback` in SDL_AudioSpec: the device is opened
      * as a stream and the callback is supplied separately. */
@@ -9852,6 +9861,11 @@ error_reading:;
   host_report_breadcrumb("video totals: simulations=%u presentations=%llu seconds=%.3f",
                          frameCtr, (unsigned long long)presentations,
                          run_end - run_start);
+  if (g_audio_device) {
+    char queued[200];
+    RtlAudioDeliverySummary(queued, sizeof queued);
+    host_report_breadcrumb("audio queue: %s", queued);
+  }
   host_report_breadcrumb("frame service: implementation=%s seconds=%.9f fps=%.3f cpu_seconds=%.9f",
       PpuSpanRendererEnabled() ? "span-ppu" : "reference", run_end - run_start,
       run_end > run_start ? frameCtr / (run_end - run_start) : 0,
