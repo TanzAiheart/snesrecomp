@@ -131,6 +131,27 @@ int main(void) {
   PpuSetWidescreenLayerWorldMirrorBand(s_ppu, 0, 1, 33, 0, 256);
   Expect("w---m-", kLines);
 
+  /* A text layer that covers the outer 8 columns, and gives them up. */
+  for (int y = 0; y < 32; y++)
+    s_ppu->vram[0x4000 + y * 32] = s_ppu->vram[0x4000 + y * 32 + 31] = 0x2001;
+  for (int row = 0; row < 8; row++) s_ppu->vram[8 + row] = 0x00ff;
+  s_ppu->bgXsc[2] = 0x40;
+  Begin(); s_ppu->bgmode = 9; s_ppu->screenEnabled[0] = 0x17; Expect("------", 0);
+  CHECK(s_pixels[3 * kWide + kExtra] == s_pixels[3 * kWide + kExtra + 7]);
+  Begin(); s_ppu->bgmode = 9; s_ppu->screenEnabled[0] = 0x17;
+  PpuSetWidescreenLayerViewportInset(s_ppu, 2, 8, 8); Expect("--m---", kLines);
+  /* What is under them, as if the text layer were off. */
+  Begin(); s_ppu->bgmode = 9; DrawInto(s_plain);
+  CHECK(!memcmp(s_plain, s_pixels, (size_t)(kLines - 1) * kWide * 4));
+
+  /* Window 2 that hides the outer 8 columns of BG1, opened. */
+  s_ppu->windowsel = 0x0c; s_ppu->window2left = 8; s_ppu->window2right = 247;
+  s_ppu->screenWindowed[0] = 1;
+  Begin(); PpuSetWidescreenWindow2Open(s_ppu, 1); Expect("m-----", kLines);
+  s_ppu->windowsel = 0; s_ppu->screenWindowed[0] = 0;
+  Begin(); DrawInto(s_plain);
+  CHECK(!memcmp(s_plain, s_pixels, (size_t)(kLines - 1) * kWide * 4));
+
   /* No side margins: nothing to check. */
   Begin(); PpuSetExtraSideSpace(s_ppu, 0, 0, 0);
   PpuCenterCheckEnable(true); DrawInto(s_pixels);

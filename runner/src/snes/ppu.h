@@ -14,6 +14,8 @@
 #include "ppu_registers.h"
 #include "ppu_brightness.h"
 
+typedef uint8_t PpuMode7TileSource(void *context, int tile_x, int tile_y,
+                                   uint8_t loaded);
 typedef struct Ppu Ppu;
 typedef void PpuWidescreenLineEnhancer(Ppu *ppu, uint y, bool sub,
                                        void *context);
@@ -312,6 +314,9 @@ struct Ppu {
   // on its first frame. Same bit layout as Expand; Scale wins.
   uint8_t wsWindowScaleLayers, wsWindowScaleWindows;
   uint8_t wsWindowOpenLayers;  // window 1 clips nothing on these layers
+  uint8_t wsWindow2OpenLayers; // the same for window 2
+  PpuMode7TileSource *wsMode7Source; // PpuSetWidescreenMode7Source
+  void *wsMode7Context;
   // Strict decode of ambiguous left-margin OAM positions. A NULL hint pointer
   // disables strict mode; a zeroed hint array enables strict mode with no slots
   // explicitly allowed.
@@ -1105,6 +1110,18 @@ void PpuSetWidescreenWindowScale(Ppu *ppu, uint8_t layer_mask,
 // the finished frame itself (e.g. scaled in both directions on a taller
 // frame). Re-apply per frame; zero disables.
 void PpuSetWidescreenWindowOpen(Ppu *ppu, uint8_t layer_mask);
+// The same for window 2: for a window that only hides the screen's outer
+// columns, which a wider picture goes on past.
+void PpuSetWidescreenWindow2Open(Ppu *ppu, uint8_t layer_mask);
+
+// The mode 7 tile at a place in the title's own map, for dots in the side
+// margins. A game that streams a larger map through the 1024-pixel tilemap has
+// loaded what its own picture needs; the margins of a far row reach past it and
+// would show the tilemap's other side. tile_x/tile_y are the dot's position in
+// 8-pixel tiles before the tilemap wraps it, `loaded` is the tilemap's answer.
+// Re-apply per frame; NULL disables.
+void PpuSetWidescreenMode7Source(Ppu *ppu, PpuMode7TileSource *source,
+                                 void *context);
 
 // Fill Mode-1 background margins by reflecting or cyclically repeating the
 // authentic rendered scanline. Rendering remains layer-, priority-, window-,
@@ -1145,6 +1162,8 @@ void PpuSetWidescreenLayerMarginGap(Ppu *ppu, uint8_t layer, uint8_t left_px,
 // while a widescreen line enhancer is active. Pixels in the native edge
 // insets remain transparent so the enhancer or lower layers can replace
 // framebuffer padding that was hidden on the original display.
+// Without a line enhancer it applies to a 2bpp layer held inside the native
+// columns while a side is open: the text layer that covers the outer columns.
 void PpuSetWidescreenLayerViewportInset(Ppu *ppu, uint8_t layer,
                                         uint8_t left_px, uint8_t right_px);
 

@@ -86,7 +86,7 @@ static void CenterInitFromEnv(void) {
 
 /* A setting on this line is there to move the layer's middle columns. */
 static bool CenterMoves(const Ppu *ppu, int layer, int y) {
-  if ((ppu->wsWindowScaleLayers | ppu->wsWindowOpenLayers) & (1u << layer))
+  if ((ppu->wsWindowScaleLayers | ppu->wsWindowOpenLayers | ppu->wsWindow2OpenLayers) & (1u << layer))
     return true;
   if (layer == 4)
     return ppu->wsHudOamHeight && (ppu->wsHudOamSlots || ppu->wsHudOamSlots2);
@@ -98,8 +98,7 @@ static bool CenterMoves(const Ppu *ppu, int layer, int y) {
       return true;
   return PpuWidescreenLayerElasticBandAt(ppu, (unsigned)layer, y) >= 0 ||
          PpuWidescreenLayerStretchBandActive(ppu, (unsigned)layer, y) ||
-         (ppu->widescreenLineEnhancer &&
-          (ppu->wsViewportInsetL[layer] | ppu->wsViewportInsetR[layer]));
+         (ppu->wsViewportInsetL[layer] | ppu->wsViewportInsetR[layer]);
 }
 
 /* The line from a copy of ppu, wide or as the console draws it; layer -1 draws
