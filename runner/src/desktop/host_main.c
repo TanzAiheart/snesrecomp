@@ -3570,6 +3570,7 @@ static bool HandleDeviceEvent(const SDL_Event *event) {
     return true;
   case SDL_CONTROLLERBUTTONDOWN:
   case SDL_CONTROLLERBUTTONUP:
+    if (event->type == SDL_CONTROLLERBUTTONDOWN) SoundTimingPress();
     gi = GetGamepadInfo(SNESRECOMP_SDL_EVENT_BUTTON_DEVICE(*event));
     if (gi) {
       int b = RemapSdlButton(SNESRECOMP_SDL_EVENT_BUTTON(*event));
@@ -10386,7 +10387,6 @@ static void HandleGamepadInput(GamepadInfo *gi, int button, bool pressed) {
     return;
   gi->modifiers ^= 1 << button;
   if (pressed) {
-    SoundTimingPress();
     const int id = button + gi->index * kGamepadBtn_Count;
     const uint16 cmd = (uint16)FindCmdForGamepadButton(id, gi->modifiers);
     const bool control = ConfigSeatForControl(cmd) >= 0;
