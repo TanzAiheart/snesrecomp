@@ -18,7 +18,7 @@
 #include "snes_overlay_draw.h"
 
 enum { kNone, kAsked, kStarted, kOut };
-#define PRESS_MAX_MS 400   /* an older press did not cause the effect */
+#define PRESS_MAX_MS 1000   /* an older press did not cause the effect */
 #define START_MAX_MS 400   /* no voice started: not an effect (an upload) */
 
 static _Atomic bool s_on;
@@ -89,7 +89,7 @@ void SoundTimingFrame(unsigned effect, uint8_t voices) {
   s_last = effect;
   if (stage == kOut) Finish(out);
   if (asked) {
-    const uint64_t press = atomic_load(&s_press);
+    const uint64_t press = atomic_exchange(&s_press, 0); /* one effect per press */
     s_ask = now;
     s_effect = effect;
     s_voices = voices;

@@ -8,7 +8,7 @@ S-DSP voices effects play on.
 
 | Line | From | To |
 |---|---|---|
-| BUTTON-GAME | the last press, at most 400 ms before | the frame asking for the effect |
+| BUTTON-GAME | the last press, at most a second before, counted for one effect only | the frame asking for the effect |
 | GAME-APP | that frame | the block with the voice's first sample is handed to SDL |
 | APP-HEARD | that block | the speaker |
 | TOTAL | the sum | |
