@@ -1,32 +1,18 @@
-# Shared SNES shader presets
+# Shaders
 
-Choose a preset in the launcher's Display settings with OpenGL output.
-The empty shader selection keeps the original output and does no filtering.
-Only one preset runs at a time. Adding presets preserves saved selections.
+The three presets shared by our ports, from the Metal Max Returns app. None is
+used until the player picks one.
 
-The catalog includes **xBRZ**, **HQ2x**, **HQ3x**, **HQ4x**, **CRT Soft**,
-**LCD Grid**, **Sharp**, and **Warm Composite**.
+| Preset | Author, license |
+|---|---|
+| Sharp Shimmerless | zadpos, public domain |
+| CRT Easymode | EasyMode, GPL |
+| CRT GDV Mini Ultra Trinitron | guest(r), with work by DariusG, GPL 2 or later |
 
-The xBRZ and HQ kernels and HQ lookup images are unmodified sources from
-libretro/glsl-shaders at `a35069864b4bf30f8c8e740d57206543fb7e745e`.
-Exact source links and hashes are in `_scaling-sources.json`. The separate
-shader programs retain their original notices: xBRZ includes GPL-3.0 and
-Hyllian's MIT notice; HQ uses LGPL-2.1-or-later. Full license texts are in
-`_licenses/`. These sources are loaded as GPU programs; no scaler library is
-compiled or linked into the host executable.
+The programs in `_passes/` are unmodified; each names its author and license.
+The GPL text is in `_licenses/`. The GDV shader is a GLSL port of the slang one,
+not an official libretro release. `_passes/` is hidden from pickers. Players can
+add their own `.glslp` presets beside these.
 
-HQ computes its edge pattern once at source resolution, scales to the named
-integer factor, then presents that result with nearest sampling at the chosen
-viewport size. xBRZ scales directly to the viewport. Edge samples clamp to the
-source edge. The game view and HUD keep their original geometry.
-
-The four original presets and the final nearest-copy pass are public domain /
-CC0-1.0; their original attribution is retained.
-
-Preset paths and `_passes/` filenames are stable so existing MMX configurations
-continue to work. `_passes/` is hidden by the launcher picker. Users can add
-their own `.glsl` and `.glslp` presets alongside the bundled ones.
-
-RetroArch slang presets (`.slangp`) run through librashader when the host is
-built with `SNESRECOMP_LIBRASHADER=ON`; none are bundled. See
-`docs/SLANG_SHADERS.md`.
+The fork this branch follows ships eight other presets. They were removed here
+on purpose: keep them out when merging it.

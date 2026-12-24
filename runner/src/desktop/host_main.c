@@ -4156,6 +4156,12 @@ static void StateMenuPadPoll(void) {
 }
 
 static int StateMenuPollOpen(uint32_t human) {
+#if !SNESRECOMP_OLD_MENUS
+  (void)human;
+  g_savestate_menu_hotkey = 0;
+  g_state_menu_pad_hotkey = false;
+  return 0;
+#endif
   if (g_game->editable_state_menu_controller) {
     const bool request = g_savestate_menu_hotkey || g_state_menu_pad_hotkey;
     g_savestate_menu_hotkey = 0;
@@ -5724,9 +5730,6 @@ static void RunRewindLoop(bool *running) {
   while (snes_rewind_is_open() && *running) {
     PumpOverlayEvents(running, &RewindKeyDown);
     SnesRa_Idle();
-#if SNES_HOST_ANDROID_REQUESTS
-    if (snesrecomp_android_leaving()) snes_rewind_close();
-#endif
     if (!*running)
       snes_rewind_close();
     OverlaySelftestPadTick(frames);
@@ -10424,19 +10427,6 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
   case kSnesAndroid_Reset:
     ConsoleReset();
     return true;
-  case kSnesAndroid_OpenRewind:
-    if (!snes_rewind_enabled()) return false;
-    g_rewind_hotkey = 1;
-    return true;
-  case kSnesAndroid_RewindHistory: {
-    /* At most 240 snapshots: a longer history spaces them further apart. */
-    const int frames = r->value * 60;
-    const int interval = IntMax(6, (frames + 239) / 240);
-    snes_rewind_set_defaults(r->value > 0, frames / interval, interval);
-    snes_rewind_shutdown();
-    snes_rewind_configure();
-    return r->value <= 0 || snes_rewind_enabled();
-  }
   case kSnesAndroid_Speed:
     /* 0 would mean unlimited; the menu only offers multiples. */
     if (r->value > 1 && !snesrecomp_desktop_set_turbo_speed(r->value)) return false;

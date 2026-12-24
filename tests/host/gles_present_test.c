@@ -57,7 +57,7 @@ static void picture(void) {
 }
 
 int main(int argc, char **argv) {
-  static const char *const presets[] = { "crt-soft", "lcd-grid", "sharp", "warm-composite", "HQ2x", "HQ3x", "HQ4x", "xBRZ" };
+  static const char *const presets[] = { "sharp-shimmerless", "crt-easymode", "crt-gdv-mini-ultra-trinitron" };
   if (argc < 3) return 2;
   picture();
   SDL_SetMainReady();
@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
   check(back && r == 10 && g == 200 && b == 30, "SDL's renderer still draws after a refusal");
   SDL_DestroySurface(back);
 
-  snprintf(path, sizeof(path), "%s/assets/shaders/crt-soft.glslp", argv[1]);
+  snprintf(path, sizeof(path), "%s/assets/shaders/crt-easymode.glslp", argv[1]);
   check(SnesGlesPresent_Open(window, path), "the preset opens on an ES 3 context");
   if (!SnesGlesPresent_Active()) return 1;
   SDL_DestroyRenderer(renderer);

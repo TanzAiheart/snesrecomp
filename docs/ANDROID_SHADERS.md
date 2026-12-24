@@ -1,5 +1,11 @@
 # Picture filters on Android
 
+> **On this branch** the eight presets named below are replaced by Sharp
+> Shimmerless, CRT Easymode and CRT GDV Mini Ultra Trinitron
+> (`runner/assets/shaders/README.md`), chosen in the app menu
+> ([APP_MENU.md](APP_MENU.md)). `tools/build_android.py` packs them. The timings
+> below are the old presets'.
+
 The GLSL presets in `runner/assets/shaders` (CRT Soft, LCD Grid, Sharp, Warm
 Composite, HQ2x/3x/4x, xBRZ) also run on Android, on OpenGL ES 3.
 

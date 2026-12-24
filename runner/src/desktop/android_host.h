@@ -11,12 +11,10 @@ int snesrecomp_android_commands(bool *running, uint8_t *paused);
 /* ── Requests from an in-app menu ─────────────────────────────────────────
  * The UI thread posts; the emulation thread runs them in order at the top of
  * its loop, also while paused, so a picture change shows behind the menu. */
-typedef enum SnesAndroidCommand {
+typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
   kSnesAndroid_SaveState,   /* value = slot */
   kSnesAndroid_LoadState,   /* value = slot */
   kSnesAndroid_Reset,       /* console reset */
-  kSnesAndroid_OpenRewind,  /* the filmstrip; opens once the game is unpaused */
-  kSnesAndroid_RewindHistory, /* value = seconds kept, 0 = off */
   kSnesAndroid_Speed,       /* value = 1 (normal) or the multiple */
   kSnesAndroid_Volume,      /* value = 0..100 */
   kSnesAndroid_ShowFps,     /* value = 0 or 1 */
@@ -34,5 +32,3 @@ int snesrecomp_android_post(int command, int value, const char *text);
 int snesrecomp_android_result(int sequence);
 bool snesrecomp_android_take(SnesAndroidRequest *out);
 void snesrecomp_android_finish(int sequence, bool ok);
-/* A pause or a return to the launcher is waiting: a modal panel must close. */
-bool snesrecomp_android_leaving(void);

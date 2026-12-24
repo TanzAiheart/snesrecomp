@@ -61,6 +61,3 @@ bool snesrecomp_android_take(SnesAndroidRequest *out) {
 void snesrecomp_android_finish(int sequence,bool ok) {
   atomic_store(&results[sequence%64],sequence*2+(ok?1:0));
 }
-bool snesrecomp_android_leaving(void) {
-  return atomic_load(&quit_request) || atomic_load(&pause_request)==1;
-}

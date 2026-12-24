@@ -521,14 +521,12 @@ set(SNESRECOMP_RUNNER_SOURCES
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_overlay_draw.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_runahead.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_savestate_menu.c
-    ${SNESRECOMP_RUNNER_ROOT}/src/snes_settings_menu.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_overlay_panel.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_hud.c
     # The facade supplies offline stubs unless this target enables netplay.
     # Shared menus must link even without snesrecomp_enable_recomp_net().
     ${SNESRECOMP_RUNNER_ROOT}/src/netplay/snes_netplay.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_osd.c
-    ${SNESRECOMP_RUNNER_ROOT}/src/snes_rewind.c
     ${SNESRECOMP_RUNNER_ROOT}/src/cpu_state.c
     ${SNESRECOMP_RUNNER_ROOT}/src/program_module.c
     ${SNESRECOMP_RUNNER_ROOT}/src/program_sources.c
@@ -588,6 +586,20 @@ set(SNESRECOMP_RUNNER_SOURCES
     ${SNESRECOMP_RUNNER_ROOT}/src/snes/tier2_capture.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes/interp_bridge.c
 )
+
+# The canvas settings menu, the save-state browser and rewind are left out:
+# our ports use the app menu in android/ (docs/APP_MENU.md). The fork's files
+# stay in the tree so that its updates merge.
+option(SNESRECOMP_OLD_MENUS "Build the fork's in-game menus and rewind" OFF)
+if(SNESRECOMP_OLD_MENUS)
+    add_compile_definitions(SNESRECOMP_OLD_MENUS=1)
+    list(APPEND SNESRECOMP_RUNNER_SOURCES
+        ${SNESRECOMP_RUNNER_ROOT}/src/snes_settings_menu.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/snes_rewind.c)
+else()
+    list(APPEND SNESRECOMP_RUNNER_SOURCES
+        ${SNESRECOMP_RUNNER_ROOT}/src/snes_no_old_menus.c)
+endif()
 
 # SPC700 sound-driver recompiler (docs/SPC_RECOMP.md). Opt-in: OFF leaves
 # spc.c the interpreter-only build. ON adds the runtime (capture with
@@ -1478,6 +1490,7 @@ function(snesrecomp_target_desktop_host target)
     if(ANDROID)
         target_sources(${target} PRIVATE
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_menu.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
         if(SNESRECOMP_GLES3_SHADERS)
             snesrecomp_target_gles3_shaders(${target})

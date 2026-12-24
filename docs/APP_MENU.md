@@ -1,0 +1,47 @@
+# The app menu
+
+One in-game menu for every port: a drawer with tabs, after the Metal Max Returns
+app. The game is paused while it is open and is still drawn behind it. It
+replaces the fork's settings menu, save-state browser and rewind, which are only
+built with `-DSNESRECOMP_OLD_MENUS=ON`; their files stay, so that updates of the
+fork merge.
+
+| Part | File |
+|---|---|
+| Menu | `android/java/io/snesrecomp/menu/GameMenu.java` |
+| JNI | `runner/src/desktop/android_menu.c` |
+| Requests, run on the emulation thread | `runner/src/desktop/android_host.h`, `RunAndroidRequest` in `host_main.c` |
+| Shaders | `runner/assets/shaders` |
+
+`tools/build_android.py` compiles the menu into the title's app and packs the
+shaders into `content.zip` as `assets/shaders/`; the title unpacks that file into
+its data folder.
+
+## Using it in a title
+
+In the activity that hosts the game, once SDL's layout exists:
+
+```java
+menu = new GameMenu(this, this);   // the activity implements GameMenu.Host
+menu.setVisibility(View.GONE);
+mLayout.addView(menu, matchParent);
+menu.applyAll();                   // sends the stored choices
+```
+
+To open it: let go of the touch buttons, pause the game, `menu.opened()`, make it
+visible. `resumeGame()` is the reverse. Keep the game paused when the app comes
+back with the menu open.
+
+The Controls tab writes the `overlay` preferences: `visible` (absent = automatic),
+`size` and `opacity` in percent, `haptics`. The title applies them in
+`controlsChanged()`. Everything else is in the `menu` preferences.
+
+Set `RtlGameInfo.battery_has_save` if loading a save state must not replace the
+in-game saves.
+
+There is no menu on a PC yet. The save-state, speed and volume hotkeys work there.
+
+## Testing
+
+A PC build with `SNES_HOST_ANDROID_REQUESTS=1` and `android_host.c` runs the same
+requests. `GameMenu.Engine` can be replaced to test the menu without a game.

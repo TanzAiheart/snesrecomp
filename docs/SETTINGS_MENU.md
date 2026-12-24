@@ -1,5 +1,9 @@
 # In-game settings menu: title items, pages, audio and previewable rows
 
+> **On this branch** this menu, the save-state browser and rewind are not built:
+> ports use the app menu ([APP_MENU.md](APP_MENU.md)).
+> `-DSNESRECOMP_OLD_MENUS=ON` builds them again.
+
 The desktop host's settings menu (`runner/src/snes_settings_menu.h`) is a
 full-screen panel over the frozen game, opened by `[KeyMap] SettingsMenu`
 (default Escape) or `[Controller] SettingsGesture` (default Select+L) when the
