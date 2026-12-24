@@ -10,6 +10,7 @@ import sys
 import tarfile
 import urllib.request
 import zipfile
+import android_sdl_audio
 from build_game import build, ENGINE
 
 
@@ -54,6 +55,7 @@ def fetch(lock, destination):
                 if text.count(line)!=1:raise ValueError('Review SDL receiver compatibility fix')
                 text=text.replace(line,replacement)
         receiver.write_text(text,encoding='utf-8',newline='\n')
+    android_sdl_audio.apply(destination/'SDL')
 
 
 def content(archive,output,expected):

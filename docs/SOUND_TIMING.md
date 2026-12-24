@@ -13,12 +13,15 @@ S-DSP voices effects play on.
 | APP-HEARD | that block | the speaker |
 | TOTAL | the sum | |
 
-APP-HEARD cannot be read from SDL's own stream. `android_audio_probe.c` opens a
-second, silent one the same way, compares the frames written with the frame
-Android reports as heard, and adds SDL's two queued blocks. It is an estimate,
-and as good as the phone's report: some Bluetooth devices leave out their own
-delay. The bottom line names the output and whether Android granted its FAST
-path or the SLOW one. Elsewhere APP-HEARD is unknown.
+APP-HEARD is SDL's own stream timed against the frame Android reports as heard;
+`tools/android_sdl_audio.py` adds that to the SDL the Android build downloads. It
+is as good as the phone's report: some Bluetooth devices leave out their own
+delay. The bottom line names the output and whether Android granted its FAST path
+or the SLOW one. Elsewhere APP-HEARD is unknown.
+
+On the slow path the same patch starts from a third of Android's default buffer
+(180 ms on one phone's Bluetooth, three of its periods) and adds a sixth each
+time Android reports the stream ran dry. The log has every change.
 
 A white square flashes when the game asks, a green one when the sound should be
 heard, so a video of the screen can be checked against its own sound track.

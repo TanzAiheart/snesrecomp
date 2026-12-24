@@ -19,8 +19,7 @@ void SoundTimingFrame(unsigned effect, uint8_t voices);
 void SoundTimingDelivered(uint32_t played, uint32_t natives);
 
 /* Milliseconds from the app handing a block over to it being heard; negative
- * = unknown. Measured on Android (android_audio_probe.c), else unknown. */
+ * = unknown. Measured by SDL's own stream on Android (tools/android_sdl_audio.py). */
 double SoundTimingDeviceDelay(void);
-void SoundTimingProbe(bool on);
 /* "fast", "slow" or "": the kind of path the system granted. */
 const char *SoundTimingDevicePath(void);

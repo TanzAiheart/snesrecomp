@@ -162,11 +162,20 @@ void SoundTimingSetEnabled(bool on) {
   }
   if (s_hud >= 0) snes_hud_set_visible(s_hud, on);
   atomic_store(&s_on, on);
-  SoundTimingProbe(on);
 }
 
-#ifndef __ANDROID__
-double SoundTimingDeviceDelay(void) { return -1; }
-void SoundTimingProbe(bool on) { (void)on; }
-const char *SoundTimingDevicePath(void) { return ""; }
+double SoundTimingDeviceDelay(void) {
+#if SNESRECOMP_SDL3
+  return SDL_GetFloatProperty(SDL_GetGlobalProperties(), "snesrecomp.audio.delay_ms", -1.0f);
+#else
+  return -1;
 #endif
+}
+const char *SoundTimingDevicePath(void) {
+#if SNESRECOMP_SDL3
+  const Sint64 path = SDL_GetNumberProperty(SDL_GetGlobalProperties(), "snesrecomp.audio.path", 0);
+  return path == 1 ? "FAST" : path == 2 ? "SLOW" : "";
+#else
+  return "";
+#endif
+}

@@ -10459,10 +10459,6 @@ static bool ReopenAudioDevice(const char *output) {
   host_report_breadcrumb("audio device reopened for %s", output);
 #endif
   SoundTimingSetOutput(output);
-  if (SoundTimingEnabled()) {
-    SoundTimingProbe(false);
-    SoundTimingProbe(true);
-  }
   return true;
 }
 
