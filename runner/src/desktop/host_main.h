@@ -182,6 +182,9 @@ typedef struct SnesDesktopHostGame {
   /* The guest's timeline just jumped: reset, save-state load, an overlay
    * closed after freezing it. Presenters drop interpolation history here. */
   void (*on_reset)(void);
+  /* The in-app menu's Music choice: recordings, or the game's own music.
+   * Return nonzero when done. On the emulation thread, also while paused. */
+  int (*choose_music)(int recordings);
   /* Immediately before RtlRunFrame. */
   void (*before_run_frame)(void);
   /* Immediately after RtlRunFrame (guest state is at a frame boundary). */

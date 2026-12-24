@@ -50,6 +50,8 @@ public class GameMenu extends View {
         default boolean hasWidescreen() { return false; }
         /** The port reports its effects (SoundTimingFrame): offer the readout. */
         default boolean hasSoundTiming() { return false; }
+        /** A music pack is installed: offer the recordings or the game's own music. */
+        default boolean hasMusicPack() { return false; }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -101,7 +103,7 @@ public class GameMenu extends View {
 
     // SnesAndroidCommand (runner/src/desktop/android_host.h)
     static final int SAVE_STATE = 0, LOAD_STATE = 1, RESET = 2, SPEED = 3, VOLUME = 4, SHOW_FPS = 5,
-            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9;
+            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9, MUSIC = 10;
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
@@ -165,6 +167,7 @@ public class GameMenu extends View {
         engine.post(SCREEN, SHAPE_VALUES[shape()], null);
         if (shader() != 0) applyShader(shader());
         applyTiming();
+        applyMusic();
     }
 
     // ---- sound output ----
@@ -244,6 +247,12 @@ public class GameMenu extends View {
         if (host.hasSoundTiming()) engine.post(SOUND_TIMING, timing() ? 1 : 0, engine.output());
     }
 
+    private boolean recordings() { return prefs.getBoolean("recordings", true); }
+
+    private void applyMusic() {
+        if (host.hasMusicPack()) engine.post(MUSIC, recordings() ? 1 : 0, null);
+    }
+
     private int slot() { return Math.max(0, Math.min(prefs.getInt("slot", 0), SLOTS - 1)); }
 
     private static String onOff(boolean on) { return on ? "On" : "Off"; }
@@ -276,6 +285,7 @@ public class GameMenu extends View {
             case 2:
                 r.add(pick("volume", "Volume", prefs.getInt("volume", 100) + "%"));
                 r.add(pick("mute", "Mute", onOff(prefs.getBoolean("mute", false))));
+                if (host.hasMusicPack()) r.add(pick("music", "Music", recordings() ? "MSU-1" : "Original"));
                 if (host.hasSoundTiming()) r.add(pick("timing", "Sound timing test", onOff(timing())));
                 break;
             case 3:
@@ -361,6 +371,10 @@ public class GameMenu extends View {
             case "mute":
                 e.putBoolean("mute", !prefs.getBoolean("mute", false)).apply();
                 applyVolume();
+                break;
+            case "music":
+                e.putBoolean("recordings", !recordings()).apply();
+                applyMusic();
                 break;
             case "timing":
                 e.putBoolean("timing", !timing()).apply();

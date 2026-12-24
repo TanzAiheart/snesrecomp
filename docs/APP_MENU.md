@@ -41,6 +41,10 @@ true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which s
 `g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
 `widescreen_off_by_default` too, or a new `config.ini` starts wide.
 
+A port that plays an MSU-1 music pack returns true from `hasMusicPack()` once one is
+installed. The Audio tab then offers **Music: MSU-1 / Original**, which calls
+`SnesDesktopHostGame.choose_music`.
+
 Set `RtlGameInfo.battery_has_save` if loading a save state must not replace the
 in-game saves.
 

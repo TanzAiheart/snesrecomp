@@ -63,6 +63,10 @@ The guest then sees open bus there and its writes are ignored, while the
 host's own calls, the mix and save states work as before. The default is on,
 for games patched with a driver.
 
+Tenchi Souzou (`src/msu_music.c` in its port) follows the sound driver's memory
+after each frame: it recognises the loaded song by its data, copies starts, fades
+and stops, and leaves the original voices out with `dsp_set_output_voices_owned`.
+
 ## Save states
 
 A user save state (not rewind, rollback, netplay or replay blobs) carries an

@@ -10496,6 +10496,8 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
     return true;
   case kSnesAndroid_AudioOutput:
     return ReopenAudioDevice(r->text);
+  case kSnesAndroid_Music:
+    return g_game->choose_music && g_game->choose_music(r->value != 0);
   case kSnesAndroid_Screen:
     g_config.ignore_aspect_ratio = r->value < 0;
     /* A port with native_widescreen reads this in its prepare_frame. */
