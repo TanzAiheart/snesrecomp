@@ -134,6 +134,11 @@ followed by a little-endian 32-bit loop point measured in stereo sample frames.
 The remaining data is raw signed 16-bit little-endian stereo PCM at 44.1 kHz.
 The runner also accepts headerless raw PCM.
 
+Some files end in a few samples of resampler ringing and click at each repeat. When
+that seam is much sharper than the music around it, and leaving and landing 16
+frames earlier is not, the runner repeats from there. Other loops stay as the file
+asks (`tests/audio/msu_loop_seam_test.c`).
+
 ## Register map
 
 | Register | Access | Behavior |

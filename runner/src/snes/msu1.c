@@ -69,6 +69,7 @@ static struct {
     /* Audio channel */
     FILE  *track;        /* current <base>-<N>.pcm, positioned at the read cursor */
     uint32_t loop_point; /* loop restart, in sample-frames from data start */
+    uint32_t loop_end;   /* frame the repeat leaves from, 0 = the file's end */
     long   data_start;   /* byte offset of frame 0 (8 for MSU1 header, 0 if raw) */
     bool   playing;
     bool   repeat;
@@ -274,6 +275,50 @@ static void msu_close_track(void) {
     if (g.track) { fclose(g.track); g.track = NULL; }
 }
 
+/* A track cut with a resampler's ringing at its very end clicks each time it
+ * repeats. The music before the loop point is the same as the music before the
+ * end, so leaving and landing MSU1_EARLY frames sooner plays the same thing
+ * without those last samples. Done only when the usual seam is far sharper than
+ * the music around it and the early one is not: a loop whose two sides differ
+ * would get worse. */
+enum { MSU1_EARLY = 16, MSU1_NEAR = 1024 };
+
+/* The sharpest corner (second difference) between frames `from` and `to`. */
+static int msu_sharpest(const int16_t *p, int from, int to) {
+    int top = 0;
+    for (int i = from; i + 2 < to; i++)
+        for (int ch = 0; ch < 2; ch++) {
+            const int c = p[2 * i + ch] - 2 * p[2 * (i + 1) + ch] + p[2 * (i + 2) + ch];
+            if (abs(c) > top) top = abs(c);
+        }
+    return top;
+}
+
+static void msu_smooth_loop(FILE *f) {
+    enum { E = MSU1_EARLY, N = MSU1_NEAR };
+    static int16_t tail[(N + E) * 2], head[(N + E) * 2], seam[(4 * E) * 2];
+    g.loop_end = 0;
+    if (g.loop_point < E || fseek(f, 0, SEEK_END) != 0) return;
+    const long size = ftell(f);
+    if (size < 0) return;
+    const long frames = (size - g.data_start) / 4;
+    if (frames < N + E || (long)g.loop_point > frames - N) return;
+    if (fseek(f, g.data_start + (frames - N - E) * 4, SEEK_SET) != 0 || fread(tail, 4, N + E, f) != N + E ||
+        fseek(f, g.data_start + ((long)g.loop_point - E) * 4, SEEK_SET) != 0 || fread(head, 4, N + E, f) != N + E)
+        return;
+    /* Two seams, each 2 * E frames to either side: as the file asks, and early. */
+    const int around = msu_sharpest(tail, 0, N) > msu_sharpest(head, E, N + E)
+                       ? msu_sharpest(tail, 0, N) : msu_sharpest(head, E, N + E);
+    memcpy(seam, tail + 2 * (N - E), 2 * E * 4);
+    memcpy(seam + 4 * E, head + 2 * E, 2 * E * 4);
+    const int usual = msu_sharpest(seam, E, 3 * E);
+    memcpy(seam, tail + 2 * (N - 2 * E), 2 * E * 4);
+    memcpy(seam + 4 * E, head, 2 * E * 4);
+    if (usual <= 3 * around || msu_sharpest(seam, E, 3 * E) > around + around / 2) return;
+    g.loop_point -= E;
+    g.loop_end = (uint32_t)(frames - E);
+}
+
 /* Open <base>-<track>.pcm and leave the file positioned at the first
  * sample. Standard MSU files carry an 8-byte "MSU1" + loop-point header;
  * permissively, a file lacking the magic is treated as raw 44.1 kHz stereo
@@ -317,7 +362,9 @@ static void msu_load_track(uint16_t track) {
     /* Reject missing sample payloads before a caller switches its audio
      * routes. A complete stereo frame is four bytes. */
     uint8_t first_frame[4];
-    if (fread(first_frame, 1, sizeof(first_frame), f) != sizeof(first_frame) ||
+    const bool has_frame = fread(first_frame, 1, sizeof(first_frame), f) == sizeof(first_frame);
+    if (has_frame) msu_smooth_loop(f);
+    if (!has_frame ||
         fseek(f, g.data_start, SEEK_SET) != 0) {
         fclose(f);
         g.audio_error = true;
@@ -384,6 +431,7 @@ bool msu1_restore_playback(const uint8_t in[MSU1_PLAYBACK_STATE_SIZE]) {
             int64_t end=msu_tell64(g.track);
             uint64_t elapsed=msu_get64(in+16),position=elapsed;
             uint64_t length=end>=g.data_start?(uint64_t)(end-g.data_start)/4:0;
+            if (g.repeat && g.loop_end) length=g.loop_end;
             if (position>=length) {
                 if (g.repeat && g.loop_point<length)
                     position=g.loop_point+(position-length)%(length-g.loop_point);
@@ -569,8 +617,12 @@ static int msu_read_frames(int16_t *dst, int frames) {
     int filled = 0;
     bool looped = false;
     while (filled < frames) {
-        size_t n = fread(dst + (size_t)filled * 2, 4,
-                         (size_t)(frames - filled), g.track);
+        int want = frames - filled;
+        if (g.repeat && g.loop_end) {
+            const int64_t left = g.loop_end - (msu_tell64(g.track) - g.data_start) / 4;
+            if (left < want) want = left > 0 ? (int)left : 0;
+        }
+        size_t n = fread(dst + (size_t)filled * 2, 4, (size_t)want, g.track);
         filled += (int)n;
         if (filled >= frames) break;
         /* short read => end of file */
