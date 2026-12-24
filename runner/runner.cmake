@@ -1472,6 +1472,7 @@ function(snesrecomp_target_desktop_host target)
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/secondary_views.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/presentation_history.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/host_relaunch.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/sound_timing.c
         ${SNESRECOMP_RUNNER_ROOT}/src/snes_motion.c)
     # Smooth motion's transformed render fans its phases out to the shared
     # render workers (snes_motion.c); they sleep unless a title draws one.
@@ -1491,6 +1492,7 @@ function(snesrecomp_target_desktop_host target)
         target_sources(${target} PRIVATE
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_menu.c
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_audio_probe.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
         if(SNESRECOMP_GLES3_SHADERS)
             snesrecomp_target_gles3_shaders(${target})

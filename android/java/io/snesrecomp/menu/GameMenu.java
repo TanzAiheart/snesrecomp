@@ -2,6 +2,8 @@ package io.snesrecomp.menu;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -45,6 +47,8 @@ public class GameMenu extends View {
         void quitGame();
         /** The port draws a wider picture itself: offer it as a screen shape. */
         default boolean hasWidescreen() { return false; }
+        /** The port reports its effects (SoundTimingFrame): offer the readout. */
+        default boolean hasSoundTiming() { return false; }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -69,6 +73,23 @@ public class GameMenu extends View {
             return path.startsWith("/") ? new File(path) : new File(context.getFilesDir(), path);
         }
 
+        /** Where the sound goes, for the timing readout. */
+        String output() {
+            AudioManager m = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            String name = "SPEAKER";
+            for (AudioDeviceInfo d : m.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                switch (d.getType()) {
+                    case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: case AudioDeviceInfo.TYPE_HEARING_AID:
+                    case 26: case 27: // TYPE_BLE_HEADSET, TYPE_BLE_SPEAKER (API 31)
+                        return "BLUETOOTH";
+                    case AudioDeviceInfo.TYPE_WIRED_HEADPHONES: case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                    case AudioDeviceInfo.TYPE_USB_HEADSET: case AudioDeviceInfo.TYPE_USB_DEVICE:
+                        name = "WIRED";
+                }
+            }
+            return name;
+        }
+
         void say(String text) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show(); }
     }
 
@@ -79,7 +100,7 @@ public class GameMenu extends View {
 
     // SnesAndroidCommand (runner/src/desktop/android_host.h)
     static final int SAVE_STATE = 0, LOAD_STATE = 1, RESET = 2, SPEED = 3, VOLUME = 4, SHOW_FPS = 5,
-            SCREEN = 6, SHADER = 7;
+            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8;
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
@@ -142,9 +163,10 @@ public class GameMenu extends View {
         engine.post(SHOW_FPS, prefs.getBoolean("fps", false) ? 1 : 0, null);
         engine.post(SCREEN, SHAPE_VALUES[shape()], null);
         if (shader() != 0) applyShader(shader());
+        applyTiming();
     }
 
-    public void opened() { armed = null; dragging = false; invalidate(); }
+    public void opened() { applyTiming(); armed = null; dragging = false; invalidate(); }
 
     // ---- choices ----
 
@@ -176,6 +198,12 @@ public class GameMenu extends View {
 
     private void applyVolume() {
         engine.post(VOLUME, prefs.getBoolean("mute", false) ? 0 : prefs.getInt("volume", 100), null);
+    }
+
+    private boolean timing() { return host.hasSoundTiming() && prefs.getBoolean("timing", false); }
+
+    private void applyTiming() {
+        if (host.hasSoundTiming()) engine.post(SOUND_TIMING, timing() ? 1 : 0, engine.output());
     }
 
     private int slot() { return Math.max(0, Math.min(prefs.getInt("slot", 0), SLOTS - 1)); }
@@ -210,6 +238,7 @@ public class GameMenu extends View {
             case 2:
                 r.add(pick("volume", "Volume", prefs.getInt("volume", 100) + "%"));
                 r.add(pick("mute", "Mute", onOff(prefs.getBoolean("mute", false))));
+                if (host.hasSoundTiming()) r.add(pick("timing", "Sound timing test", onOff(timing())));
                 break;
             case 3:
                 r.add(pick("speed", "Game speed", speed == 1 ? "Normal" : speed + "x"));
@@ -294,6 +323,10 @@ public class GameMenu extends View {
             case "mute":
                 e.putBoolean("mute", !prefs.getBoolean("mute", false)).apply();
                 applyVolume();
+                break;
+            case "timing":
+                e.putBoolean("timing", !timing()).apply();
+                applyTiming();
                 break;
             case "speed":
                 speed = step(SPEEDS, speed, dir, true);

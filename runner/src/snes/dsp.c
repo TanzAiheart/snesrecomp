@@ -147,6 +147,8 @@ const uint16_t gaussValues[512] = {
   0x513, 0x514, 0x514, 0x515, 0x516, 0x516, 0x517, 0x517, 0x517, 0x518, 0x518, 0x518, 0x518, 0x518, 0x519, 0x519
 };
 
+uint32_t g_dsp_key_on_sample[8], g_dsp_key_on_count[8];
+
 static void dsp_cycleChannel(Dsp* dsp, int ch);
 static void dsp_handleEcho(Dsp* dsp, int* outputL, int* outputR, bool audit,
                            int inL, int inR);
@@ -687,6 +689,8 @@ static void dsp_cycleChannel(Dsp* dsp, int ch) {
       dsp->channel[ch].adsrState = 4;
     } else if(dsp->channel[ch].keyOn) {
       dsp->channel[ch].keyOn = false;
+      g_dsp_key_on_sample[ch] = dsp->sampleWrite;
+      ++g_dsp_key_on_count[ch];
       // restart current sample
       dsp->channel[ch].previousFlags = 0;
       dsp->coverage.valid &= (uint8_t)~(1u << ch);

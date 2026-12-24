@@ -20,7 +20,8 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
   kSnesAndroid_ShowFps,     /* value = 0 or 1 */
   kSnesAndroid_Screen,      /* value = SnesDisplayAspect, -1 = stretched,
                                * or kSnesAndroidScreen_Wide */
-  kSnesAndroid_Shader       /* text = preset path, "" = none */
+  kSnesAndroid_Shader,      /* text = preset path, "" = none */
+  kSnesAndroid_SoundTiming  /* value = 0 or 1, text = the output's name */
 } SnesAndroidCommand;
 enum { kSnesAndroidScreen_Wide = 3 };  /* the port's own wide picture */
 typedef struct SnesAndroidRequest {

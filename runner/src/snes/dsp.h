@@ -358,4 +358,8 @@ int16_t dsp_getSample(Dsp* dsp, int ch, int sampleNum, int offset);
 extern const uint16_t gaussValues[512];
 void dsp_saveload(Dsp *dsp, SaveLoadInfo *sli);
 
+/* The native sample each voice last keyed on at, and how often it has: for
+ * the host's sound timing readout. Not guest state. */
+extern uint32_t g_dsp_key_on_sample[8], g_dsp_key_on_count[8];
+
 #endif

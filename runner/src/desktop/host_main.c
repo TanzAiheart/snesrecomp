@@ -23,6 +23,7 @@
 #include "debug_server.h"
 #include "lua_bridge.h"
 #include "desktop/sdl_compat.h"
+#include "desktop/sound_timing.h"
 #ifdef _WIN32
 #include <windows.h>
 #include <dwmapi.h>   /* DWM_TIMING_INFO only; the call is resolved at run time */
@@ -5895,6 +5896,9 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
                                (uint32_t)(RtlAudioOutputRate() + 0.5), 2);
   } else {
     RtlRenderAudio(samples, frames, 2);
+    if (SoundTimingEnabled())
+      SoundTimingDelivered(g_snes->apu->dsp->sampleWrite - RtlAudioQueuedNatives(),
+                           (uint32_t)(frames * 32040.0 / RtlAudioOutputRate()));
   }
   RtlApuUnlock();
   const int volume = g_sdl_audio_mixer_volume;
@@ -10382,6 +10386,7 @@ static void HandleGamepadInput(GamepadInfo *gi, int button, bool pressed) {
     return;
   gi->modifiers ^= 1 << button;
   if (pressed) {
+    SoundTimingPress();
     const int id = button + gi->index * kGamepadBtn_Count;
     const uint16 cmd = (uint16)FindCmdForGamepadButton(id, gi->modifiers);
     const bool control = ConfigSeatForControl(cmd) >= 0;
@@ -10452,6 +10457,10 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
     return true;
   case kSnesAndroid_ShowFps:
     snes_osd_set_fps_visible(r->value != 0);
+    return true;
+  case kSnesAndroid_SoundTiming:
+    SoundTimingSetOutput(r->text);
+    SoundTimingSetEnabled(r->value != 0);
     return true;
   case kSnesAndroid_Screen:
     g_config.ignore_aspect_ratio = r->value < 0;

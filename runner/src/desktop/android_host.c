@@ -4,9 +4,13 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "common_rtl.h"
+#include "sound_timing.h"
 static _Atomic uint32_t buttons;
 static _Atomic int pause_request = -1, quit_request, slot_request = -1;
-void snesrecomp_android_input(uint32_t value) { atomic_store(&buttons,value & 0xfff); }
+void snesrecomp_android_input(uint32_t value) {
+  value &= 0xfff;
+  if(value & ~atomic_exchange(&buttons,value)) SoundTimingPress();
+}
 void snesrecomp_android_pause(int value) {
   atomic_store(&buttons,0); atomic_store(&pause_request,!!value);
 }
