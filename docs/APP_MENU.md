@@ -35,6 +35,10 @@ The Controls tab writes the `overlay` preferences: `visible` (absent = automatic
 `size` and `opacity` in percent, `haptics`. The title applies them in
 `controlsChanged()`. Everything else is in the `menu` preferences.
 
+A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
+true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
+`g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it.
+
 Set `RtlGameInfo.battery_has_save` if loading a save state must not replace the
 in-game saves. It also covers the PC's slot hotkeys and save-state browser.
 

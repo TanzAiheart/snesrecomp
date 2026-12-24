@@ -300,6 +300,18 @@ main layer is one of them a port may prefer to close the sides altogether.
 No measurable cost. The debug server's `ws_shadow_stats` counts the cells left empty
 as `westHidden` and `eastHidden`.
 
+### P2d. Black strips and far mode 7 ground are the title's 4:3 habits
+
+- A game may hide its outermost columns, for its tile streaming, with a window or
+  with opaque black tiles on its text layer. With sides open they become bars in the
+  middle of the picture. `PpuSetWidescreenWindowOpen` (window 1),
+  `PpuSetWidescreenWindow2Open` (window 2) and `PpuSetWidescreenLayerViewportInset`
+  (tiles; works without a line enhancer) take them away while a side is open.
+- A game that streams a bigger map through mode 7's 1024 pixels has loaded what its
+  own picture needs. Far rows of a wider one reach past it and show the other side of
+  the tilemap. `PpuSetWidescreenMode7Source` asks the title for those tiles; it is
+  only asked about dots in the side margins.
+
 ### P3. Periodic layers fold; world-anchored layers use history
 
 **Defect:** treating a horizontally periodic layer (sky, repeating city glow) as

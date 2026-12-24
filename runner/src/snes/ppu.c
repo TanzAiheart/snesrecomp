@@ -395,6 +395,9 @@ static inline void PpuResetLayerPolicies(Ppu *ppu) {
   ppu->wsWindowScaleLayers = 0;
   ppu->wsWindowScaleWindows = 0;
   ppu->wsWindowOpenLayers = 0;
+  ppu->wsWindow2OpenLayers = 0;
+  ppu->wsMode7Source = NULL;
+  ppu->wsMode7Context = NULL;
   ppu->wsViewAnchor = 0;
   ppu->wsOamFullXOn = 0;
 }
@@ -595,6 +598,16 @@ void PpuSetWidescreenWindowScale(Ppu *ppu, uint8_t layer_mask,
 
 void PpuSetWidescreenWindowOpen(Ppu *ppu, uint8_t layer_mask) {
   ppu->wsWindowOpenLayers = layer_mask & 0x3f;
+}
+
+void PpuSetWidescreenWindow2Open(Ppu *ppu, uint8_t layer_mask) {
+  ppu->wsWindow2OpenLayers = layer_mask & 0x3f;
+}
+
+void PpuSetWidescreenMode7Source(Ppu *ppu, PpuMode7TileSource *source,
+                                 void *context) {
+  ppu->wsMode7Source = source;
+  ppu->wsMode7Context = context;
 }
 
 void PpuSetWidescreenLayerMirror(Ppu *ppu, uint8_t mask) {
@@ -1246,11 +1259,7 @@ static bool PpuWorldClipBounds(const Ppu *ppu, uint layer, int y,
   return true;
 }
 
-static void PpuWindows_ClipWorld(PpuWindows *win, const Ppu *ppu,
-                                 uint layer, int y) {
-  int left, right;
-  if (!PpuWorldClipBounds(ppu, layer, y, &left, &right))
-    return;
+static void PpuWindows_Crop(PpuWindows *win, int left, int right) {
   // Crop after evaluating hardware windows so pinned edges and inverse masks
   // retain their original meaning. Removing outer spans never adds an edge.
   uint nr = 0;
@@ -1267,6 +1276,26 @@ static void PpuWindows_ClipWorld(PpuWindows *win, const Ppu *ppu,
   }
   win->nr = (uint8)nr;
   win->bits = bits;
+}
+
+static void PpuWindows_ClipWorld(PpuWindows *win, const Ppu *ppu,
+                                 uint layer, int y) {
+  int left, right;
+  if (PpuWorldClipBounds(ppu, layer, y, &left, &right))
+    PpuWindows_Crop(win, left, right);
+}
+
+/* PpuSetWidescreenLayerViewportInset without a line enhancer: a 2bpp layer
+ * that stays in the native columns gives up its outer ones where the picture
+ * goes on past them. */
+static void PpuWindows_ClipInset(PpuWindows *win, const Ppu *ppu, uint layer) {
+  if (ppu->widescreenLineEnhancer ||
+      !(ppu->extraLeftCur | ppu->extraRightCur) ||
+      !(ppu->wsViewportInsetL[layer] | ppu->wsViewportInsetR[layer]) ||
+      win->edges[0] < 0 || win->edges[win->nr] > kPpuXPixels)
+    return;
+  PpuWindows_Crop(win, ppu->wsViewportInsetL[layer],
+                  kPpuXPixels - ppu->wsViewportInsetR[layer]);
 }
 
 // Per-layer widescreen side margin. BG3 (layer 2) carries the HUD and is
@@ -1344,6 +1373,10 @@ static void PpuWindows_CalcWithExtra(PpuWindows *win, Ppu *ppu, uint layer,
   if (ppu->wsWindowOpenLayers & (1u << layer)) {
     w1l = win->edges[0];
     w1r = window_right - 1;
+  }
+  if (ppu->wsWindow2OpenLayers & (1u << layer)) {
+    w2l = win->edges[0];
+    w2r = window_right - 1;
   }
   bool w1_ena = (winflags & kWindow1Enabled) && w1l <= w1r;
   if (w1_ena) {
@@ -2043,6 +2076,7 @@ static void PpuDrawBackground_2bpp(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y, b
   PpuWindows win;
   IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer, y) : PpuWindows_Clear(&win, ppu, layer, y);
   PpuWindows_ClipWorld(&win, ppu, layer, (int)y);
+  PpuWindows_ClipInset(&win, ppu, layer);
   // Widescreen HUD split (PpuSetWidescreenHudSplit): on HUD scanlines,
   // replace the single span with five — left chunk re-anchored to the left
   // border edge, a transparent gap, the centered chunk, a gap, and the
@@ -2498,6 +2532,7 @@ static void PpuDrawBackground_2bpp_mosaic(Ppu *ppu, PpuPixelPrioBufs *dstbuf, in
     return;  // layer is completely hidden
   PpuWindows win;
   IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer, y) : PpuWindows_Clear(&win, ppu, layer, y);
+  PpuWindows_ClipInset(&win, ppu, layer);
   y = (uint)((int)y - ppu->mosaicVoffset) + ppu->vScroll[layer];
   int sc_offs = PPU_bgTilemapAdr(ppu, layer) + (((y >> 3) & 0x1f) << 5);
   if ((y & 0x100) && PPU_bgTilemapHigher(ppu, layer))
@@ -2588,6 +2623,8 @@ static void PpuDrawBackground_mode7(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y, 
     uint32 dy = PPU_m7xFlip(ppu) ? -ppu->m7matrix[2] : ppu->m7matrix[2];
     uint32 outside_value = PPU_m7largeField(ppu) ? 0x3ffff : 0xffffffff;
     bool char_fill = PPU_m7charFill(ppu);
+    PpuMode7TileSource *const source = ppu->wsMode7Source;
+    const PpuZbufType *const native = dstbuf->data + kPpuLineBorder;
     if (mosaic_enabled) {
       int w = PPU_mosaicSize(ppu) - (x - PpuMosaicAt(ppu, x));
       do {
@@ -2598,6 +2635,9 @@ static void PpuDrawBackground_mode7(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y, 
           tile = 0;
         } else {
           tile = PpuRenderVram(ppu)[(ypos >> 11 & 0x7f) * 128 + (xpos >> 11 & 0x7f)] & 0xff;
+          if (source && (dstz < native || dstz >= native + kPpuXPixels))
+            tile = source(ppu->wsMode7Context, (int32_t)xpos >> 11,
+                          (int32_t)ypos >> 11, (uint8_t)tile);
         }
         uint8 pixel = PpuRenderVram(ppu)[tile * 64 + (ypos >> 8 & 7) * 8 + (xpos >> 8 & 7)] >> 8;
         if (pixel) {
@@ -2613,6 +2653,9 @@ static void PpuDrawBackground_mode7(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y, 
           tile = 0;
         } else {
           tile = PpuRenderVram(ppu)[(ypos >> 11 & 0x7f) * 128 + (xpos >> 11 & 0x7f)] & 0xff;
+          if (source && (dstz < native || dstz >= native + kPpuXPixels))
+            tile = source(ppu->wsMode7Context, (int32_t)xpos >> 11,
+                          (int32_t)ypos >> 11, (uint8_t)tile);
         }
         uint8 pixel = PpuRenderVram(ppu)[tile * 64 + (ypos >> 8 & 7) * 8 + (xpos >> 8 & 7)] >> 8;
         if (pixel)
