@@ -5,7 +5,15 @@
 #include <math.h>
 
 #if defined(SNESRECOMP_HD_GPU) && SNESRECOMP_HD_GPU
+#if SNESRECOMP_GLES3_SHADERS
+/* OpenGL ES 3 (Android): no doubles, sRGB switch or timestamps. Camera rows
+ * step in fixed point instead (HD_FIXED, hd_fixed_rows). */
+#include <GLES3/gl3.h>
+#define HD_GLES 1
+#else
 #include "gl_core_3_1.h"
+#define HD_GLES 0
+#endif
 #include "sdl_compat.h"
 #include "snes/ppu_brightness.h"
 #include "snes/color_lut.h"
@@ -13,8 +21,18 @@
 #ifndef GL_TIMESTAMP
 #define GL_TIMESTAMP 0x8e28
 #endif
+#if HD_GLES
+typedef void (*HdQueryCounter)(GLuint, GLenum);
+typedef void (*HdQueryResult64)(GLuint, GLenum, uint64_t *);
+#define hd_srgb_off() ((void)0)
+#else
 typedef void (CODEGEN_FUNCPTR *HdQueryCounter)(GLuint, GLenum);
 typedef void (CODEGEN_FUNCPTR *HdQueryResult64)(GLuint, GLenum, uint64_t *);
+#define hd_srgb_off() glDisable(GL_FRAMEBUFFER_SRGB)
+#endif
+/* HD_FIXED: Q20 texel fractions, summed over at most this many samples a row
+ * without leaving 32 bits. */
+enum { kHdFixedColumns = 4094 };
 enum { kResidentPictures = 256, kQueryFrames = 4, kHdTextures = 9 };
 typedef struct HdResident {
   uint64_t hash, seen;
@@ -64,7 +82,9 @@ static void hd_save(HdState *s) {
   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &s->draw_fbo);
   s->blend = glIsEnabled(GL_BLEND); s->depth = glIsEnabled(GL_DEPTH_TEST);
   s->cull = glIsEnabled(GL_CULL_FACE); s->scissor_on = glIsEnabled(GL_SCISSOR_TEST);
+#if !HD_GLES
   s->srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB);
+#endif
   for (unsigned i = 0; i < kHdTextures; ++i) {
     glActiveTexture(GL_TEXTURE0 + i);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &s->textures[i][0]);
@@ -81,7 +101,10 @@ static void hd_restore(const HdState *s) {
   glActiveTexture(s->active); glViewport(s->viewport[0], s->viewport[1], s->viewport[2], s->viewport[3]);
   glScissor(s->scissor[0], s->scissor[1], s->scissor[2], s->scissor[3]);
   hd_enable(GL_BLEND, s->blend); hd_enable(GL_DEPTH_TEST, s->depth); hd_enable(GL_CULL_FACE, s->cull);
-  hd_enable(GL_SCISSOR_TEST, s->scissor_on); hd_enable(GL_FRAMEBUFFER_SRGB, s->srgb);
+  hd_enable(GL_SCISSOR_TEST, s->scissor_on);
+#if !HD_GLES
+  hd_enable(GL_FRAMEBUFFER_SRGB, s->srgb);
+#endif
   glColorMask(s->color[0], s->color[1], s->color[2], s->color[3]);
   glPixelStorei(GL_UNPACK_ALIGNMENT, s->unpack); glPixelStorei(GL_UNPACK_ROW_LENGTH, s->row_length);
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, s->pbo);
@@ -116,6 +139,12 @@ static const char *fragment_source =
   "uint visible=object.b;uint index=0u;"
   "if((visible&99u)!=0u){ivec2 t=ivec2(coord(a.x,a.z,b.x,x,sx,sy),coord(a.y,a.w,b.y,x,sx,sy));\n"
   "#ifdef HD_AFFINE\n"
+  "\n#ifdef HD_FIXED\n"
+  /* Row p: base texel and Q20 fraction at the leftmost sample, then the step
+   * between samples the same way. The fractions cannot overflow a uint. */
+  "if(cfg.x==3||cfg.x==4){uvec4 o=texelFetch(affine_plane,ivec2(0,pixel.y),0),d=texelFetch(affine_plane,ivec2(1,pixel.y),0);"
+  "uint n=uint(p.x);t=ivec2(o.xy+n*d.xy+((o.zw+n*d.zw)>>20u));}\n"
+  "#else\n"
   "if(cfg.x==3||cfg.x==4){ivec4 map=texelFetch(metadata,ivec2(4,n.y),0);bvec2 uncertain=bvec2(true);"
   "if((map.w&1)!=0){ivec4 lo=texelFetch(coordinate_plane,ivec2(n.x,pixel.y),0),hi=texelFetch(coordinate_plane,ivec2(n.x+1,pixel.y),0);"
   "ivec2 frac=lo.zw&65535,delta=(hi.xy-lo.xy)*65536+(hi.zw&65535)-frac;"
@@ -133,6 +162,7 @@ static const char *fragment_source =
   "#else\n"
   "if((map.w&1)==0){vec4 d=uintBitsToFloat(texelFetch(affine_plane,ivec2(0,pixel.y),0));"
   "float px=float(x)+float(sx)/float(scale);t=ivec2(floor((d.xy+px*d.zw)/256.0));}}\n"
+  "#endif\n"
   "#endif\n"
   "#endif\n"
   "index=fetch_index(t,cfg.z,cfg.y,texelFetch(metadata,ivec2(4,n.y),0),texelFetch(metadata,ivec2(5,n.y),0));}"
@@ -171,16 +201,25 @@ static const char *coordinate_source =
   "coordinates=ivec4(wx,wy,fx|(dx==0.0LF?65536:0),fyq|(dy==0.0LF?65536:0));}\n";
 /* Shader variants: the register path, the affine path in single precision
  * (CPU coordinate plane) and the affine path in double precision. */
+#if HD_GLES
+#define HD_ES "#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;" \
+    "precision highp usampler2D;precision highp isampler2D;precision highp usampler2DArray;\n"
+static const char *const kHdPrefix[3] = {HD_ES, HD_ES "#define HD_AFFINE 1\n#define HD_FIXED 1\n", HD_ES};
+#else
 static const char *const kHdPrefix[3] = {"#version 330 core\n",
     "#version 330 core\n#define HD_AFFINE 1\n",
     "#version 400 core\n#define HD_AFFINE 1\n#define HD_FP64 1\n"};
+#endif
 static GLuint hd_shader(GLenum kind, const char *source, int variant) {
   /* The cache-bust line (shader_warmup.h; empty unless asked for) must follow
    * #version: the vertex source carries its own, the fragment prefix has it. */
   const char *bust = SnesShaderCacheBust();
   const GLint vlen = (GLint)SnesShaderVersionLineLength(source);
   const char *vertex[3] = {source, bust, source + vlen};
-  const GLint vertex_len[3] = {vlen, (GLint)strlen(bust), (GLint)strlen(source + vlen)};
+  GLint vertex_len[3] = {vlen, (GLint)strlen(bust), (GLint)strlen(source + vlen)};
+#if HD_GLES
+  vertex[0] = "#version 300 es\n"; vertex_len[0] = (GLint)strlen(vertex[0]);
+#endif
   const char *parts[3] = {kHdPrefix[variant], bust, source};
   GLuint shader = glCreateShader(kind);
   if (kind == GL_VERTEX_SHADER) glShaderSource(shader, 3, vertex, vertex_len);
@@ -219,7 +258,9 @@ static void hd_image(SnesHdGpu *g, unsigned unit, GLint format, unsigned w,
   g->plane_width[unit] = w; g->plane_height[unit] = h;
 }
 SnesHdGpu *SnesHdGpuCreate(void) {
+#if !HD_GLES
   if (!ogl_LoadFunctions() || !ogl_IsVersionGEQ(3, 3)) return NULL;
+#endif
   SnesHdGpu *g = calloc(1, sizeof(*g)); if (!g) return NULL;
   GLint max_texture = 0, layers = 0, units = 0;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture); glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &layers);
@@ -235,7 +276,7 @@ SnesHdGpu *SnesHdGpuCreate(void) {
    * black, reporting no error; there, and without GL4, the coordinate plane is
    * computed on the CPU and the shader stays in single precision. */
   const char *no_fp64 = getenv("SNESRECOMP_HD_NO_FP64");
-#ifdef __APPLE__
+#if defined(__APPLE__) || HD_GLES
   g->fp64 = false;
 #else
   g->fp64 = ogl_IsVersionGEQ(4, 0) && !(no_fp64 && *no_fp64 && *no_fp64 != '0');
@@ -262,6 +303,7 @@ SnesHdGpu *SnesHdGpuCreate(void) {
   glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_R8UI, kSnesHdMapWidth,
       kSnesHdMapHeight, kSnesHdMaxTilemaps, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, NULL);
+#if !HD_GLES
   g->query_counter = (HdQueryCounter)SDL_GL_GetProcAddress("glQueryCounter");
   g->query_result = (HdQueryResult64)SDL_GL_GetProcAddress("glGetQueryObjectui64v");
   /* Zero counter bits means no timestamps (Apple's OpenGL returns zeros). */
@@ -269,6 +311,7 @@ SnesHdGpu *SnesHdGpuCreate(void) {
   if (g->query_counter && g->query_result) glGetQueryiv(GL_TIMESTAMP, GL_QUERY_COUNTER_BITS, &timestamp_bits);
   if (timestamp_bits <= 0) g->query_counter = NULL, g->query_result = NULL;
   if (g->query_counter && g->query_result) glGenQueries(kQueryFrames * 3, &g->queries[0][0]);
+#endif
   g->stats.gpu_timestamps = g->query_counter && g->query_result;
   g->stats.source_gpu_bytes = (size_t)g->max_layers * 65536 +
       (size_t)kSnesHdMapWidth * kSnesHdMapHeight * kSnesHdMaxTilemaps;
@@ -276,7 +319,7 @@ SnesHdGpu *SnesHdGpuCreate(void) {
   if (!ok) { SnesHdGpuDestroy(g); return NULL; }
   fprintf(stderr, "SNES HD GPU available: %s, max texture%u, source layers%u, affine %s\n",
             glGetString(GL_RENDERER), g->max_texture, g->max_layers,
-            !g->affine_program ? "off" : g->fp64 ? "double" : "single + CPU plane");
+            !g->affine_program ? "off" : g->fp64 ? "double" : HD_GLES ? "fixed point" : "single + CPU plane");
   return g;
 }
 void SnesHdGpuReset(SnesHdGpu *g) {
@@ -322,7 +365,10 @@ bool SnesHdGpuReadStats(SnesHdGpu *g, bool wait, SnesHdGpuStats *stats) {
   if (!g || !stats) return false;
   if (g->stats.gpu_timestamps && g->query_pending) {
     unsigned slot = (g->query_pending - 1) % kQueryFrames;
-    GLint ready = 0; glGetQueryObjectiv(g->queries[slot][2], GL_QUERY_RESULT_AVAILABLE, &ready);
+    GLint ready = 0;
+#if !HD_GLES
+    glGetQueryObjectiv(g->queries[slot][2], GL_QUERY_RESULT_AVAILABLE, &ready);
+#endif
     if (ready || wait) {
       uint64_t t[3];
       for (unsigned i = 0; i < 3; ++i) g->query_result(g->queries[slot][i], GL_QUERY_RESULT, &t[i]);
@@ -344,6 +390,41 @@ static int32_t hd_coordinate(double t, double step, int32_t *fraction) {
   *fraction = (int32_t)floor((t - w) * 65536.0) | (step == 0.0 ? 65536 : 0);
   return (int32_t)w;
 }
+#if HD_GLES
+/* One axis of a camera row for HD_FIXED: the texel under sample 0 and the step
+ * between samples, each as whole texels and a Q20 fraction. Half a row's worth
+ * of rounding is added, so that a sample exactly on a texel edge stays past it
+ * (what hd_canonical does in double precision). */
+static bool hd_fixed(double origin, double step, unsigned columns, uint32_t base[2], uint32_t delta[2]) {
+  if (!(fabs(origin) < 1e9) || !(fabs(step) < 1e6)) return false;
+  double b = floor(origin * 1048576.0 + 0.5) + columns / 2, d = floor(step * 1048576.0 + 0.5);
+  double bw = floor(b / 1048576.0), dw = floor(d / 1048576.0);
+  base[0] = (uint32_t)(int32_t)bw; base[1] = (uint32_t)(b - bw * 1048576.0);
+  delta[0] = (uint32_t)(int32_t)dw; delta[1] = (uint32_t)(d - dw * 1048576.0);
+  return true;
+}
+static bool hd_fixed_rows(SnesHdGpu *g, const SnesHdView *v, unsigned height,
+                          unsigned scale, unsigned sampling) {
+  if (v->width * scale > kHdFixedColumns) return false;
+  if (g->affine32_height != height) {
+    uint32_t *a = realloc(g->affine32, (size_t)height * 32); if (!a) return false;
+    g->affine32 = a; g->affine32_height = height;
+  }
+  for (unsigned row = 0; row < height; ++row) {
+    uint32_t py = (uint32_t)((row / sampling) * 2u + 1u) * (v->height * scale / sampling) /
+        ((height / sampling) * 2u) * sampling + row % sampling;
+    unsigned y = py / scale;
+    const double left = y < v->height ? g->metadata[y * 24 + 10] : 0, *t = g->affine + row * 4;
+    uint32_t *o = g->affine32 + row * 8, base[2], delta[2];
+    for (unsigned axis = 0; axis < 2; ++axis) {
+      if (!hd_fixed((t[axis] + left * t[axis + 2]) / 256.0, t[axis + 2] / 256.0 / scale,
+                    v->width * scale, base, delta)) return false;
+      o[axis] = base[0]; o[axis + 2] = base[1]; o[axis + 4] = delta[0]; o[axis + 6] = delta[1];
+    }
+  }
+  return true;
+}
+#else
 static bool hd_cpu_planes(SnesHdGpu *g, const SnesHdView *v, unsigned height,
                           unsigned scale, unsigned sampling) {
   size_t columns = v->width + 1, need = columns * height * 4;
@@ -373,6 +454,7 @@ static bool hd_cpu_planes(SnesHdGpu *g, const SnesHdView *v, unsigned height,
   }
   return true;
 }
+#endif
 static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale,
                    unsigned width, unsigned height, const uint32_t *native_override,
                    size_t native_pitch, const uint32_t *overlay_override, size_t overlay_pitch, unsigned sampling) {
@@ -484,7 +566,13 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
     }
     m[20] = j->map_offset_x; m[21] = j->map_offset_y; m[22] = j->composition; m[23] = 0;
   }
+#if HD_GLES
+  if (affine && !hd_fixed_rows(g, &v, height, scale, sampling)) return false;
+  const bool coordinate_plane = false;
+#else
   if (affine && !g->fp64 && !hd_cpu_planes(g, &v, height, scale, sampling)) return false;
+  const bool coordinate_plane = affine && !g->fp64;
+#endif
   HdState saved; hd_save(&saved); glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1); glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
   unsigned query = (unsigned)g->stats.frames % kQueryFrames;
@@ -525,9 +613,9 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
   uploaded += (uint64_t)v.width * v.height * 16 + v.height * (512 + 96) + height * 32;
   if (g->stats.gpu_timestamps) g->query_counter(g->queries[query][1], GL_TIMESTAMP);
   glBindVertexArray(g->vao); glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND);
-  glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_FRAMEBUFFER_SRGB);
+  glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); hd_srgb_off();
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-  if (affine && !g->fp64) {
+  if (coordinate_plane) {
     hd_bind(g, 8);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -569,7 +657,7 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
   glUniform1i(glGetUniformLocation(program, "sampling"), sampling);
   glUniform1i(glGetUniformLocation(program, "brightness_truncate"), g_ppu_brightness_truncate != 0);
   glViewport(0, 0, width, height); glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND);
-  glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_FRAMEBUFFER_SRGB);
+  glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); hd_srgb_off();
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glDrawArrays(GL_TRIANGLES, 0, 3);
   if (g->stats.gpu_timestamps) {
     g->query_counter(g->queries[query][2], GL_TIMESTAMP); g->query_pending = query + 1;
@@ -622,7 +710,7 @@ bool SnesHdGpuDrawLayers(SnesHdGpu *g, const SnesHdFrame *f, unsigned scale,
     glUniform1i(glGetUniformLocation(g->sample_program,"plane"),0);
     glUniform1i(glGetUniformLocation(g->sample_program,"samples"),samples);
     glViewport(0,0,width,height);glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);
-    glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_FRAMEBUFFER_SRGB);
+    glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);hd_srgb_off();
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDrawArrays(GL_TRIANGLES,0,3);
     if (g->stats.gpu_timestamps) g->query_counter(g->queries[(g->stats.frames-1)%kQueryFrames][2],GL_TIMESTAMP);
     g->stats.requested_width/=samples;g->stats.requested_height/=samples;
@@ -691,7 +779,7 @@ unsigned SnesHdGpuWarm(SnesHdGpu *g) {
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
   glBindVertexArray(g->vao); glViewport(0, 0, 1, 1);
   glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST);
-  glDisable(GL_CULL_FACE); glDisable(GL_FRAMEBUFFER_SRGB);
+  glDisable(GL_CULL_FACE); hd_srgb_off();
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   static const char *const names[kHdTextures] = {"native_plane", "object_plane",
       "palette_plane", "metadata", "picture", "tilemaps", "affine_plane",

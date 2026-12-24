@@ -35,14 +35,20 @@ def main():
         folder = Path(directory)
         vert = folder / 'hd.vert'
         vert.write_bytes(vertex.encode('utf-8'))
+        vert_es = folder / 'hd_es.vert'
+        vert_es.write_bytes(vertex.replace('#version 330 core', '#version 300 es').encode('utf-8'))
+        es = ('#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;'
+              'precision highp usampler2D;precision highp isampler2D;precision highp usampler2DArray;\n')
         for name, prefix, body in (
                 ('register', '#version 330 core\n', fragment),
                 ('affine single', '#version 330 core\n#define HD_AFFINE 1\n', fragment),
                 ('affine double', '#version 400 core\n#define HD_AFFINE 1\n#define HD_FP64 1\n', fragment),
-                ('coordinate', '#version 400 core\n#define HD_AFFINE 1\n#define HD_FP64 1\n', coordinate)):
+                ('coordinate', '#version 400 core\n#define HD_AFFINE 1\n#define HD_FP64 1\n', coordinate),
+                ('ES register', es, fragment),
+                ('ES affine fixed', es + '#define HD_AFFINE 1\n#define HD_FIXED 1\n', fragment)):
             frag = folder / (name + '.frag')
             frag.write_bytes((prefix + body).encode('utf-8'))
-            subprocess.run([args.validator, '-l', str(vert), str(frag)], check=True)
+            subprocess.run([args.validator, '-l', str(vert_es if prefix.startswith(es) else vert), str(frag)], check=True)
             print('PASS HD GLSL compile/link:', name, flush=True)
 
 

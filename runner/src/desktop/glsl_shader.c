@@ -211,6 +211,8 @@ static bool GlslShader_ReadPresetFile(GlslShader *gs, const char *filename) {
       ;
     else if (strcmp(line, "textures") == 0 && gs->first_texture == NULL)
       ParseTextures(gs, value);
+    else if (strcmp(line, "native_lines") == 0)
+      gs->native_lines = ParseBool(value, NULL);
     else if (strcmp(line, "parameters") == 0)
       ParseParameters(gs, value);
     else if (!ParseTextureKeyValue(gs, line, value) && !ParseParameterKeyValue(gs, line, value))

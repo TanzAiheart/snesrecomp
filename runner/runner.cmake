@@ -1163,8 +1163,9 @@ endfunction()
 function(snesrecomp_target_gles3_shaders target)
     snesrecomp_target_glsl_shader(${target})
     target_sources(${target} PRIVATE
-        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/gles_present.c)
-    target_compile_definitions(${target} PRIVATE SNESRECOMP_GLES3_SHADERS=1)
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/gles_present.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/hd_gpu.c)
+    target_compile_definitions(${target} PRIVATE SNESRECOMP_GLES3_SHADERS=1 SNESRECOMP_HD_GPU=1)
     if(ANDROID)
         target_link_libraries(${target} PRIVATE GLESv3)
     else()

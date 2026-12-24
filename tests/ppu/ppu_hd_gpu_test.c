@@ -1,4 +1,6 @@
-/* Independent native/CPU-HD scenes are reused as a black-box GPU oracle. */
+/* Independent native/CPU-HD scenes are reused as a black-box GPU oracle.
+ * With SNESRECOMP_GLES3_SHADERS=1 the same scenes run on OpenGL ES 3, the
+ * renderer Android uses (docs/GPU_HD_MODE7.md). */
 #define main old_ppu_hd_test_main
 #include "ppu_mode7_hd_test.c"
 #undef main
@@ -7,11 +9,30 @@
 #undef main
 #include "desktop/hd_gpu.h"
 #include "desktop/present_shader.h"
+#if SNESRECOMP_GLES3_SHADERS
+#include <GLES3/gl3.h>
+#define GLES 1
+#define ogl_LoadFunctions() 1
+/* Fixed-point camera rows hold this many samples (hd_gpu.c). */
+#define CAMERA_FITS(samples) ((samples) <= 4094)
+#else
 #include "gl_core_3_1.h"
+#define GLES 0
+#define CAMERA_FITS(samples) 1
+#endif
 #include "desktop/sdl_compat.h"
 #include <time.h>
 
 static GLuint target, framebuffer;
+static void read_pixels(int x, int y, int w, int h, uint32_t *argb) {
+#if GLES
+  glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, argb);
+  for (int i = 0; i < w * h; ++i)
+    argb[i] = (argb[i] & 0xff00ff00u) | (argb[i] & 255) << 16 | (argb[i] >> 16 & 255);
+#else
+  glReadPixels(x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE, argb);
+#endif
+}
 static unsigned target_w, target_h;
 static GLint max_texture;
 /* Single-precision camera rows may differ at texel edges; count them. */
@@ -50,7 +71,7 @@ static void compare_roi(SnesHdGpu *g, const SnesHdFrame *f, unsigned scale,
                          unsigned x, unsigned y, unsigned width, unsigned height) {
   uint32_t cpu[4096], gpu[4096]; CHECK(width * height <= 4096);
   CHECK(SnesHdFrameRenderRegion(f, scale, x, y, width, height, cpu, width * 4));
-  glReadPixels(x, y, width, height, GL_BGRA, GL_UNSIGNED_BYTE, gpu);
+  read_pixels(x, y, width, height, gpu);
   for (unsigned i = 0; i < width * height; ++i)
     if (!tolerate(cpu[i], gpu[i])) {
       fprintf(stderr, "GPU mismatch scale%u pixel%u,%u cpu%06x gpu%06x\n",
@@ -62,7 +83,7 @@ static void compare_visible(SnesHdGpu *g,const SnesHdFrame *f,unsigned scale) {
   enum { w=137,h=7 };
   SnesHdView v; CHECK(SnesHdFrameView(f,&v));
   make_target(w,h);CHECK(SnesHdGpuDraw(g,f,scale,w,h));
-  uint32_t gpu[w*h];glReadPixels(0,0,w,h,GL_BGRA,GL_UNSIGNED_BYTE,gpu);
+  uint32_t gpu[w*h];read_pixels(0,0,w,h,gpu);
   for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x) {
     unsigned px=(2*x+1)*v.width*scale/(2*w),py=(2*y+1)*v.height*scale/(2*h);
     uint32_t expected;CHECK(SnesHdFrameRenderRegion(f,scale,px,py,1,1,&expected,4));
@@ -70,6 +91,7 @@ static void compare_visible(SnesHdGpu *g,const SnesHdFrame *f,unsigned scale) {
   }
 }
 
+#if !GLES
 /* Exact nearest resolve must agree with the visible-sample pixel centers.
  * Interpolated floating UVs can choose the adjacent texel at exact integer
  * boundaries, especially when the window is not a divisor of the HD raster. */
@@ -104,7 +126,7 @@ static void test_nearest_presentation(void) {
     glUniform1i(glGetUniformLocation(program,"exactNearest"),1);
     glUniform4i(glGetUniformLocation(program,"nearestViewport"),ox,oy,w,h);
     glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);
-    glReadPixels(ox,oy,w,h,GL_BGRA,GL_UNSIGNED_BYTE,actual);
+    read_pixels(ox,oy,w,h,actual);
     unsigned differences=0;
     for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x) {
       unsigned sx=(2*x+1)*sw/(2*w),sy=(2*(h-1-y)+1)*sh/(2*h);
@@ -116,12 +138,14 @@ static void test_nearest_presentation(void) {
   glBindVertexArray(0);glUseProgram(0);glDeleteVertexArrays(1,&vao);
   glDeleteTextures(1,&source);glDeleteProgram(program);glDeleteShader(vs);glDeleteShader(fs);
 }
+#endif
 int main(void) {
   SDL_SetMainReady();
   CHECK(SDL_Init(SDL_INIT_VIDEO));
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, GLES ? 3 : 4);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
+      GLES ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
   SDL_Window *window = SDL_CreateWindow("SNES HD GPU automated test", 64, 64,
       SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN); CHECK(window);
   SDL_GLContext context = SDL_GL_CreateContext(window); CHECK(context);
@@ -130,7 +154,9 @@ int main(void) {
   SnesHdGpu *g = SnesHdGpuCreate(); CHECK(g);
   CHECK(SnesHdGpuSupportsAffine(g)); exact_affine = SnesHdGpuAffineExact(g);
   glGenFramebuffers(1, &framebuffer);
+#if !GLES
   test_nearest_presentation();
+#endif
   unsigned comparisons = 0;
   test_clipped_math();
   for (unsigned flags = 0; flags < 4; ++flags) {
@@ -145,7 +171,7 @@ int main(void) {
     static const unsigned projection_scales[] = {2, 3, 8, 33, 64};
     for (unsigned s = 0; s < countof(projection_scales); ++s) {
       unsigned scale = projection_scales[s];
-      if (!target_fits(288*scale, 64*scale)) continue;
+      if (!target_fits(288*scale, 64*scale) || !CAMERA_FITS(288*scale)) continue;
       make_target(288*scale, 64*scale);
       CHECK(SnesHdGpuDraw(g, f, scale, 288*scale, 64*scale));
       compare_roi(g, f, scale, 3*scale, 20*scale, 64, 32);
@@ -158,15 +184,15 @@ int main(void) {
     SnesHdFrame *f=projection_fixture_sampling(flags,true,true,samples);
     static const unsigned aa_scales[]={1,3,8};
     for(unsigned s=0;s<countof(aa_scales);++s) {
-      unsigned scale=aa_scales[s];make_target(288*scale,64*scale);
+      unsigned scale=aa_scales[s];if(!CAMERA_FITS(288*scale*samples))continue;make_target(288*scale,64*scale);
       CHECK(SnesHdGpuDraw(g,f,scale,288*scale,64*scale));
       compare_roi(g,f,scale,20*scale,20*scale,32,32);
       compare_visible(g,f,scale);comparisons++;
     }
-    compare_visible(g,f,64);
+    if (CAMERA_FITS(288*64*samples)) compare_visible(g,f,64);
     SnesHdFrameDestroy(f);
   }
-  static const unsigned scales[] = {1, 2, 3, 4, 16, 32, 64};
+  static const unsigned scales[] = {1, 2, 3, 4, 8, 14, 16, 32, 64};
   /* Brightness 1-15 under both rules: the shader must follow
    * g_ppu_brightness_truncate as the CPU raster jobs do. */
   for (int truncate = 0; truncate < 2; ++truncate) {
@@ -184,6 +210,7 @@ int main(void) {
     SnesHdFrame *f = scene(288);
     for (unsigned s = 0; s < countof(scales); ++s) {
       unsigned scale = scales[s], w, h;
+      if (!CAMERA_FITS(288 * scale)) continue;
       CHECK(SnesHdGpuAdmit(g, 288, HEIGHT, scale, (size_t)1024 * 1024 * 1024, &w, &h));
       make_target(w, h); CHECK(SnesHdGpuDraw(g, f, scale, w, h));
       if (w == 288 * scale && h == HEIGHT * scale) {
@@ -225,6 +252,7 @@ int main(void) {
     CHECK(SnesHdFrameSeal(f));
     for (unsigned s = 0; s < countof(scales); ++s) {
       unsigned scale = scales[s], w, h;
+      if (!CAMERA_FITS(288 * scale)) continue;
       CHECK(SnesHdGpuAdmit(g, 288, HEIGHT, scale, (size_t)1024 * 1024 * 1024, &w, &h));
       make_target(w, h); CHECK(SnesHdGpuDraw(g, f, scale, w, h));
       if (w == 288 * scale && h == HEIGHT * scale) {
@@ -263,9 +291,10 @@ int main(void) {
       memcpy(j.affine, t, sizeof(t)); CHECK(SnesHdFrameSetLine(f, y, &j));
     }
     CHECK(SnesHdFrameSeal(f));
-    static const unsigned steep_scales[] = {1, 16, 24, 32, 33, 40, 48, 56, 64};
+    static const unsigned steep_scales[] = {1, 3, 8, 14, 16, 24, 32, 33, 40, 48, 56, 64};
     for (unsigned s = 0; s < countof(steep_scales); ++s) {
       unsigned scale = steep_scales[s], w, h;
+      if (!CAMERA_FITS(288 * scale)) continue;
       CHECK(SnesHdGpuAdmit(g, 288, HEIGHT, scale, (size_t)1024 * 1024 * 1024, &w, &h));
       make_target(w, h); CHECK(SnesHdGpuDraw(g, f, scale, w, h));
       if (w == 288 * scale && h == HEIGHT * scale) {
@@ -281,7 +310,7 @@ int main(void) {
    * explicit opaque-black foreground and caller GL state restoration. */
   setup(); PpuSetExtraSpace(&p,16);
   SnesHdFrame *presented = scene(288);
-  enum { pw = 137, ph = 7 };
+  enum { pw = 137, ph = 7, big = GLES ? 8 : 64 };
   uint32_t foreground[288 * HEIGHT];
   for (unsigned y = 0; y < HEIGHT; ++y) for (unsigned x = 0; x < 288; ++x)
     foreground[y * 288 + x] = x & 1 ? 0xff123456 : 0xff000000;
@@ -289,22 +318,23 @@ int main(void) {
   GLint saved_fbo, restored_fbo, vp[4]; glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&saved_fbo);
   SnesHdGpuImage image;
   CHECK(!SnesHdGpuAdmit(g,288,HEIGHT,64,1,&target_w,&target_h));
-  CHECK(SnesHdGpuRender(g,presented,64,pw,ph,true,128u*1024u*1024u,
+  CHECK(SnesHdGpuRender(g,presented,big,pw,ph,true,128u*1024u*1024u,
       NULL,0,foreground,288*4,&image));
   CHECK(image.visible_samples && image.width==pw && image.height==ph);
   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&restored_fbo);CHECK(saved_fbo==restored_fbo);
   glGetIntegerv(GL_VIEWPORT,vp);CHECK(vp[0]==5 && vp[1]==6 && vp[2]==11 && vp[3]==12);
   glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,image.texture,0);
-  uint32_t visible[pw*ph]; glReadPixels(0,0,pw,ph,GL_BGRA,GL_UNSIGNED_BYTE,visible);
+  uint32_t visible[pw*ph]; read_pixels(0,0,pw,ph,visible);
   for (unsigned y=0;y<ph;++y) for (unsigned x=0;x<pw;++x) {
-    unsigned nx=((2*x+1)*288*64/(2*pw))/64;
+    unsigned nx=((2*x+1)*288*big/(2*pw))/big;
     CHECK((visible[y*pw+x]&0xffffff)==(foreground[nx]&0xffffff));
   }
   CHECK(SnesHdFrameView(presented,&(SnesHdView){0}));
   SnesHdFrameDestroy(presented);
   /* The resolve scratch must obey the same memory cap and restore caller GL
    * state on both refusal and a reduced visible target. */
+#if !GLES   /* 73728 samples a row */
   SnesHdFrame *sampled=projection_fixture_sampling(0,true,true,4);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER,saved_fbo);glViewport(5,6,11,12);
   CHECK(!SnesHdGpuRender(g,sampled,64,pw,ph,true,1,NULL,0,NULL,0,&image));
@@ -317,7 +347,7 @@ int main(void) {
   glGetIntegerv(GL_VIEWPORT,vp);CHECK(vp[0]==5 && vp[1]==6 && vp[2]==11 && vp[3]==12);
   glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,image.texture,0);
-  glReadPixels(0,0,image.width,image.height,GL_BGRA,GL_UNSIGNED_BYTE,visible);
+  read_pixels(0,0,image.width,image.height,visible);
   for(unsigned y=0;y<image.height;++y)for(unsigned x=0;x<image.width;++x) {
     uint32_t expected;unsigned px=(2*x+1)*288*64/(2*image.width);
     unsigned py=(2*y+1)*64*64/(2*image.height);
@@ -325,8 +355,9 @@ int main(void) {
     CHECK((visible[y*image.width+x]&0xffffff)==(expected&0xffffff));
   }
   SnesHdFrameDestroy(sampled);
+#endif
   if (!exact_affine) {
-    printf("single-precision camera rows: %lu of %lu samples differ at texel edges\n",
+    printf("inexact camera rows: %lu of %lu samples differ at texel edges\n",
         edge_mismatches, compared_samples);
     CHECK(edge_mismatches * 1000 <= compared_samples);
   }

@@ -52,6 +52,9 @@ public class GameMenu extends View {
         default boolean hasSoundTiming() { return false; }
         /** A music pack is installed: offer the recordings or the game's own music. */
         default boolean hasMusicPack() { return false; }
+        /** What the game's Mode 7 scenes are called, to offer them at the
+         *  screen's resolution ("World map"), or null. */
+        default String mode7Name() { return null; }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -103,7 +106,7 @@ public class GameMenu extends View {
 
     // SnesAndroidCommand (runner/src/desktop/android_host.h)
     static final int SAVE_STATE = 0, LOAD_STATE = 1, RESET = 2, SPEED = 3, VOLUME = 4, SHOW_FPS = 5,
-            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9, MUSIC = 10;
+            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9, MUSIC = 10, MODE7 = 11;
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
@@ -166,6 +169,7 @@ public class GameMenu extends View {
         engine.post(SHOW_FPS, prefs.getBoolean("fps", false) ? 1 : 0, null);
         engine.post(SCREEN, SHAPE_VALUES[shape()], null);
         if (shader() != 0) applyShader(shader());
+        applyMode7();
         applyTiming();
         applyMusic();
     }
@@ -237,6 +241,19 @@ public class GameMenu extends View {
         });
     }
 
+    private boolean smoothMode7() { return host.mode7Name() != null && prefs.getBoolean("mode7", false); }
+
+    private void applyMode7() {
+        if (host.mode7Name() == null) return;
+        final boolean on = smoothMode7();
+        engine.await(engine.post(MODE7, on ? 1 : 0, null), ok -> {
+            if (ok || !on) return;
+            engine.say(host.mode7Name() + ": Smooth doesn't run on this phone");
+            prefs.edit().remove("mode7").apply();
+            invalidate();
+        });
+    }
+
     private void applyVolume() {
         engine.post(VOLUME, prefs.getBoolean("mute", false) ? 0 : prefs.getInt("volume", 100), null);
     }
@@ -273,6 +290,7 @@ public class GameMenu extends View {
             case 0:
                 r.add(pick("shape", "Screen shape", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
+                if (host.mode7Name() != null) r.add(pick("mode7", host.mode7Name(), smoothMode7() ? "Smooth" : "Vanilla"));
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
                 break;
             case 1:
@@ -340,6 +358,10 @@ public class GameMenu extends View {
                 applyShader(f);
                 break;
             }
+            case "mode7":
+                e.putBoolean("mode7", !smoothMode7()).apply();
+                applyMode7();
+                break;
             case "fps": {
                 boolean on = !prefs.getBoolean("fps", false);
                 e.putBoolean("fps", on).apply();

@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "sdl_compat.h"
+#include "snes/hd_jobs.h"
 
 /* A frame and where it goes. All pixels are XRGB/ARGB8888. */
 typedef struct SnesGlesFrame {
@@ -24,6 +25,11 @@ typedef struct SnesGlesFrame {
   int blur_w, blur_h;
   const uint32_t *overlay;       /* premultiplied, over the picture, or NULL */
   int overlay_w, overlay_h;
+  /* The frame's Mode 7 rows to draw at `hd_scale` times the detail, or NULL;
+   * used after SnesGlesPresent_SetHd(true). `hd_osd` is w x h, premultiplied. */
+  const SnesHdFrame *hd;
+  const uint32_t *hd_osd;
+  unsigned hd_scale;
 } SnesGlesFrame;
 
 /* Make an ES 3 context on `window` and build `preset`. On success the context
@@ -37,6 +43,11 @@ bool SnesGlesPresent_Active(void);
  * when the preset could not be built; the plain picture is drawn then too. */
 bool SnesGlesPresent_SetShader(const char *preset);
 bool SnesGlesPresent_ShaderLoaded(void);
+
+/* High resolution Mode 7 (hd_gpu.h). Builds its programs now, not in play.
+ * False when the device cannot run it; frames are then drawn as they are. */
+bool SnesGlesPresent_SetHd(bool on);
+bool SnesGlesPresent_HdReady(void);
 
 /* The app came back and Android had thrown its GL contexts away. Drops every
  * handle without touching GL; call Open again. */

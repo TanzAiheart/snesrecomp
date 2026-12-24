@@ -95,6 +95,9 @@ typedef struct GlslShader {
   uint gl_vbo;
   uint frame_count;
   int max_prev_frame;
+  /* Preset key `native_lines`: scanlines come from the picture's rows, so a
+   * high resolution picture must keep the console's number of them. */
+  bool native_lines;
   GlTextureWithSize prev_frame[8];
 } GlslShader;
 

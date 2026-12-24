@@ -12,8 +12,8 @@ Mode7Scale = 8
 
 Auto presentation uses desktop OpenGL when available. Explicit renderer choices
 remain explicit. Unsupported scenes/devices use native output; the default
-never starts an expanded CPU renderer. SDL/Android and builds with
-`SNESRECOMP_HD_GPU=OFF` retain native rendering. Ordinary 2D frames allocate no
+never starts an expanded CPU renderer. SDL and builds with
+`SNESRECOMP_HD_GPU=OFF` retain native rendering; Android is below. Ordinary 2D frames allocate no
 HD packet or GPU source cache. Frame blending currently uses native output.
 
 ## Capture and presentation
@@ -42,6 +42,24 @@ HUD/OSD pixels. The presenter restores caller GL state and preserves native
 frames for debugging, snapshots, rewind and unsupported rows. GL3.3 handles
 register jobs; interpolated double-precision camera jobs require GL4. The
 portable bounded ROI consumer remains available as a reference/host fallback.
+
+## Android (OpenGL ES 3)
+
+`SNESRECOMP_GLES3_SHADERS` builds compile the same renderer for ES 3, drawn by the
+presenter that runs shader presets (`gles_present.c`). It is off until the app menu
+asks (`kSnesAndroid_Mode7`); a title shows the choice by naming its scenes in
+`GameMenu.Host.mode7Name()`. `Mode7Enabled` is ignored there.
+
+- ES 3 has no doubles. Rows are stepped in fixed point (20 fraction bits), up to
+  4094 samples a row. Against the CPU reference 0.09% of samples differ, all at a
+  texel's edge.
+- Without a preset the picture has its size on screen. With one it is the smallest
+  whole multiple of the frame that covers the screen.
+- A preset with `native_lines = "true"` draws scanlines from the picture's rows, so
+  it gets the console's number of rows, each the average of the finer ones.
+- Opening the menu runs one more frame with its rows kept, so the choice shows
+  behind the menu.
+- Keeping the rows cost 0.8 ms a frame on a PC. Not measured on a phone.
 
 ## Qualification and consumers
 

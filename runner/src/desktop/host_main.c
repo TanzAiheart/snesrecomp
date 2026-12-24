@@ -260,6 +260,7 @@ void OpenGLRenderer_Create(struct RendererFuncs *funcs);
 #endif
 #if SNESRECOMP_GLES3_SHADERS
 #include "gles_present.h"
+static void GlesSetHd(const SnesHdFrame *hd, const uint32_t *osd);
 #endif
 
 /* ── Symbols the framework leaves to the host ─────────────────────────────── */
@@ -1677,6 +1678,19 @@ static void RendererApply(int choice) {
   }
 }
 
+/* One more frame before the app menu's pause, with its Mode 7 rows kept, so that
+ * choosing high resolution Mode 7 shows behind the menu at once. */
+static bool g_hd_peek;
+
+/* Whether the running presenter draws high resolution Mode 7 rows. */
+static bool HdPresenter(void) {
+#if SNESRECOMP_GLES3_SHADERS
+  return SnesGlesPresent_HdReady();
+#else
+  return g_config.output_method == kOutputMethod_OpenGL;
+#endif
+}
+
 static void PreparePpuFrame(void) {
   int drawable_width = 0, drawable_height = 0;
   if (g_renderer_funcs.GetOutputSize)
@@ -1719,8 +1733,7 @@ static void PreparePpuFrame(void) {
   PpuBindHiresSurface(g_ppu,
       !g_game->draw_frame || g_game->draw_hires_frame ? g_hires_pixels : NULL,
       (g_game->native_widescreen ? fw : 256) * 4);
-  if (g_config.mode7.enabled && !g_game->hd_frame &&
-      g_config.output_method == kOutputMethod_OpenGL) {
+  if (!g_game->hd_frame && (g_hd_peek || (g_config.mode7.enabled && HdPresenter()))) {
     if (!g_hd_capture) g_hd_capture = SnesHdCaptureCreate();
     SnesHdCaptureSetSampling(g_hd_capture,g_config.mode7.supersample);
     SnesHdCaptureBind(g_hd_capture, g_ppu, (unsigned)fh);
@@ -3245,6 +3258,8 @@ static void DrawPpuFrameWithPerfImpl(void) {
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
         if (g_config.output_method == kOutputMethod_OpenGL && g_hd_osd_active)
           snesrecomp_opengl_set_hd(hd, g_hd_osd, surface.width * 4);
+#elif SNESRECOMP_GLES3_SHADERS
+        if (g_hd_osd_active) GlesSetHd(hd, g_hd_osd);
 #endif
         g_hd_osd_active = false;
         debug_server_note_composed_frame(destination, (unsigned)pitch,
@@ -3390,6 +3405,8 @@ static void DrawPpuFrameWithPerfImpl(void) {
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
   if (g_config.output_method == kOutputMethod_OpenGL && g_hd_osd_active)
     snesrecomp_opengl_set_hd(hd, g_hd_osd, present_width * render_scale * 4);
+#elif SNESRECOMP_GLES3_SHADERS
+  if (g_hd_osd_active) GlesSetHd(hd, g_hd_osd);
 #endif
   g_hd_osd_active = false;
   /* Use the same completed simulation index as the common WRAM dumper. */
@@ -6439,6 +6456,14 @@ static uint32_t *g_gles_pixels;
 static size_t g_gles_capacity;
 static const uint32_t *g_gles_overlay;
 static int g_gles_overlay_w, g_gles_overlay_h;
+static const SnesHdFrame *g_gles_hd;
+static const uint32_t *g_gles_hd_osd;
+
+/* The next EndDraw's Mode 7 rows. */
+static void GlesSetHd(const SnesHdFrame *hd, const uint32_t *osd) {
+  g_gles_hd = hd;
+  g_gles_hd_osd = osd;
+}
 
 static void GlesRenderer_Destroy(void) {
   SnesGlesPresent_Close();
@@ -6472,7 +6497,9 @@ static void GlesRenderer_EndDraw(void) {
   const bool blurred = !g_present_unseen && SdlBlurWanted() && SdlBlurPrepare(blur);
   g_sdl_locked_pixels = NULL;
   const uint32_t *overlay = g_gles_overlay;
+  const SnesHdFrame *hd = g_gles_hd;
   g_gles_overlay = NULL;                          /* one EndDraw only */
+  g_gles_hd = NULL;
   if (g_present_unseen) return;
   HostProfileToken phase = ProfileStart();
   SnesGlesPresent_Draw(&(SnesGlesFrame){
@@ -6482,7 +6509,8 @@ static void GlesRenderer_EndDraw(void) {
       .view_w = g_sdl_present_rect.w, .view_h = g_sdl_present_rect.h,
       .linear = g_config.linear_filtering,
       .blur = blurred ? blur : NULL, .blur_w = kBlurSdlW, .blur_h = kBlurSdlH,
-      .overlay = overlay, .overlay_w = g_gles_overlay_w, .overlay_h = g_gles_overlay_h});
+      .overlay = overlay, .overlay_w = g_gles_overlay_w, .overlay_h = g_gles_overlay_h,
+      .hd = hd, .hd_osd = g_gles_hd_osd, .hd_scale = g_config.mode7.scale});
   ProfileEnd(SNES_HOST_BLIT, phase);
   phase = ProfileStart();
   if (FrameDelayWanted()) NoteSwapStarted();
@@ -6510,19 +6538,35 @@ static const struct RendererFuncs kGlesRendererFuncs = {
   &GlesRenderer_SetOverlay,
 };
 
-/* Make the running presenter match g_config.shader. False when the preset
- * cannot run here; the picture is then the plain one. */
-static bool GlesApplyShader(void) {
-  if (SnesGlesPresent_Active()) return SnesGlesPresent_SetShader(g_config.shader);
-  if (!g_config.shader || !g_config.shader[0]) return true;
+/* Hand the window over to this presenter, for a preset or for high resolution
+ * Mode 7. */
+static bool GlesOpen(void) {
   if (!g_window || !g_renderer || g_config.output_method == kOutputMethod_SDLSoftware ||
       !SnesGlesPresent_Open(g_window, g_config.shader))
     return false;
   SdlRenderer_Destroy();          /* its context, not the window */
   g_renderer_funcs = kGlesRendererFuncs;
   GlesRenderer_Reconfigure();     /* also makes our context current again */
-  host_report_breadcrumb("renderer: OpenGL ES 3 for shader '%s'", g_config.shader);
+  host_report_breadcrumb("renderer: OpenGL ES 3 for shader '%s'", g_config.shader ? g_config.shader : "");
   return true;
+}
+
+/* Make the running presenter match g_config.shader. False when the preset
+ * cannot run here; the picture is then the plain one. */
+static bool GlesApplyShader(void) {
+  if (SnesGlesPresent_Active()) return SnesGlesPresent_SetShader(g_config.shader);
+  return !g_config.shader || !g_config.shader[0] || GlesOpen();
+}
+
+/* The same for g_config.mode7.enabled; turned back off when it cannot run. */
+static bool GlesApplyHd(void) {
+  if (g_config.mode7.enabled && !SnesGlesPresent_Active() && !GlesOpen()) {
+    g_config.mode7.enabled = false;
+    return false;
+  }
+  if (SnesGlesPresent_SetHd(g_config.mode7.enabled)) return true;
+  g_config.mode7.enabled = false;
+  return false;
 }
 
 /* Back from the background without a GL context: start over, and with the SDL
@@ -6531,6 +6575,7 @@ static void GlesContextLost(void) {
   if (!SnesGlesPresent_Active()) return;
   SnesGlesPresent_ContextLost();
   if (SnesGlesPresent_Open(g_window, g_config.shader)) {
+    SnesGlesPresent_SetHd(g_config.mode7.enabled);
     GlesRenderer_Reconfigure();
     return;
   }
@@ -8613,6 +8658,10 @@ error_reading:;
   }
 #if SNESRECOMP_GLES3_SHADERS
   if (!capture_mode && game->shader_supported) GlesApplyShader();
+#if SNES_HOST_ANDROID_REQUESTS
+  g_config.mode7.enabled = false;   /* the app menu asks for it */
+#endif
+  if (!capture_mode) GlesApplyHd();
 #endif
   host_report_breadcrumb("renderer initialized: %s",
 #if SNESRECOMP_GLES3_SHADERS
@@ -9052,7 +9101,13 @@ error_reading:;
     }
 
 #if SNES_HOST_ANDROID_REQUESTS
-    if(snesrecomp_android_commands(&running,&g_paused)) GameReset();
+    {
+      const bool was_paused = g_paused;
+      if(snesrecomp_android_commands(&running,&g_paused)) GameReset();
+#if SNESRECOMP_GLES3_SHADERS
+      g_hd_peek = g_paused && (g_hd_peek || !was_paused);
+#endif
+    }
     if(!running) { exit_reason="Android return to launcher"; break; }
     RunAndroidRequests();
 #endif
@@ -9136,7 +9191,7 @@ error_reading:;
       SDL_Delay(16);
       continue;
     }
-    if (g_paused && !prepare_frame && !g_savestate_menu_hotkey && !g_state_menu_pad_hotkey && !g_rewind_hotkey &&
+    if (g_paused && !prepare_frame && !g_hd_peek && !g_savestate_menu_hotkey && !g_state_menu_pad_hotkey && !g_rewind_hotkey &&
         !g_open_launcher_hotkey && !g_settings_menu_hotkey) {
       SnesRa_Idle();
       g_present_alpha = 1;
@@ -9511,7 +9566,7 @@ error_reading:;
       GameReset();
       continue;   /* guest was frozen: no frame to run or present */
     }
-    if (g_paused && !prepare_frame) continue;
+    if (g_paused && !prepare_frame && !g_hd_peek) continue;
     /* The script ticks HERE, after every path that can leave this iteration
      * without running a frame. Ticked above the overlay checks, an
      * iteration that opened a panel consumed a script frame the guest never
@@ -9655,6 +9710,7 @@ error_reading:;
      * inert. */
     if (!runahead_captured)
       CaptureSimulationFrame(frameCtr);
+    g_hd_peek = false;
 #if SNESRECOMP_STANDARD_REVIEW
     if (prepare_frame) {
       g_review_refresh = false;
@@ -10506,6 +10562,9 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
     if (r->value >= 0) g_config.display_aspect = (uint8)SnesDisplayAspect_Clamp(r->value);
     return true;
 #if SNESRECOMP_GLES3_SHADERS
+  case kSnesAndroid_Mode7:
+    g_config.mode7.enabled = r->value != 0;
+    return GlesApplyHd();
   case kSnesAndroid_Shader: {
     static char preset[sizeof(r->text)];   /* g_config.shader points here */
     snprintf(preset, sizeof(preset), "%s", r->text);
