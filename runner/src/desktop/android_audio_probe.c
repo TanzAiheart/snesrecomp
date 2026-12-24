@@ -88,20 +88,31 @@ static AAudioStream *Open(void) {
 static void *Run(void *unused) {
   (void)unused;
   static const int16_t silence[2 * kBlock];
+  bool failed = false;
   while (atomic_load(&s_run)) {
     AAudioStream *s = Open();
-    if (!s) { usleep(500000); continue; }
+    if (!s) {
+      if (!failed) fprintf(stderr, "[sound] Android output: cannot open a stream to time\n");
+      failed = true;
+      usleep(500000);
+      continue;
+    }
     const double rate = a.getSampleRate(s);
     const bool fast = a.getPerformanceMode(s) == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY;
     atomic_store(&s_path, fast ? 1 : 2);
     int blocks = 0;
+    bool told = false;
     double mean = 0;
     /* Until switched off, or the output changes (write then fails). */
     while (atomic_load(&s_run) && a.write(s, silence, kBlock, 500000000) >= 0) {
       if (++blocks % 10) continue;
       int64_t frame, at;
       struct timespec t;
-      if (a.getTimestamp(s, CLOCK_MONOTONIC, &frame, &at) != AAUDIO_OK) continue;
+      if (a.getTimestamp(s, CLOCK_MONOTONIC, &frame, &at) != AAUDIO_OK) {
+        if (blocks == 500 && mean == 0)
+          fprintf(stderr, "[sound] Android output: the phone does not report its delay\n");
+        continue;
+      }
       clock_gettime(CLOCK_MONOTONIC, &t);
       const double now = t.tv_sec * 1e9 + t.tv_nsec;
       /* The next frame written is heard once all before it are. */
@@ -109,9 +120,12 @@ static void *Run(void *unused) {
       if (ms < 0 || ms > 3000) continue;
       mean = mean > 0 ? mean + (ms - mean) * 0.1 : ms;
       atomic_store(&s_delay_us, (int)(mean * 1000));
-      if (blocks == 200)
+      if (blocks >= 200 && !told) {
+        told = true;
         fprintf(stderr, "[sound] Android output: %s path, %.0f Hz, burst %d, buffer %d, %.0f ms to be heard\n",
                 fast ? "fast" : "slow", rate, a.getFramesPerBurst(s), a.getBufferSizeInFrames(s), mean);
+        fflush(stderr);
+      }
     }
     a.requestStop(s);
     a.closeStream(s);
