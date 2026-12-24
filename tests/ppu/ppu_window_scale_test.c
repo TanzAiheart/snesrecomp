@@ -195,6 +195,23 @@ int main(void) {
     expect_span(ppu, buf, &(Case){B, B, B, 64, 191, -1, false}, 64, 191,
                 "no policy, centred box");
 
+    /* A one-column window at the edge is a parked one: nothing is lit, neither
+     * the side nor the column. At native width it stays that column. */
+    expect_span(ppu, buf, &(Case){0, 0, 0, 0, 0, -1, false}, 0, 0,
+                "native width, one column at the left edge");
+    {
+        static const int parked[] = {0, 255};
+        for (int i = 0; i < 2; i++) {
+            const uint32_t *row = render(
+                ppu, buf, &(Case){B, B, B, parked[i], parked[i], -1, false});
+            int lit = 0;
+            for (int col = 0; col < kWide; col++) lit += (row[col] & 0xffffff) != 0;
+            check(lit == 0, "a parked one-column window is no window");
+        }
+    }
+    expect_span(ppu, buf, &(Case){B, B, B, 0, 1, -1, false}, -B, 1,
+                "two columns at the edge go on into the side");
+
     /* 2. Full screen scaled is the whole frame. */
     expect_span(ppu, buf, &(Case){B, B, B, 0, 255, 0x20, false}, -B, 255 + B,
                 "scaled full-screen window");

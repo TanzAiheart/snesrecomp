@@ -111,15 +111,29 @@ typedef PPU_ALIGN8_PRE struct PpuPixelPrioBufs {
 #undef PPU_ALIGN8_PRE
 #undef PPU_ALIGN8_POST
 
+/* A window of one column at the very edge is how a title parks one it does not
+ * want on a line (a light beam's HDMA table, say): with a side beyond it, it is
+ * no window, not one over the whole side. */
+static inline void PpuWidescreenAdjustPinnedWindow(int screen_left,
+                                                   int screen_right, int *l,
+                                                   int *r) {
+  if (*l == *r && ((*l == 0 && screen_left < 0) ||
+                   (*l == kPpuXPixels - 1 && screen_right > kPpuXPixels))) {
+    *l = 1;
+    *r = 0;
+    return;
+  }
+  if (*l == 0) *l = screen_left;
+  if (*r == kPpuXPixels - 1) *r = screen_right - 1;
+}
+
 static inline void PpuWidescreenAdjustPinnedWindowEdges(
     int screen_left, int screen_right, int *w1l, int *w1r, int *w2l,
     int *w2r) {
   if (screen_left == 0 && screen_right == kPpuXPixels)
     return;
-  if (*w1l == 0) *w1l = screen_left;
-  if (*w1r == kPpuXPixels - 1) *w1r = screen_right - 1;
-  if (*w2l == 0) *w2l = screen_left;
-  if (*w2r == kPpuXPixels - 1) *w2r = screen_right - 1;
+  PpuWidescreenAdjustPinnedWindow(screen_left, screen_right, w1l, w1r);
+  PpuWidescreenAdjustPinnedWindow(screen_left, screen_right, w2l, w2r);
 }
 
 /* Renderer-neutral host-overlay extraction. BG source values deliberately
