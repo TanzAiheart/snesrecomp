@@ -24,12 +24,11 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
   kSnesAndroid_SoundTiming, /* value = 0 or 1, text = the output's name */
   kSnesAndroid_AudioOutput, /* the sound moved; text = the new output's name */
   kSnesAndroid_Music,       /* value = 1: recordings (MSU-1), 0: the game's own */
-  kSnesAndroid_Mode7        /* Mode 7 scenes, value = map | sky << 4 | sprites << 8.
-                             * map: 0 native, 1 at the screen's resolution, 2..5 with
-                             * the art in the file `text` (3 soft, 4 softer, 5 softest).
-                             * sky (rows under a 2x2 mosaic): 0, 1 or 2 the same way;
-                             * 3, 4, 5: 1 with light, medium or strong beams.
-                             * sprites: 0 native, 1 rounded corners, 2 with the art */
+  kSnesAndroid_Mode7        /* Mode 7 scenes: 0 = as the console draws them, or a look of
+                             * the pack in the file `text`. The pack's menu has the
+                             * values (docs/GPU_HD_MODE7.md): bits 0-3 map, 4-7 the art's
+                             * soft variant, 8-11 sky, 12-15 sprites (see SnesHdLook),
+                             * 16 light, 17 use the art, 20-27 beams */
 } SnesAndroidCommand;
 enum { kSnesAndroidScreen_Wide = 3 };  /* the port's own wide picture */
 typedef struct SnesAndroidRequest {

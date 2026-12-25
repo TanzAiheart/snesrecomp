@@ -16,6 +16,9 @@ typedef struct SnesHdGpuStats {
 /* Requires a current desktop OpenGL3.3 context. Missing GPU support returns
  * NULL; all platforms retain the portable frame/ROI consumer. */
 SnesHdGpu *SnesHdGpuCreate(void);
+/* With another fragment shader, such as a pack's (tools/mode7_pack/looks.glsl).
+ * SnesHdLook and the art need one that knows them; the built-in one does not. */
+SnesHdGpu *SnesHdGpuCreateWith(const char *fragment);
 /* Draw once with every program so deferred driver compiles happen now, not on
  * the first Mode 7 frame. Returns the number of programs drawn. */
 unsigned SnesHdGpuWarm(SnesHdGpu *gpu);

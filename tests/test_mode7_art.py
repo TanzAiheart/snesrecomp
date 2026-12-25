@@ -23,7 +23,7 @@ static void fresh(const char *path) {  /* a new reader agrees with the running o
   assert(!memcmp(c, cells, 128 * 128 * 4)); SnesMode7ArtFree(b);
 }
 int main(int argc, char **argv) {
-  if (argc > 2) { SnesMode7Art *a = SnesMode7ArtLoad(argv[1]); SnesMode7ArtFree(a); return a ? 1 : 0; }
+  if (argc > 2 && argv[2][0]) { SnesMode7Art *a = SnesMode7ArtLoad(argv[1]); SnesMode7ArtFree(a); return a ? 1 : 0; }
   SnesMode7Art *a = SnesMode7ArtLoad(argv[1]); assert(a);
   unsigned count; const uint8_t *t = SnesMode7ArtTiles(a, &count);
   assert(count == 4 && t[0] == 1 && t[256] == 2 && t[3 * 256] == 4);
@@ -63,6 +63,9 @@ int main(int argc, char **argv) {
   SnesMode7ArtFigures(a, p, p + 1, 2, W, H);
   assert(GET(2, 1) == 101 && GET(1, 2) == 102 && GET(2, 2) == 103 && GET(1, 1) == 0);
   assert(GET(6, 1) == 1 && GET(5, 2) == 2 && GET(6, 2) == 4 && GET(0, 4) == 1 && GET(11, 5) == 1);
+  const char *shader = SnesMode7ArtShader(a);
+  if (argc > 3) assert(shader && !strcmp(shader, argv[3])); else assert(!shader);
+  assert(!SnesMode7ArtShader(NULL));
   SnesMode7ArtFree(a); SnesMode7ArtFree(NULL);
   return 0;
 }
@@ -104,8 +107,14 @@ def test_mode7_art(tmp_path):
     art = tmp_path / "test.art"
     art.write_bytes(whole)
     subprocess.run([str(exe), str(art)], check=True)
+    looks = b"setting\tk\tN\n" + b"void main(){}\0" + b"M7X1" + struct.pack("<II", 12, 14)
+    art.write_bytes(whole + looks)
+    subprocess.run([str(exe), str(art), "", "void main(){}"], check=True)
     bad = {"empty": b"", "magic": b"X" + whole[1:], "tile": whole.replace(struct.pack("<4I", 1, 2, 3, 2),
                                                                          struct.pack("<4I", 1, 2, 3, 5))}
+    bad["shader end"] = whole + looks.replace(b"\0M7X1", b"xM7X1")
+    bad["shader length"] = whole + looks[:-8] + struct.pack("<II", 12, 1 << 31)
+    bad["menu length"] = whole + looks[:-8] + struct.pack("<II", 0xffffffff, 14)
     for cut in (4, 20, 30, 300, 1500, 3500, len(whole) - 300, len(whole) - 1):
         bad[f"cut{cut}"] = whole[:cut]
     for name, data in bad.items():

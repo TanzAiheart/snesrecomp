@@ -15,6 +15,9 @@
  *            tile numbers count from 1, 0 = none
  *   tiles:   u8[64][4]
  *   figures: u16 w, h; u16 from[h][w], to[h][w]: BGR555, 0x8000 = no sprite
+ *   then, optional: text[menu], text[shader] ending in 0, "M7X1", u32 menu,
+ *   u32 shader. The menu is for the app (MenuPack.java); an app that does
+ *   not know these ignores them.
  */
 enum { kCells = 128, kKey = 12, kMaxFigure = 64 };
 
@@ -29,6 +32,7 @@ typedef struct ArtSet {
 typedef struct ArtFigure { unsigned w, h, first; const uint16_t *from, *to; } ArtFigure;
 
 struct SnesMode7Art {
+  const char *shader;               /* in `file`, or NULL */
   uint8_t *file;
   ArtSet *sets;
   ArtFigure *figures;
@@ -133,6 +137,12 @@ SnesMode7Art *SnesMode7ArtLoad(const char *path) {
     while (ok && f->first < f->w && (f->from[f->first] & 0x8000)) f->first++;
     ok = ok && f->first < f->w;     /* the top row has a dot */
   }
+  if (ok && size >= 12 && !memcmp(file + size - 12, "M7X1", 4)) {
+    uint32_t menu, shader;
+    memcpy(&menu, file + size - 8, 4); memcpy(&shader, file + size - 4, 4);
+    ok = shader && (uint64_t)menu + shader + 12 <= size && !file[size - 13];
+    if (ok) art->shader = (const char *)file + size - 12 - shader;
+  }
   if (!ok) {
     fprintf(stderr, "[mode7-art] not an art file, or damaged\n");
     SnesMode7ArtFree(art);
@@ -142,6 +152,8 @@ SnesMode7Art *SnesMode7ArtLoad(const char *path) {
           art->set_count, art->tile_count, art->figure_count);
   return art;
 }
+
+const char *SnesMode7ArtShader(const SnesMode7Art *art) { return art ? art->shader : NULL; }
 
 void SnesMode7ArtFree(SnesMode7Art *art) {
   if (!art) return;

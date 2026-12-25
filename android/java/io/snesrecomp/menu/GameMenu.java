@@ -52,18 +52,9 @@ public class GameMenu extends View {
         default boolean hasSoundTiming() { return false; }
         /** A music pack is installed: offer the recordings or the game's own music. */
         default boolean hasMusicPack() { return false; }
-        /** What the game's Mode 7 scenes are called, to offer them at the
-         *  screen's resolution ("World map"), or null. */
-        default String mode7Name() { return null; }
-        /** What their sky (rows under a 2x2 mosaic) and their sprites are called,
-         *  to offer each separately, or null. */
-        default String mode7SkyName() { return null; }
-        default String mode7SpritesName() { return null; }
-        /** The file with replacement art for them (docs/GPU_HD_MODE7.md), ""
-         *  when the player hasn't added it, or null when there is no such art.
-         *  With "" the menu shows nothing of all this, and the scenes stay as
-         *  the console drew them. */
-        default String mode7Art() { return null; }
+        /** The player's pack, whose settings join the Display tab (MenuPack), or
+         *  null. Without it there is no trace of them here. */
+        default File pack() { return null; }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -136,6 +127,9 @@ public class GameMenu extends View {
             AMBER = 0xFFF59E0B, AMBER_TXT = 0xFFFCD34D, AMBER_BG = 0xFF3A260B, CHIP = 0xFF233044,
             CHIP_TXT = 0xFFCBD5E1, DANGER = 0xFFFCA5A5, DANGER_BG = 0xFF3F161B, INK = 0xFF0B0F17;
 
+    /** Before the ids of the pack's rows. */
+    private static final String PACK = "pack.";
+
     private static final class Row {
         final String id, label, value;
         final boolean selector, confirm;
@@ -178,7 +172,9 @@ public class GameMenu extends View {
         engine.post(SHOW_FPS, prefs.getBoolean("fps", false) ? 1 : 0, null);
         engine.post(SCREEN, SHAPE_VALUES[shape()], null);
         if (shader() != 0) applyShader(shader());
-        applyMode7();
+        pack = MenuPack.read(host.pack());
+        changed = pack == null ? null : pack.settings.get(0);
+        applyPack();
         applyTiming();
         applyMusic();
     }
@@ -250,76 +246,36 @@ public class GameMenu extends View {
         });
     }
 
-    private static final String[] MAPS = { "Vanilla", "Smooth", "Sharp", "Sharp+", "Sharp++", "Sharp+++" };
-    private static final String[] MAP_HELP = {
-            "Vanilla: the original SNES picture.",
-            "Smooth: the original art, drawn at your phone's resolution.",
-            "Sharp: Smooth, with crisper art and stronger contrast.",
-            "Sharp+: Sharp, but gentler on grass, sand and water.",
-            "Sharp++: Sharp+, with the grass softer still.",
-            "Sharp+++: Sharp++, with softer mountains too." };
+    // ---- the pack's settings ----
 
-    private static final String[] PARTS = { "Vanilla", "Smooth", "Sharp" };
-    private static final String[] SKIES = { "Vanilla", "Smooth", "Sharp", "Smooth+", "Smooth++", "Smooth+++" };
-    /** The order they are offered in; Sharp needs the art and comes last. */
-    private static final int[] SKY_ORDER = { 0, 1, 3, 4, 5, 2 };
-    private static final String[] SKY_HELP = {
-            "Vanilla: the original SNES picture.",
-            "Smooth: clean beams of light in place of blocks.",
-            "Sharp: Smooth, with stronger contrast.",
-            "Smooth+: Smooth, without the steps in the beams.",
-            "Smooth++: long, even beams that keep their detail.",
-            "Smooth+++: the softest beams." };
-    private static final String[] SPRITE_HELP = {
-            "Vanilla: the original pixels.",
-            "Smooth: the same colours, with rounded corners.",
-            "Sharp: the original pixels, with deeper shading." };
+    private MenuPack pack;
+    private boolean packOn;                    // the engine has one of its looks
+    private MenuPack.Setting changed;          // whose choice the bottom line explains
 
-    private boolean hasArt() { String a = host.mode7Art(); return a != null && !a.isEmpty(); }
+    private MenuPack.Choice chosen(MenuPack.Setting s) { return s.choices.get(s.find(prefs.getInt(s.key, 0))); }
 
-    /** Whether there is anything to choose: not while the art is still to be added. */
-    private boolean hasMaps() { return host.mode7Name() != null && !"".equals(host.mode7Art()); }
-
-    /** The chosen one of MAPS. Without the art it is Vanilla until that is back. */
-    private int mode7() {
-        if (!hasMaps()) return 0;
-        int chosen = prefs.getInt("mode7Look", prefs.getBoolean("mode7", false) ? 1 : 0);
-        return Math.min(chosen, hasArt() ? MAPS.length - 1 : 1);
-    }
-
-    /** The chosen one of SKIES for "mode7Sky", or of PARTS for "mode7Sprites". */
-    private int part(String key) {
-        boolean sky = key.equals("mode7Sky");
-        if (!hasMaps() || (sky ? host.mode7SkyName() : host.mode7SpritesName()) == null) return 0;
-        int chosen = Math.min(prefs.getInt(key, 0), (sky ? SKIES : PARTS).length - 1);
-        return chosen == 2 && !hasArt() ? 1 : chosen;
-    }
-
-    private void setMode7(int look) { prefs.edit().putInt("mode7Look", look).remove("mode7").apply(); }
-
-    private void applyMode7() {
-        if (host.mode7Name() == null) return;
-        final int look = mode7(), sky = part("mode7Sky"), sprites = part("mode7Sprites");
-        final boolean art = look >= 2 || sky == 2 || sprites >= 2;
-        engine.await(engine.post(MODE7, look | sky << 4 | sprites << 8, art ? host.mode7Art() : null), ok -> {
-            if (ok || (look | sky | sprites) == 0) return;
-            engine.say(host.mode7Name() + ": " + (art ? "Sharp" : "Smooth") + " doesn't run on this phone");
-            final int most = art ? 1 : 0;
-            setMode7(Math.min(look, most));
-            prefs.edit().putInt("mode7Sky", !art ? 0 : sky == 2 ? 1 : sky).putInt("mode7Sprites", Math.min(sprites, most)).apply();
-            if (art) applyMode7();
+    private void applyPack() {
+        int value = 0;
+        if (pack != null) for (MenuPack.Setting s : pack.settings) value |= chosen(s).value;
+        if (value == 0 && !packOn) return;
+        packOn = value != 0;
+        engine.await(engine.post(MODE7, value, packOn ? host.pack().getPath() : null), ok -> {
+            if (ok || !packOn) return;
+            engine.say("The pack's looks don't run on this phone");
+            SharedPreferences.Editor e = prefs.edit();
+            for (MenuPack.Setting s : pack.settings) e.remove(s.key);
+            e.apply();
+            applyPack();
             invalidate();
         });
     }
 
     /** The line at the bottom: what the choice last changed does. */
     private String help() {
-        if (tab != 0 || !hasMaps()) return null;
-        if (helpRow.equals("mode7Sky")) return host.mode7SkyName() + " \u2013 " + SKY_HELP[part(helpRow)];
-        if (helpRow.equals("mode7Sprites")) return host.mode7SpritesName() + " \u2013 " + SPRITE_HELP[part(helpRow)];
-        return host.mode7Name() + " \u2013 " + MAP_HELP[mode7()];
+        if (tab != 0 || pack == null) return null;
+        MenuPack.Choice c = chosen(changed);
+        return changed.name + " \u2013 " + c.name + ": " + c.help;
     }
-    private String helpRow = "mode7";
 
     private void applyVolume() {
         engine.post(VOLUME, prefs.getBoolean("mute", false) ? 0 : prefs.getInt("volume", 100), null);
@@ -357,11 +313,8 @@ public class GameMenu extends View {
             case 0:
                 r.add(pick("shape", "Screen shape", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
-                if (hasMaps()) {
-                    r.add(pick("mode7", host.mode7Name(), MAPS[mode7()]));
-                    if (host.mode7SkyName() != null) r.add(pick("mode7Sky", host.mode7SkyName(), SKIES[part("mode7Sky")]));
-                    if (host.mode7SpritesName() != null) r.add(pick("mode7Sprites", host.mode7SpritesName(), PARTS[part("mode7Sprites")]));
-                }
+                if (pack != null)
+                    for (MenuPack.Setting s : pack.settings) r.add(pick(PACK + s.key, s.name, chosen(s).name));
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
                 break;
             case 1:
@@ -416,6 +369,17 @@ public class GameMenu extends View {
         }
         armed = null;
         SharedPreferences.Editor e = prefs.edit(), c = controls.edit();
+        if (row.id.startsWith(PACK)) {
+            for (MenuPack.Setting s : pack.settings) {
+                if (!row.id.equals(PACK + s.key)) continue;
+                int n = s.choices.size();
+                e.putInt(s.key, s.choices.get((s.find(chosen(s).id) + dir + n) % n).id).apply();
+                changed = s;
+            }
+            applyPack();
+            invalidate();
+            return;
+        }
         switch (row.id) {
             case "shape": {
                 int s = (shape() + dir + shapes()) % shapes();
@@ -427,28 +391,6 @@ public class GameMenu extends View {
                 int f = (shader() + dir + SHADERS.length) % SHADERS.length;
                 e.putString("shader", SHADER_FILES[f]).apply();
                 applyShader(f);
-                break;
-            }
-            case "mode7": {
-                int looks = hasArt() ? MAPS.length : 2;
-                setMode7((mode7() + dir + looks) % looks);
-                helpRow = "mode7";
-                applyMode7();
-                break;
-            }
-            case "mode7Sky": {
-                int looks = SKY_ORDER.length - (hasArt() ? 0 : 1), at = 0;
-                while (SKY_ORDER[at] != part(row.id)) at++;
-                e.putInt(row.id, SKY_ORDER[(at + dir + looks) % looks]).apply();
-                helpRow = row.id;
-                applyMode7();
-                break;
-            }
-            case "mode7Sprites": {
-                int looks = hasArt() ? PARTS.length : 2;
-                e.putInt(row.id, (part(row.id) + dir + looks) % looks).apply();
-                helpRow = row.id;
-                applyMode7();
                 break;
             }
             case "fps": {

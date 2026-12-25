@@ -47,8 +47,8 @@ portable bounded ROI consumer remains available as a reference/host fallback.
 
 `SNESRECOMP_GLES3_SHADERS` builds compile the same renderer for ES 3, drawn by the
 presenter that runs shader presets (`gles_present.c`). It is off until the app menu
-asks (`kSnesAndroid_Mode7`); a title shows the choice by naming its scenes in
-`GameMenu.Host.mode7Name()`. `Mode7Enabled` is ignored there.
+asks (`kSnesAndroid_Mode7`) for a look of the player's pack (next sections).
+`Mode7Enabled` is ignored there.
 
 - ES 3 has no doubles. Rows are stepped in fixed point (20 fraction bits), up to
   4094 samples a row. Against the CPU reference 0.09% of samples differ, all at a
@@ -61,16 +61,41 @@ asks (`kSnesAndroid_Mode7`); a title shows the choice by naming its scenes in
   behind the menu.
 - Keeping the rows cost 0.8 ms a frame on a PC. Not measured on a phone.
 
-## Parts with their own look
+## A pack's looks
 
-`SnesHdLook` (`hd_gpu.h`) chooses for the map, the sky and the sprites separately; on
-Android they come in one `kSnesAndroid_Mode7` value: map | sky << 4 | sprites << 8.
+The app has no looks of its own. The player adds one file, the pack, with all of it:
+
+- the replacement art (below),
+- the fragment shader that draws the looks (`tools/mode7_pack/looks.glsl` is the source;
+  `SnesHdGpuCreateWith` builds the renderer from it),
+- the menu: the settings' names, choices, explanations and values (`MenuPack.java`).
+
+A title returns the file from `GameMenu.Host.pack()`. Without it, or with a file that lacks
+the last two, the menu shows none of this and scenes stay as the console draws them. The
+renderer's own shader knows no looks. So a new look, name or strength is a new pack, not a new app.
+
+The menu is text, tabs between the fields: `setting, key, name`, then a line for each
+choice: `id, value, name, explanation`. Ids are what is stored, so keep them. The chosen
+values are combined with OR and sent as one `kSnesAndroid_Mode7` value:
+
+| Bits | Meaning (`SnesHdLook`) |
+|---|---|
+| 0-3 | map: 0 native, 1 redrawn, 2 with the art |
+| 4-7 | the art's soft variant, 0 to 3 |
+| 8-11 | sky, like the map |
+| 12-15 | sprites: 0 native, 1 rounded corners, 2 the art's figures |
+| 16 | even light |
+| 17 | use the art |
+| 20-27 | beams, up to 16 |
+
+What the renderer prepares for the shader stays in `hd_gpu.c`: the light's levels, the
+sprites' plane and the art's textures. The parts:
 
 - **Sky:** rows where BG1 has a 2x2 mosaic, such as a map drawn again as a ceiling.
   Vanilla keeps the console's dots. Redrawn, they lose the mosaic. They are only
   captured once `SnesHdCaptureSetMosaic` asks, and never join the ground's camera fit.
   A sky made of tiles in another mode is not one of these rows.
-  Smooth+, ++ and +++ (`beams` 1, 3 and 8) blend the map's dots along the view with that
+  `beams` blends the map's dots along the view with that
   many dots each way, never sideways: the steps between rows of dots go, the beams' edges
   stay. The view's direction is the map axis that changes least along a row. It needs
   the fixed-point camera rows of OpenGL ES; elsewhere it looks like Smooth.
@@ -78,24 +103,21 @@ Android they come in one `kSnesAndroid_Mode7` value: map | sky << 4 | sprites <<
   its corners with the Scale2x rule, twice: no colour is mixed. Sharp uses the art's
   figures.
 - **Light:** a fixed colour, or colour 0, that changes from row to row by at most 5 of
-  31 levels becomes an even fade, computed in 8 bits. It goes with the map's Smooth
-  and Sharp; for the sky's colour 0, with the sky's.
+  31 levels becomes an even fade, computed in 8 bits. For the sky's colour 0 it goes
+  with the sky's look.
 - A part that stays Vanilla shows exactly the console's dots, whatever the others do.
 
 ## Replacement art
 
-A port can offer other art for its Mode 7 maps, as a file the player adds
-(`mode7_art.c` has the format; `GameMenu.Host.mode7Art()` returns the file). The menu
-then sends `kSnesAndroid_Mode7` with 2, or 3, 4 or 5 for the soft, softer and softest variants, and the file's path.
-The sky and the sprites have choices of their own in the same request (next section).
+The art for the maps, in the same file (`mode7_art.c` has the format).
 
 - Art is looked up by a tile and its eight neighbours, not by place. Maps may stream
   in, scroll and change. A set belongs to the map's 256 characters, by hash.
 - It is stored as the difference from the game's colour, so fades and colour math
   still apply. A palette that animates has a set for each step, and the nearest one is
   used. When none is near, the game's own art is drawn.
-- A dot can be marked soft (255): variants 3 to 5 apply half its difference. Marked
-  128, it takes half in variant 3 and a quarter in 4 and 5; marked 64, half in 5 only.
+- A dot can be marked soft (255): soft variants 1 to 3 apply half its difference. Marked
+  128, it takes half in variant 1 and a quarter in 2 and 3; marked 64, half in 3 only.
 - Figures replace whole sprites, matched dot by dot.
 - Cells are looked up again only when the map or the step of the palette changes.
 - The renderer needs two more texture units (11) and one texture 2048 wide.

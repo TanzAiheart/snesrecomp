@@ -41,15 +41,10 @@ true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which s
 `g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
 `widescreen_off_by_default` too, or a new `config.ini` starts wide.
 
-A port with Mode 7 scenes returns what they are called from `mode7Name()`, such as
-"World Map". The Display tab then offers **Vanilla / Smooth** under that name
-(`docs/GPU_HD_MODE7.md`), and says at the bottom what the choice does. A port with
-replacement art also returns its file from `mode7Art()`. While the player hasn't added it
-("") the menu shows none of these rows and the scenes stay Vanilla; with the file there, the choices are
-**Vanilla / Smooth / Sharp / Sharp+ / Sharp++ /
-Sharp+++**. `mode7SkyName()` and `mode7SpritesName()` add rows for those two parts, with
-**Vanilla / Smooth / Sharp**; the sky also has **Smooth+ / Smooth++ / Smooth+++**, which
-join its rows of dots into beams. The bottom line explains the row changed last.
+A port can let the player add a pack with looks for its Mode 7 scenes, and returns that file
+from `pack()`. The Display tab then has the settings that are in the pack, and explains the
+one changed last at the bottom. The app itself has none of their names or choices
+(`docs/GPU_HD_MODE7.md`).
 
 A port that plays an MSU-1 music pack returns true from `hasMusicPack()` once one is
 installed. The Audio tab then offers **Music: MSU-1 / Original**, which calls

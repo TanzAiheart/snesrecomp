@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "hd_gpu.h"
 #include "sdl_compat.h"
 #include "snes/hd_jobs.h"
 
@@ -48,13 +49,12 @@ bool SnesGlesPresent_ShaderLoaded(void);
  * False when the device cannot run it; frames are then drawn as they are. */
 bool SnesGlesPresent_SetHd(bool on);
 bool SnesGlesPresent_HdReady(void);
-/* Replacement art for its maps (mode7_art.h) from a file, or NULL for none.
- * Read once and kept until another file is asked for. False when it cannot be
- * used; the game's own art is drawn then. */
-bool SnesGlesPresent_SetHdArt(const char *path, int soft);
-/* Which parts to redraw, and how: see SnesHdLook in hd_gpu.h. A sky of 3, 4 or 5
- * is 1 with light, medium or strong beams. */
-void SnesGlesPresent_SetHdLook(int map, int sky, int sprites);
+/* The player's pack: art for its maps and the shader with its looks
+ * (mode7_art.h). Kept until another file is asked for. Call before SetHd, which
+ * then builds with it. False when it cannot be used. */
+bool SnesGlesPresent_LoadHdPack(const char *path);
+/* Which parts to redraw and how (SnesHdLook), and whether with the pack's art. */
+void SnesGlesPresent_SetHdLook(SnesHdLook look, bool art, int soft);
 
 /* The app came back and Android had thrown its GL contexts away. Drops every
  * handle without touching GL; call Open again. */

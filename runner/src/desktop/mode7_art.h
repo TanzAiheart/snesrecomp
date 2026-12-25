@@ -19,6 +19,8 @@ typedef struct SnesMode7Art SnesMode7Art;
 
 /* NULL (and a line in the log) when the file is missing or damaged. */
 SnesMode7Art *SnesMode7ArtLoad(const char *path);
+/* The pack's fragment shader (SnesHdGpuCreateWith), or NULL. Lives as long as the art. */
+const char *SnesMode7ArtShader(const SnesMode7Art *art);
 void SnesMode7ArtFree(SnesMode7Art *art);
 
 /* All tiles, 8 rows of 8 dots of 4 bytes each: red, green and blue difference

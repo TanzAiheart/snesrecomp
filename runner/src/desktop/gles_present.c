@@ -145,7 +145,7 @@ bool SnesGlesPresent_SetHd(bool on) {
     return true;
   }
   for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
-  s_hd = SnesHdGpuCreate();
+  s_hd = SnesHdGpuCreateWith(SnesMode7ArtShader(s_art));
   if (s_hd && SnesHdGpuSupportsAffine(s_hd) && SnesHdGpuWarm(s_hd) >= 2) {
     SnesHdGpuSetArt(s_hd, s_art_on ? s_art : NULL, s_art_soft);
     SnesHdGpuSetLook(s_hd, s_look);
@@ -157,24 +157,27 @@ bool SnesGlesPresent_SetHd(bool on) {
   return false;
 }
 
-bool SnesGlesPresent_SetHdArt(const char *path, int soft) {
-  const bool want = path && *path;
-  if (want && (!s_art || strcmp(path, s_art_path) != 0)) {
-    SnesHdGpuSetArt(s_hd, NULL, 0);
+bool SnesGlesPresent_LoadHdPack(const char *path) {
+  if (s_art && !strcmp(path, s_art_path)) return true;
+  /* The renderer is built with the pack's shader. */
+  if (s_hd) SnesGlesPresent_SetHd(false);
+  s_art_on = false;
+  SnesMode7ArtFree(s_art);
+  s_art = strlen(path) < sizeof(s_art_path) ? SnesMode7ArtLoad(path) : NULL;
+  if (s_art && !SnesMode7ArtShader(s_art)) {
+    fprintf(stderr, "[mode7-art] an older pack, without its looks\n");
     SnesMode7ArtFree(s_art);
-    s_art = strlen(path) < sizeof(s_art_path) ? SnesMode7ArtLoad(path) : NULL;
-    snprintf(s_art_path, sizeof(s_art_path), "%s", s_art ? path : "");
+    s_art = NULL;
   }
-  s_art_on = want && s_art;
-  s_art_soft = soft;
-  SnesHdGpuSetArt(s_hd, s_art_on ? s_art : NULL, s_art_soft);
-  return s_art_on == want;
+  snprintf(s_art_path, sizeof(s_art_path), "%s", s_art ? path : "");
+  return s_art != NULL;
 }
 
-void SnesGlesPresent_SetHdLook(int map, int sky, int sprites) {
-  static const int kBeams[] = {1, 3, 8};
-  const int beams = sky >= 3 && sky <= 5 ? kBeams[sky - 3] : 0;
-  s_look = (SnesHdLook){map, sky >= 3 ? 1 : sky, sprites, map > 0, beams};
+void SnesGlesPresent_SetHdLook(SnesHdLook look, bool art, int soft) {
+  s_look = look;
+  s_art_on = art && s_art;
+  s_art_soft = soft;
+  SnesHdGpuSetArt(s_hd, s_art_on ? s_art : NULL, s_art_soft);
   SnesHdGpuSetLook(s_hd, s_look);
 }
 

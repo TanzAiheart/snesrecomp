@@ -219,10 +219,27 @@ int main(void) {
 #if !GLES
   test_nearest_presentation();
 #endif
-  test_looks(g);
+  {
+    /* The looks are a pack's: tools/mode7_pack/looks.glsl. */
+    static char looks[1 << 16];
+    const char *path = getenv("LOOKS_GLSL");
+    FILE *in = fopen(path ? path : "tools/mode7_pack/looks.glsl", "rb"); CHECK(in);
+    size_t n = fread(looks, 1, sizeof(looks) - 1, in); fclose(in); CHECK(n && n < sizeof(looks) - 1);
+    SnesHdGpu *pack = SnesHdGpuCreateWith(looks); CHECK(pack);
+    CHECK(SnesHdGpuSupportsAffine(pack)); CHECK(SnesHdGpuWarm(pack) >= 2);
+    test_looks(pack);
 #if GLES
-  test_beams(g);
+    test_beams(pack);
 #endif
+    /* Its default draws the same picture as the built-in shader. */
+    SnesHdFrame *f = projection_fixture(0, true, true);
+    static uint32_t a[288 * 4 * 64 * 4], b[288 * 4 * 64 * 4];
+    make_target(288 * 4, 64 * 4);
+    CHECK(SnesHdGpuDraw(g, f, 4, 288 * 4, 64 * 4)); read_pixels(0, 0, 288 * 4, 64 * 4, a);
+    CHECK(SnesHdGpuDraw(pack, f, 4, 288 * 4, 64 * 4)); read_pixels(0, 0, 288 * 4, 64 * 4, b);
+    CHECK(!memcmp(a, b, sizeof(a)));
+    SnesHdFrameDestroy(f); SnesHdGpuDestroy(pack);
+  }
   unsigned comparisons = 0;
   test_clipped_math();
   for (unsigned flags = 0; flags < 4; ++flags) {
