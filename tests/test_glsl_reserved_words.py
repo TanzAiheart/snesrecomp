@@ -20,7 +20,8 @@ sampler3DRect filter sizeof cast namespace using
 """.split())
 
 SOURCE = re.compile(r"static const char \*(\w+_source) =")
-LITERAL = re.compile(r'\s*"((?:[^"\\]|\\.)*)"')
+# A literal, after any white space and C comments.
+LITERAL = re.compile(r'(?:\s|/\*.*?\*/)*"((?:[^"\\]|\\.)*)"', re.S)
 IDENT = re.compile(r"\b[A-Za-z_]\w*\b")
 
 
