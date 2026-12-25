@@ -60,10 +60,10 @@ public class GameMenu extends View {
         default String mode7SkyName() { return null; }
         default String mode7SpritesName() { return null; }
         /** The file with replacement art for them (docs/GPU_HD_MODE7.md), ""
-         *  when the player hasn't added it, or null when there is no such art. */
+         *  when the player hasn't added it, or null when there is no such art.
+         *  With "" the menu shows nothing of all this, and the scenes stay as
+         *  the console drew them. */
         default String mode7Art() { return null; }
-        /** What to add for it: "the World Map Pack". */
-        default String mode7ArtName() { return "the art pack"; }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -271,9 +271,12 @@ public class GameMenu extends View {
 
     private boolean hasArt() { String a = host.mode7Art(); return a != null && !a.isEmpty(); }
 
-    /** The chosen one of MAPS. Without the art, Sharp is Smooth until it is back. */
+    /** Whether there is anything to choose: not while the art is still to be added. */
+    private boolean hasMaps() { return host.mode7Name() != null && !"".equals(host.mode7Art()); }
+
+    /** The chosen one of MAPS. Without the art it is Vanilla until that is back. */
     private int mode7() {
-        if (host.mode7Name() == null) return 0;
+        if (!hasMaps()) return 0;
         int chosen = prefs.getInt("mode7Look", prefs.getBoolean("mode7", false) ? 1 : 0);
         return Math.min(chosen, hasArt() ? MAPS.length - 1 : 1);
     }
@@ -281,7 +284,7 @@ public class GameMenu extends View {
     /** The chosen one of PARTS for "mode7Sky" or "mode7Sprites". */
     private int part(String key) {
         String name = key.equals("mode7Sky") ? host.mode7SkyName() : host.mode7SpritesName();
-        if (host.mode7Name() == null || name == null) return 0;
+        if (!hasMaps() || name == null) return 0;
         return Math.min(prefs.getInt(key, 0), hasArt() ? PARTS.length - 1 : 1);
     }
 
@@ -304,11 +307,10 @@ public class GameMenu extends View {
 
     /** The line at the bottom: what the choice last changed does. */
     private String help() {
-        if (tab != 0 || host.mode7Name() == null) return null;
-        String more = host.mode7Art() != null && !hasArt() ? " Sharp needs " + host.mode7ArtName() + "." : "";
-        if (helpRow.equals("mode7Sky")) return host.mode7SkyName() + " \u2013 " + SKY_HELP[part(helpRow)] + more;
-        if (helpRow.equals("mode7Sprites")) return host.mode7SpritesName() + " \u2013 " + SPRITE_HELP[part(helpRow)] + more;
-        return host.mode7Name() + " \u2013 " + MAP_HELP[mode7()] + more;
+        if (tab != 0 || !hasMaps()) return null;
+        if (helpRow.equals("mode7Sky")) return host.mode7SkyName() + " \u2013 " + SKY_HELP[part(helpRow)];
+        if (helpRow.equals("mode7Sprites")) return host.mode7SpritesName() + " \u2013 " + SPRITE_HELP[part(helpRow)];
+        return host.mode7Name() + " \u2013 " + MAP_HELP[mode7()];
     }
     private String helpRow = "mode7";
 
@@ -348,7 +350,7 @@ public class GameMenu extends View {
             case 0:
                 r.add(pick("shape", "Screen shape", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
-                if (host.mode7Name() != null) {
+                if (hasMaps()) {
                     r.add(pick("mode7", host.mode7Name(), MAPS[mode7()]));
                     if (host.mode7SkyName() != null) r.add(pick("mode7Sky", host.mode7SkyName(), PARTS[part("mode7Sky")]));
                     if (host.mode7SpritesName() != null) r.add(pick("mode7Sprites", host.mode7SpritesName(), PARTS[part("mode7Sprites")]));

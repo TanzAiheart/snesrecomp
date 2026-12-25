@@ -44,8 +44,8 @@ true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which s
 A port with Mode 7 scenes returns what they are called from `mode7Name()`, such as
 "World Map". The Display tab then offers **Vanilla / Smooth** under that name
 (`docs/GPU_HD_MODE7.md`), and says at the bottom what the choice does. A port with
-replacement art also returns its file from `mode7Art()` ("" while the player hasn't
-added it) and what to add from `mode7ArtName()`; with the file there, the choices are
+replacement art also returns its file from `mode7Art()`. While the player hasn't added it
+("") the menu shows none of these rows and the scenes stay Vanilla; with the file there, the choices are
 **Vanilla / Smooth / Sharp / Sharp+ / Sharp++ /
 Sharp+++**. `mode7SkyName()` and `mode7SpritesName()` add rows for those two parts, with
 **Vanilla / Smooth / Sharp**. The bottom line explains the row changed last.
