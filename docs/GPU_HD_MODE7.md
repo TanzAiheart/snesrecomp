@@ -80,7 +80,8 @@ values are combined with OR and sent as one `kSnesAndroid_Mode7` value:
 
 | Bits | Meaning (`SnesHdLook`) |
 |---|---|
-| 0-3 | map: 0 native, 1 redrawn, 2 with the art |
+| 0-1 | map: 0 native, 1 redrawn, 2 with the art |
+| 2-3 | ground: 0 the game's curve, 1 gentler, 2 nearly flat. Passed on as part of `map`; only the shader reads it |
 | 4-7 | the art's soft variant, 0 to 3 |
 | 8-11 | sky, like the map |
 | 12-15 | sprites: 0 native, 1 rounded corners, 2 the art's figures |
@@ -99,6 +100,9 @@ sprites' plane and the art's textures. The parts:
   many dots each way, never sideways: the steps between rows of dots go, the beams' edges
   stay. The view's direction is the map axis that changes least along a row. It needs
   the fixed-point camera rows of OpenGL ES; elsewhere it looks like Smooth.
+- **Ground:** a map drawn as the inside of a ball runs away at the bottom. `unbend` in the
+  shader levels its enlarging off below the row the map turns about. Fixed-point rows only,
+  not for a turned map, and only under a sky row.
 - **Sprites:** a sprite is never scaled, so there is no detail to add. Smooth rounds
   its corners with the Scale2x rule, twice: no colour is mixed. Sharp uses the art's
   figures.

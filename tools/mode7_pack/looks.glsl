@@ -31,12 +31,33 @@ uvec2 corner(uvec2 c,uvec2 h,uvec2 v,uvec2 h2,uvec2 v2){return h==v&&h!=v2&&v!=h
 uvec2 ob2(ivec2 q){ivec2 n=q>>1,d=(q&1)*2-1;return corner(ob(n),ob(n+ivec2(d.x,0)),ob(n+ivec2(0,d.y)),ob(n-ivec2(d.x,0)),ob(n-ivec2(0,d.y)));}
 uvec2 ob4(ivec2 q){ivec2 n=q>>1,d=(q&1)*2-1;return corner(ob2(n),ob2(n+ivec2(d.x,0)),ob2(n+ivec2(0,d.y)),ob2(n-ivec2(d.x,0)),ob2(n-ivec2(0,d.y)));}
 void rgb(uint c){result=vec4(vec3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0,1.0);}
+#ifdef HD_FIXED
+  /* A map drawn as the inside of a ball enlarges each row more than the last,
+   * until rows near the bottom stand still and then run backwards. Below the
+   * row the map turns about (`home`), let the enlarging level off instead:
+   * `bend` 1 keeps part of the curve, 2 little of it. Everything is read from
+   * two rows' own numbers, so it follows the game. Only for a map that is not
+   * turned, curves that strongly and has a sky row above it; so not for the
+   * plane's view, which curves too.
+   * t: place on the map, y: row of the picture, a: the row's step, 256 a dot. */
+vec2 unbend(vec2 t,float y,float a,int bend){int rows=requested.y/scale;ivec2 r=ivec2(rows*9/16,rows*7/8);
+ivec4 p=texelFetch(metadata,ivec2(1,r.x),0),q=texelFetch(metadata,ivec2(1,r.y),0);
+int turned=p.w|q.w|texelFetch(metadata,ivec2(2,r.x),0).x|texelFetch(metadata,ivec2(2,r.y),0).x,d=p.z-q.z;
+if(turned!=0||d<40||(texelFetch(metadata,ivec2(5,rows/16),0).z&4)==0)return t;
+float column=round(float(q.x-p.x)/float(d));int home=int(round(float(q.y-p.y+p.z*r.x-q.z*r.y)/float(d)));
+if(home<rows/2||home>rows-16||y<=float(home))return t;
+float u=y-float(home),a0=float(texelFetch(metadata,ivec2(1,home),0).z);
+float slope=(a0-float(texelFetch(metadata,ivec2(1,home-24),0).z))/24.0,strong=smoothstep(1.2,2.2,-slope*350.0/a0);
+float end=slope*(bend==1?0.42:0.15),tail=bend==1?22.0:16.0,to=a0+end*u+(slope-end)*tail*(1.0-exp(-u/tail));
+vec2 centre=vec2(float(p.x)+column*float(p.z),float(p.y+(home-r.x)*p.z))/256.0;
+return centre+(t-centre)*mix(1.0,to/a,strong);}
+#endif
 void main(){ivec2 pixel=ivec2(gl_FragCoord.xy);ivec2 p=ivec2((uvec2(pixel/sampling)*2u+1u)*uvec2(requested/sampling)/(uvec2(output_size/sampling)*2u));
 p=p*sampling+pixel%sampling;ivec2 n=p/scale;uvec4 object=texelFetch(object_plane,n,0);ivec4 cfg=texelFetch(metadata,ivec2(0,n.y),0);
 if(scale==1||cfg.x==1||object.a!=0u){rgb(texelFetch(native_plane,n,0).r);return;}
 ivec4 a=texelFetch(metadata,ivec2(1,n.y),0),b=texelFetch(metadata,ivec2(2,n.y),0),c=texelFetch(metadata,ivec2(3,n.y),0);
 int x=b.z+n.x;if(x<b.w||x>=c.x){rgb(0u);return;}int sx=p.x%scale,sy=p.y%scale;
-ivec2 extra=texelFetch(metadata,ivec2(6,n.y),0).yz;bool sky=(texelFetch(metadata,ivec2(5,n.y),0).z&4)!=0;int part=sky?look.y:look.x;
+ivec2 extra=texelFetch(metadata,ivec2(6,n.y),0).yz;bool sky=(texelFetch(metadata,ivec2(5,n.y),0).z&4)!=0;int part=sky?look.y:look.x&3,bend=sky||part==0?0:look.x>>2;
 bool sprite=(object.r&255u)!=0u;if(look.z==1&&n.x+1>=extra.x&&n.x+1<=extra.y)object.rg=ob4(n*4+ivec2(sx,sy)*4/scale);
 if(part==0&&(look.z==0||!(sprite||(object.r&255u)!=0u))){rgb(texelFetch(native_plane,n,0).r);return;}
 int mx=part==0?0:sx,my=part==0?0:sy;
@@ -48,6 +69,8 @@ if((visible&99u)!=0u){ivec2 t=ivec2(coord(a.x,a.z,b.x,x,mx,my),coord(a.y,a.w,b.y
    * between samples the same way. The fractions cannot overflow a uint. */
 if(part!=0&&(cfg.x==3||cfg.x==4)){uvec4 o=texelFetch(affine_plane,ivec2(0,pixel.y),0),d=texelFetch(affine_plane,ivec2(1,pixel.y),0);
 uint n=uint(p.x);t=ivec2(o.xy+n*d.xy+((o.zw+n*d.zw)>>20u));
+if(bend>0){vec2 at=vec2(ivec2(o.xy+n*d.xy))+vec2(o.zw+n*d.zw)/1048576.0;
+vec2 to=unbend(at,(float(p.y)+0.5)/float(scale)-0.5,(float(int(d.x))+float(d.z)/1048576.0)*float(scale)*256.0,bend);if(to!=at)t=ivec2(floor(to));}
 if(sky&&look.w>0){vec2 rate=abs(vec2(ivec2(d.xy))+vec2(d.zw)/1048576.0);if(rate.y>rate.x)along=ivec2(1,0);
 uvec2 part20=(o.zw+n*d.zw)&1048575u;beam=float(along.x!=0?part20.x:part20.y)/1048576.0;}}
 #else
