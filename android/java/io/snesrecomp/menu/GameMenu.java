@@ -260,10 +260,16 @@ public class GameMenu extends View {
             "Sharp+++: Sharp++, with softer mountains too." };
 
     private static final String[] PARTS = { "Vanilla", "Smooth", "Sharp" };
+    private static final String[] SKIES = { "Vanilla", "Smooth", "Sharp", "Smooth+", "Smooth++", "Smooth+++" };
+    /** The order they are offered in; Sharp needs the art and comes last. */
+    private static final int[] SKY_ORDER = { 0, 1, 3, 4, 5, 2 };
     private static final String[] SKY_HELP = {
             "Vanilla: the original SNES picture.",
             "Smooth: clean beams of light in place of blocks.",
-            "Sharp: Smooth, with stronger contrast." };
+            "Sharp: Smooth, with stronger contrast.",
+            "Smooth+: Smooth, without the steps in the beams.",
+            "Smooth++: long, even beams that keep their detail.",
+            "Smooth+++: the softest beams." };
     private static final String[] SPRITE_HELP = {
             "Vanilla: the original pixels.",
             "Smooth: the same colours, with rounded corners.",
@@ -281,11 +287,12 @@ public class GameMenu extends View {
         return Math.min(chosen, hasArt() ? MAPS.length - 1 : 1);
     }
 
-    /** The chosen one of PARTS for "mode7Sky" or "mode7Sprites". */
+    /** The chosen one of SKIES for "mode7Sky", or of PARTS for "mode7Sprites". */
     private int part(String key) {
-        String name = key.equals("mode7Sky") ? host.mode7SkyName() : host.mode7SpritesName();
-        if (!hasMaps() || name == null) return 0;
-        return Math.min(prefs.getInt(key, 0), hasArt() ? PARTS.length - 1 : 1);
+        boolean sky = key.equals("mode7Sky");
+        if (!hasMaps() || (sky ? host.mode7SkyName() : host.mode7SpritesName()) == null) return 0;
+        int chosen = Math.min(prefs.getInt(key, 0), (sky ? SKIES : PARTS).length - 1);
+        return chosen == 2 && !hasArt() ? 1 : chosen;
     }
 
     private void setMode7(int look) { prefs.edit().putInt("mode7Look", look).remove("mode7").apply(); }
@@ -293,13 +300,13 @@ public class GameMenu extends View {
     private void applyMode7() {
         if (host.mode7Name() == null) return;
         final int look = mode7(), sky = part("mode7Sky"), sprites = part("mode7Sprites");
-        final boolean art = look >= 2 || sky >= 2 || sprites >= 2;
+        final boolean art = look >= 2 || sky == 2 || sprites >= 2;
         engine.await(engine.post(MODE7, look | sky << 4 | sprites << 8, art ? host.mode7Art() : null), ok -> {
             if (ok || (look | sky | sprites) == 0) return;
             engine.say(host.mode7Name() + ": " + (art ? "Sharp" : "Smooth") + " doesn't run on this phone");
             final int most = art ? 1 : 0;
             setMode7(Math.min(look, most));
-            prefs.edit().putInt("mode7Sky", Math.min(sky, most)).putInt("mode7Sprites", Math.min(sprites, most)).apply();
+            prefs.edit().putInt("mode7Sky", !art ? 0 : sky == 2 ? 1 : sky).putInt("mode7Sprites", Math.min(sprites, most)).apply();
             if (art) applyMode7();
             invalidate();
         });
@@ -352,7 +359,7 @@ public class GameMenu extends View {
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
                 if (hasMaps()) {
                     r.add(pick("mode7", host.mode7Name(), MAPS[mode7()]));
-                    if (host.mode7SkyName() != null) r.add(pick("mode7Sky", host.mode7SkyName(), PARTS[part("mode7Sky")]));
+                    if (host.mode7SkyName() != null) r.add(pick("mode7Sky", host.mode7SkyName(), SKIES[part("mode7Sky")]));
                     if (host.mode7SpritesName() != null) r.add(pick("mode7Sprites", host.mode7SpritesName(), PARTS[part("mode7Sprites")]));
                 }
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
@@ -429,7 +436,14 @@ public class GameMenu extends View {
                 applyMode7();
                 break;
             }
-            case "mode7Sky":
+            case "mode7Sky": {
+                int looks = SKY_ORDER.length - (hasArt() ? 0 : 1), at = 0;
+                while (SKY_ORDER[at] != part(row.id)) at++;
+                e.putInt(row.id, SKY_ORDER[(at + dir + looks) % looks]).apply();
+                helpRow = row.id;
+                applyMode7();
+                break;
+            }
             case "mode7Sprites": {
                 int looks = hasArt() ? PARTS.length : 2;
                 e.putInt(row.id, (part(row.id) + dir + looks) % looks).apply();

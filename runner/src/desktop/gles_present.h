@@ -52,7 +52,8 @@ bool SnesGlesPresent_HdReady(void);
  * Read once and kept until another file is asked for. False when it cannot be
  * used; the game's own art is drawn then. */
 bool SnesGlesPresent_SetHdArt(const char *path, int soft);
-/* Which parts to redraw, and how: see SnesHdLook in hd_gpu.h. */
+/* Which parts to redraw, and how: see SnesHdLook in hd_gpu.h. A sky of 3, 4 or 5
+ * is 1 with light, medium or strong beams. */
 void SnesGlesPresent_SetHdLook(int map, int sky, int sprites);
 
 /* The app came back and Android had thrown its GL contexts away. Drops every

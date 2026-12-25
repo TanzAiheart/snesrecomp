@@ -36,9 +36,11 @@ void SnesHdGpuSetArt(SnesHdGpu *gpu, struct SnesMode7Art *art, int soft);
  * dots, 1 redraws them, 2 with the art. `sky` is the same for rows under a 2x2
  * mosaic (SnesHdCaptureSetMosaic). `sprites`: 0 as they are, 1 with rounded
  * corners (each dot keeps one of the sprite's colours), 2 the art's figures.
- * `light` turns a fixed colour that changes in steps from row to row into an
+ * `beams`: with a `sky` of 1, blend this many of the map's dots each way along
+ * the view, never sideways, so rows of dots join into beams (0: off; OpenGL ES
+ * camera rows only). `light` turns a fixed colour that changes in steps from row to row into an
  * even fade. The default is {2, 0, 2, false}. */
-typedef struct SnesHdLook { int map, sky, sprites; bool light; } SnesHdLook;
+typedef struct SnesHdLook { int map, sky, sprites; bool light; int beams; } SnesHdLook;
 void SnesHdGpuSetLook(SnesHdGpu *gpu, SnesHdLook look);
 /* No full-resolution staging image. Allocation belongs to the host; this
  * helper chooses bounded dimensions before the host creates its target. */

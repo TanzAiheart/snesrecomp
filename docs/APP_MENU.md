@@ -48,7 +48,8 @@ replacement art also returns its file from `mode7Art()`. While the player hasn't
 ("") the menu shows none of these rows and the scenes stay Vanilla; with the file there, the choices are
 **Vanilla / Smooth / Sharp / Sharp+ / Sharp++ /
 Sharp+++**. `mode7SkyName()` and `mode7SpritesName()` add rows for those two parts, with
-**Vanilla / Smooth / Sharp**. The bottom line explains the row changed last.
+**Vanilla / Smooth / Sharp**; the sky also has **Smooth+ / Smooth++ / Smooth+++**, which
+join its rows of dots into beams. The bottom line explains the row changed last.
 
 A port that plays an MSU-1 music pack returns true from `hasMusicPack()` once one is
 installed. The Audio tab then offers **Music: MSU-1 / Original**, which calls

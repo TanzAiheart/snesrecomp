@@ -161,13 +161,15 @@ static const char *fragment_source =
   "if(part==0&&(look.z==0||!(sprite||(object.r&255u)!=0u))){rgb(texelFetch(native_plane,n,0).r);return;}"
   "int mx=part==0?0:sx,my=part==0?0:sy;"
   "uint visible=object.b;uint index=0u;ivec3 art=ivec3(0);bool drawn=false;"
-  "if((visible&99u)!=0u){ivec2 t=ivec2(coord(a.x,a.z,b.x,x,mx,my),coord(a.y,a.w,b.y,x,mx,my));\n"
+  "if((visible&99u)!=0u){ivec2 t=ivec2(coord(a.x,a.z,b.x,x,mx,my),coord(a.y,a.w,b.y,x,mx,my));float beam=-1.0;ivec2 along=ivec2(0,1);\n"
   "#ifdef HD_AFFINE\n"
   "\n#ifdef HD_FIXED\n"
   /* Row p: base texel and Q20 fraction at the leftmost sample, then the step
    * between samples the same way. The fractions cannot overflow a uint. */
   "if(part!=0&&(cfg.x==3||cfg.x==4)){uvec4 o=texelFetch(affine_plane,ivec2(0,pixel.y),0),d=texelFetch(affine_plane,ivec2(1,pixel.y),0);"
-  "uint n=uint(p.x);t=ivec2(o.xy+n*d.xy+((o.zw+n*d.zw)>>20u));}\n"
+  "uint n=uint(p.x);t=ivec2(o.xy+n*d.xy+((o.zw+n*d.zw)>>20u));"
+  "if(sky&&look.w>0){vec2 rate=abs(vec2(ivec2(d.xy))+vec2(d.zw)/1048576.0);if(rate.y>rate.x)along=ivec2(1,0);"
+  "uvec2 part20=(o.zw+n*d.zw)&1048575u;beam=float(along.x!=0?part20.x:part20.y)/1048576.0;}}\n"
   "#else\n"
   "if(part!=0&&(cfg.x==3||cfg.x==4)){ivec4 map=texelFetch(metadata,ivec2(4,n.y),0);bvec2 uncertain=bvec2(true);"
   "if((map.w&1)!=0){ivec4 lo=texelFetch(coordinate_plane,ivec2(n.x,pixel.y),0),hi=texelFetch(coordinate_plane,ivec2(n.x+1,pixel.y),0);"
@@ -190,7 +192,14 @@ static const char *fragment_source =
   "#endif\n"
   "#endif\n"
   "index=fetch_index(t,cfg.z,cfg.y,texelFetch(metadata,ivec2(4,n.y),0),texelFetch(metadata,ivec2(5,n.y),0));"
-  "if(part==2&&art_layer==cfg.y&&index!=0u&&texelFetch(metadata,ivec2(4,n.y),0).x==0){art=art_at(t,cfg.z,sky?0:art_soft);drawn=true;}}"
+  "if(part==2&&art_layer==cfg.y&&index!=0u&&texelFetch(metadata,ivec2(4,n.y),0).x==0){art=art_at(t,cfg.z,sky?0:art_soft);drawn=true;}"
+  /* Blend the map's dots away from the viewer, never sideways: a tent of
+   * look.w dots each way. The result is a change to this dot's colour, like art. */
+  "if(beam>=0.0&&index!=0u){ivec4 m4=texelFetch(metadata,ivec2(4,n.y),0),m5=texelFetch(metadata,ivec2(5,n.y),0);vec3 sum=vec3(0.0);float total=0.0;"
+  "for(int k=-look.w;k<=look.w;++k){float w=float(look.w)-abs(float(k)+0.5-beam);if(w<=0.0)continue;ivec2 q=t+along*k;"
+  "uint i=fetch_index(q,cfg.z,cfg.y,m4,m5);if(i==0u)continue;uint z=color(0x5000u|i,object,n.y);"
+  "sum+=w*vec3(z&31u,(z>>5)&31u,(z>>10)&31u);total+=w;}"
+  "uint z=color(0x5000u|index,object,n.y);if(total>0.0){art=ivec3(floor((sum/total-vec3(z&31u,(z>>5)&31u,(z>>10)&31u))*(255.0/31.0)+0.5));drawn=true;}}}"
   "uint bg=index!=0u?0x5000u|index:0x500u;uint mainp=(visible&1u)!=0u?bg:0x500u,sub=(visible&2u)!=0u?bg:0x500u;"
   "if((texelFetch(metadata,ivec2(5,n.y),0).z&2)!=0&&(index&127u)!=0u){uint b2=((index&128u)!=0u?0x9100u:0x1100u)|(index&127u);"
   "if((visible&32u)!=0u&&b2>mainp)mainp=b2;if((visible&64u)!=0u&&b2>sub)sub=b2;}"
@@ -812,7 +821,8 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
   glUniform1i(glGetUniformLocation(program, "sampling"), sampling);
   glUniform1i(glGetUniformLocation(program, "art_layer"), g->art_layer);
   glUniform1i(glGetUniformLocation(program, "art_soft"), g->art_soft);
-  glUniform4i(glGetUniformLocation(program, "look"), g->look.map, g->look.sky, g->look.sprites, 0);
+  glUniform4i(glGetUniformLocation(program, "look"), g->look.map, g->look.sky, g->look.sprites,
+              g->look.sky == 1 ? g->look.beams : 0);
   glUniform1i(glGetUniformLocation(program, "brightness_truncate"), g_ppu_brightness_truncate != 0);
   glViewport(0, 0, width, height); glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND);
   glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); hd_srgb_off();

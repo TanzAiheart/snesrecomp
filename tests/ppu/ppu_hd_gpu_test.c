@@ -171,6 +171,36 @@ static void test_looks(SnesHdGpu *g) {
   SnesHdFrameDestroy(f);
 }
 
+#if GLES
+/* Beams: rows under a mosaic blend along the view, more with each step; the
+ * other rows and the default look do not change. */
+static void test_beams(SnesHdGpu *g) {
+  enum { W = 288 * 4, H = 64 * 4 };
+  static const int kBeams[] = {0, 1, 3, 8};
+  static uint32_t first[W * H], out[W * H];
+  make_target(W, H);
+  for (int sky = 0; sky < 2; ++sky) {
+    SnesHdFrame *f = projection_fixture(sky ? 4 << 2 : 0, true, false);
+    double last = 0;
+    for (unsigned n = 0; n < countof(kBeams); ++n) {
+      SnesHdGpuSetLook(g, (SnesHdLook){1, 1, 0, false, kBeams[n]});
+      CHECK(SnesHdGpuDraw(g, f, 4, W, H));
+      read_pixels(0, 0, W, H, out);
+      if (!n) memcpy(first, out, sizeof(out));
+      if (!sky) { CHECK(!memcmp(first, out, sizeof(out))); continue; }
+      double change = 0;
+      for (unsigned i = W; i < W * H; ++i)
+        for (int c = 0; c < 24; c += 8)
+          change += abs((int)(out[i] >> c & 255) - (int)(out[i - W] >> c & 255));
+      CHECK(change > 0 && (!n || change < last));
+      last = change;
+    }
+    SnesHdFrameDestroy(f);
+  }
+  SnesHdGpuSetLook(g, (SnesHdLook){2, 0, 2, false, 0});
+}
+#endif
+
 int main(void) {
   SDL_SetMainReady();
   CHECK(SDL_Init(SDL_INIT_VIDEO));
@@ -190,6 +220,9 @@ int main(void) {
   test_nearest_presentation();
 #endif
   test_looks(g);
+#if GLES
+  test_beams(g);
+#endif
   unsigned comparisons = 0;
   test_clipped_math();
   for (unsigned flags = 0; flags < 4; ++flags) {

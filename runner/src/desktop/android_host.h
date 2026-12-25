@@ -27,7 +27,8 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
   kSnesAndroid_Mode7        /* Mode 7 scenes, value = map | sky << 4 | sprites << 8.
                              * map: 0 native, 1 at the screen's resolution, 2..5 with
                              * the art in the file `text` (3 soft, 4 softer, 5 softest).
-                             * sky (rows under a 2x2 mosaic): 0, 1 or 2 the same way.
+                             * sky (rows under a 2x2 mosaic): 0, 1 or 2 the same way;
+                             * 3, 4, 5: 1 with light, medium or strong beams.
                              * sprites: 0 native, 1 rounded corners, 2 with the art */
 } SnesAndroidCommand;
 enum { kSnesAndroidScreen_Wide = 3 };  /* the port's own wide picture */

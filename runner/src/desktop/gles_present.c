@@ -172,7 +172,9 @@ bool SnesGlesPresent_SetHdArt(const char *path, int soft) {
 }
 
 void SnesGlesPresent_SetHdLook(int map, int sky, int sprites) {
-  s_look = (SnesHdLook){map, sky, sprites, map > 0};
+  static const int kBeams[] = {1, 3, 8};
+  const int beams = sky >= 3 && sky <= 5 ? kBeams[sky - 3] : 0;
+  s_look = (SnesHdLook){map, sky >= 3 ? 1 : sky, sprites, map > 0, beams};
   SnesHdGpuSetLook(s_hd, s_look);
 }
 

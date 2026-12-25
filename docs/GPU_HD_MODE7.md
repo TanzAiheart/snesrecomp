@@ -70,6 +70,10 @@ Android they come in one `kSnesAndroid_Mode7` value: map | sky << 4 | sprites <<
   Vanilla keeps the console's dots. Redrawn, they lose the mosaic. They are only
   captured once `SnesHdCaptureSetMosaic` asks, and never join the ground's camera fit.
   A sky made of tiles in another mode is not one of these rows.
+  Smooth+, ++ and +++ (`beams` 1, 3 and 8) blend the map's dots along the view with that
+  many dots each way, never sideways: the steps between rows of dots go, the beams' edges
+  stay. The view's direction is the map axis that changes least along a row. It needs
+  the fixed-point camera rows of OpenGL ES; elsewhere it looks like Smooth.
 - **Sprites:** a sprite is never scaled, so there is no detail to add. Smooth rounds
   its corners with the Scale2x rule, twice: no colour is mixed. Sharp uses the art's
   figures.
