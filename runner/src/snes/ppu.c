@@ -422,6 +422,7 @@ static inline void PpuResetLayerPolicies(Ppu *ppu) {
   ppu->wsNativeEdgeLayers = 0;
   ppu->wsMode7Source = NULL;
   ppu->wsMode7Context = NULL;
+  ppu->wsBg3Centered = 0;
   ppu->wsViewAnchor = 0;
   ppu->wsOamFullXOn = 0;
 }
@@ -567,6 +568,10 @@ void PpuSetWsHudOamShiftRange2(Ppu *ppu, uint8_t first_slot, uint8_t nslots) {
 
 void PpuSetWidescreenBg3Widen(Ppu *ppu, uint8_t from_y) {
   ppu->wsBg3WidenY = from_y;
+}
+
+void PpuSetWidescreenBg3Centered(Ppu *ppu, bool enabled) {
+  ppu->wsBg3Centered = enabled;
 }
 
 void PpuWsSetOamLeftHints(Ppu *ppu, const uint8_t *hints) {
@@ -2624,7 +2629,10 @@ static void PpuDrawBackground_2bpp_policy(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
   int world_band = PpuWidescreenLayerWorldBandAt(ppu, layer, (int)y);
   int elastic_band = PpuWidescreenLayerElasticBandAt(ppu, layer, (int)y);
   int clip_left, clip_right;
-  if (!(padding & (1u << layer)) && !repeat_band && !stretch_band &&
+  const int centered = layer == 2 && ppu->wsBg3Centered &&
+          !PpuWidescreenLayerExtra(ppu, layer, (int)y, 1)
+      ? (int)ppu->extraLeftRight - ppu->extraFrameLeft : 0;
+  if (!centered && !(padding & (1u << layer)) && !repeat_band && !stretch_band &&
       ((world_band < 0 && elastic_band < 0) ||
        PpuWorldClipBounds(ppu, layer, (int)y, &clip_left, &clip_right))) {
     if (PPU_bigTiles(ppu, layer))
@@ -2644,7 +2652,11 @@ static void PpuDrawBackground_2bpp_policy(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
     PpuDrawBackground_2bpp_mosaic(ppu, &layerbuf, y, sub, layer, zhi, zlo);
   else
     PpuDrawBackground_2bpp(ppu, &layerbuf, y, sub, layer, zhi, zlo);
-  if (elastic_band >= 0) {
+  if (centered) {
+    const PpuWsElasticSeg whole = { 0, kPpuXPixels, (int16_t)centered,
+                                    (int16_t)(kPpuXPixels + centered) };
+    PpuMergeElasticBackground(ppu, dstbuf, &layerbuf, &whole, 1);
+  } else if (elastic_band >= 0) {
     // The most specific per-line statement wins: an elastic band describes
     // this exact scanline's own horizontal layout, where a world band
     // describes a scrolling plane whose scroll this line does not share.

@@ -237,6 +237,11 @@ coordinates stay unchanged; HUD groups keep their screen positions. Clear
 padding when a room cannot fill the requested span. The policy resets each
 frame and stays outside guest save-state spans.
 
+Text boxes and a status line drawn on BG3 as one fixed 256-column layer would
+slide with the room. `PpuSetWidescreenBg3Centered` keeps that layer in the middle
+of the frame; give the sprites that belong to it to `PpuSetWsHudOamBand(ppu, h, 1,
+255)` with the OAM shift ranges. Do not set it where BG3 is scenery.
+
 This mechanism reuses the accepted, parked X1 experiment `c3dc50a` with its
 physical-centre HUD correction. The parked X1 worktrees remain untouched.
 Consumers must validate their own camera bounds, streaming and spawn envelope;

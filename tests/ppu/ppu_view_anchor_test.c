@@ -88,6 +88,7 @@ enum {
 };
 
 static int failures;
+static bool g_center_bg3;
 
 static void check(bool condition, const char *message) {
     if (!condition) {
@@ -194,6 +195,7 @@ static uint32_t *render_at(Ppu *ppu, uint32_t *buf, int width, int budget,
         PpuSetWidescreenViewAnchor(ppu, anchor != 0);
         PpuSetExtraSideSpace(ppu, left, right, 0);
     }
+    PpuSetWidescreenBg3Centered(ppu, g_center_bg3);
     if (hud_split) {
         PpuSetWidescreenHudSplit(ppu, kHudHeight, kHudLeftEnd, kHudRightStart);
         /* Always-visible is the configuration in which a split HUD is meant to
@@ -559,6 +561,29 @@ int main(void) {
         check(ppu->wsViewAnchor == 0 && ppu->extraFrameLeft == 0 &&
               ppu->extraFrameRight == 0,
               "ppu_reset zeroes the anchor state with the other ws fields");
+    }
+
+    /* PpuSetWidescreenBg3Centered: the whole text layer keeps the middle of
+     * the frame while the room slides, and the sides stay empty. */
+    for (int left = 0; left <= kSpan; left += kSpan / 2) {
+        g_center_bg3 = true;
+        const uint32_t *out = render(ppu, buf, kWide, kBudget, 1, left,
+                                     kSpan - left, kBg3, false, kWorldLine);
+        g_center_bg3 = false;
+        int bad = 0;
+        uint32_t row[kWide];
+        memcpy(row, out, sizeof row);
+        check_slack(out, kWide, "centred BG3");
+        const uint32_t *still = render(ppu, buf, kWide, kBudget, 1, kBudget,
+                                       kBudget, kBg3, false, kWorldLine);
+        int drawn = 0;
+        for (int col = 0; col < kWide; col++) {
+            bad += row[col] != still[col];
+            drawn += row[col] != 0;
+        }
+        check(bad == 0, "centred BG3 stays where an unslid view has it");
+        check(drawn >= 200 && drawn <= kPpuXPixels,
+              "centred BG3 is drawn, and only 256 columns of it");
     }
 
     /* 7. The new storage is host state: it must sit between the register
