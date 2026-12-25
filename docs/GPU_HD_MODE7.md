@@ -102,7 +102,8 @@ sprites' plane and the art's textures. The parts:
   the fixed-point camera rows of OpenGL ES; elsewhere it looks like Smooth.
 - **Ground:** a map drawn as the inside of a ball runs away at the bottom. `unbend` in the
   shader levels its enlarging off below the row the map turns about. Fixed-point rows only,
-  not for a turned map, and only under a sky row.
+  not for a turned map, and only where the enlarging speeds up towards the viewer. It also
+  works on a native map, by whole console dots.
 - **Sprites:** a sprite is never scaled, so there is no detail to add. Smooth rounds
   its corners with the Scale2x rule, twice: no colour is mixed. Sharp uses the art's
   figures.
