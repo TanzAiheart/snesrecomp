@@ -3303,7 +3303,7 @@ struct SnesHdCapture {
   Ppu *owner;
   SnesHdFrame *pending, *published;
   unsigned height, width, last_line, supersample;
-  bool failed;
+  bool failed, mosaic;
 };
 SnesHdCapture *SnesHdCaptureCreate(void) { return calloc(1, sizeof(SnesHdCapture)); }
 bool SnesHdCaptureSetSampling(SnesHdCapture *c, unsigned samples) {
@@ -3331,6 +3331,7 @@ bool SnesHdCaptureBind(SnesHdCapture *c, Ppu *p, unsigned height) {
   }
   p->hdCapture = c; return true;
 }
+void SnesHdCaptureSetMosaic(SnesHdCapture *c, bool redraw) { if (c) c->mosaic = redraw; }
 void SnesHdCaptureDestroy(SnesHdCapture *c) {
   if (!c) return;
   if (c->owner) c->owner->hdCapture = NULL;
@@ -3349,6 +3350,7 @@ static void SnesHdCaptureLine(SnesHdCapture *c, Ppu *p, unsigned line) {
   if (!c->failed && !c->pending && (p->bgmode & 7) == 7 && p->renderBuffer) {
     c->pending = SnesHdFrameCreate(width, c->height);
     if (c->pending) SnesHdFrameSetSampling(c->pending, c->supersample ? c->supersample : 1);
+    if (c->pending) c->pending->mosaic = c->mosaic;
     if (!c->pending) c->failed = true;
     for (unsigned y = 0; c->pending && y + 1 < line; ++y) {
       SnesHdLine job = {0}; job.kind = kSnesHdNative;
@@ -3395,7 +3397,7 @@ bool SnesHdFrameCaptureLine(SnesHdFrame *f, unsigned y, const Ppu *p,
   bool affine = PPU_mode(p) == 7 && !PPU_forcedBlank(p) &&
       !PPU_interlace(p) &&
       !PPU_pseudoHires(p) &&
-      !(PPU_mosaicEnabled(p, 0) && PPU_mosaicSize(p) > 1) &&
+      !(PPU_mosaicEnabled(p, 0) && PPU_mosaicSize(p) > (f->mosaic ? 2 : 1)) &&
       !(PPU_m7extBg(p) && PPU_mosaicEnabled(p, 1) && PPU_mosaicSize(p) > 1) &&
       !p->widescreenLineEnhancer && !(p->wsHudSplitHeight & 0x80);
   for (unsigned source = 0; affine && source < kPpuOverlaySource_Count; ++source)
@@ -3449,7 +3451,8 @@ bool SnesHdFrameCaptureLine(SnesHdFrame *f, unsigned y, const Ppu *p,
   for (unsigned c = 0; c < 8; ++c)
     j->matrix[c] = c < 4 ? p->m7matrix[c] : SnesMode7HdSign13(p->m7matrix[c]);
   j->raster_line = (uint16_t)line;
-  j->composition = (PPU_directColor(p) ? 1 : 0) | (PPU_m7extBg(p) ? 2 : 0);
+  j->composition = (PPU_directColor(p) ? 1 : 0) | (PPU_m7extBg(p) ? 2 : 0) |
+      (PPU_mosaicEnabled(p, 0) && PPU_mosaicSize(p) > 1 ? 4 : 0);
   j->kind = kSnesHdReconstructed;
   return true;
 }

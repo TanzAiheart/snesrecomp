@@ -25,6 +25,7 @@ static SnesMode7Art *s_art;           /* outlives contexts */
 static char s_art_path[512];
 static bool s_art_on;
 static int s_art_soft;
+static SnesHdLook s_look = {2, 0, 2, false};
 static GLuint s_lines_program, s_lines_fbo;
 static GlTextureWithSize s_lines;
 static GLuint s_program, s_vao, s_vbo;
@@ -147,6 +148,7 @@ bool SnesGlesPresent_SetHd(bool on) {
   s_hd = SnesHdGpuCreate();
   if (s_hd && SnesHdGpuSupportsAffine(s_hd) && SnesHdGpuWarm(s_hd) >= 2) {
     SnesHdGpuSetArt(s_hd, s_art_on ? s_art : NULL, s_art_soft);
+    SnesHdGpuSetLook(s_hd, s_look);
     return true;
   }
   fprintf(stderr, "[gles] high resolution Mode 7 does not run on this device\n");
@@ -167,6 +169,11 @@ bool SnesGlesPresent_SetHdArt(const char *path, int soft) {
   s_art_soft = soft;
   SnesHdGpuSetArt(s_hd, s_art_on ? s_art : NULL, s_art_soft);
   return s_art_on == want;
+}
+
+void SnesGlesPresent_SetHdLook(int map, int sky, int sprites) {
+  s_look = (SnesHdLook){map, sky, sprites, map > 0};
+  SnesHdGpuSetLook(s_hd, s_look);
 }
 
 /* Average every `scale` rows of `t` into one (GlslShader.native_lines). */

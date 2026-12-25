@@ -74,6 +74,7 @@ struct SnesHdGpu {
   bool art_uploaded;
   int art_soft;
   int art_layer;
+  SnesHdLook look;
 };
 typedef struct HdState {
   GLint program, vao, active, textures[kHdTextures][2], viewport[4], scissor[4], unpack, row_length, pbo, draw_fbo;
@@ -127,7 +128,7 @@ static const char *fragment_source =
   "uniform usampler2D native_plane,object_plane,palette_plane;\n"
   "uniform isampler2D metadata;uniform usampler2DArray picture,tilemaps;\n"
   "uniform usampler2D affine_plane,overlay_plane;uniform isampler2D coordinate_plane;\n"
-  "uniform usampler2D art_cells,art_tiles;uniform int art_layer,art_soft;\n"
+  "uniform usampler2D art_cells,art_tiles;uniform int art_layer,art_soft;uniform ivec4 look;\n"
   "uniform ivec2 requested,output_size;uniform int scale,sampling,brightness_truncate;out vec4 result;\n"
   "int fd(int n,int d){return n>=0?int(uint(n)/uint(d)):-1-int(uint(-(n+1))/uint(d));}\n"
   "int coord(int o,int step,int row,int x,int sx,int sy){int q=o+x*step;int b=fd(q,256);"
@@ -140,26 +141,35 @@ static const char *fragment_source =
   "if(m.x>0&&!(outside&&(control&128)!=0)){ivec2 cell=((t+o.xy)>>3)&(m.yz-1);tile=int(texelFetch(tilemaps,ivec3(cell,m.x-1),0).r);}"
   "return word(tile*64+(p.y&7)*8+(p.x&7),layer)>>8;}\n"
   "uint color(uint p,uvec4 object,int y){uint layer=(p>>8)&15u;if(layer==0u&&(texelFetch(metadata,ivec2(5,y),0).z&1)!=0){uint i=p&255u;return ((i&7u)<<2)|((i&56u)<<4)|((i&192u)<<7);}return layer==4u||layer==6u?object.g:texelFetch(palette_plane,ivec2(int(p&255u),y),0).r;}\n"
-  "ivec3 art_at(ivec2 t,int control){bool outside=any(lessThan(t,ivec2(0)))||any(greaterThanEqual(t,ivec2(1024)));if(outside&&(control&128)!=0)return ivec3(0);"
+  "ivec3 art_at(ivec2 t,int control,int soft){bool outside=any(lessThan(t,ivec2(0)))||any(greaterThanEqual(t,ivec2(1024)));if(outside&&(control&128)!=0)return ivec3(0);"
   "ivec2 p=t&1023;int n=int(texelFetch(art_cells,p>>3,0).r)-1;if(n<0)return ivec3(0);"
   "ivec4 d=ivec4(texelFetch(art_tiles,ivec2((n%256)*8+(p.x&7),(n/256)*8+(p.y&7)),0));ivec3 v=d.rgb-128;"
-  "if(art_soft==0||d.a==0||(d.a==64&&art_soft<3))return v;return art_soft>=2&&d.a==128?(v+2)>>2:(v+1)>>1;}\n"
+  "if(soft==0||d.a==0||(d.a==64&&soft<3))return v;return soft>=2&&d.a==128?(v+2)>>2:(v+1)>>1;}\n"
+  /* Sprites with rounded corners: the Scale2x rule, twice. */
+  "uvec2 ob(ivec2 p){uvec2 o=texelFetch(object_plane,clamp(p,ivec2(0),requested/scale-1),0).rg;return (o.r&255u)!=0u?o:uvec2(0u);}\n"
+  "uvec2 corner(uvec2 c,uvec2 h,uvec2 v,uvec2 h2,uvec2 v2){return h==v&&h!=v2&&v!=h2?h:c;}\n"
+  "uvec2 ob2(ivec2 q){ivec2 n=q>>1,d=(q&1)*2-1;return corner(ob(n),ob(n+ivec2(d.x,0)),ob(n+ivec2(0,d.y)),ob(n-ivec2(d.x,0)),ob(n-ivec2(0,d.y)));}\n"
+  "uvec2 ob4(ivec2 q){ivec2 n=q>>1,d=(q&1)*2-1;return corner(ob2(n),ob2(n+ivec2(d.x,0)),ob2(n+ivec2(0,d.y)),ob2(n-ivec2(d.x,0)),ob2(n-ivec2(0,d.y)));}\n"
   "void rgb(uint c){result=vec4(vec3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0,1.0);}\n"
   "void main(){ivec2 pixel=ivec2(gl_FragCoord.xy);ivec2 p=ivec2((uvec2(pixel/sampling)*2u+1u)*uvec2(requested/sampling)/(uvec2(output_size/sampling)*2u));"
   "p=p*sampling+pixel%sampling;ivec2 n=p/scale;uvec4 object=texelFetch(object_plane,n,0);ivec4 cfg=texelFetch(metadata,ivec2(0,n.y),0);"
   "if(scale==1||cfg.x==1||object.a!=0u){rgb(texelFetch(native_plane,n,0).r);return;}"
   "ivec4 a=texelFetch(metadata,ivec2(1,n.y),0),b=texelFetch(metadata,ivec2(2,n.y),0),c=texelFetch(metadata,ivec2(3,n.y),0);"
   "int x=b.z+n.x;if(x<b.w||x>=c.x){rgb(0u);return;}int sx=p.x%scale,sy=p.y%scale;"
+  "ivec2 extra=texelFetch(metadata,ivec2(6,n.y),0).yz;bool sky=(texelFetch(metadata,ivec2(5,n.y),0).z&4)!=0;int part=sky?look.y:look.x;"
+  "bool sprite=(object.r&255u)!=0u;if(look.z==1&&n.x+1>=extra.x&&n.x+1<=extra.y)object.rg=ob4(n*4+ivec2(sx,sy)*4/scale);"
+  "if(part==0&&(look.z==0||!(sprite||(object.r&255u)!=0u))){rgb(texelFetch(native_plane,n,0).r);return;}"
+  "int mx=part==0?0:sx,my=part==0?0:sy;"
   "uint visible=object.b;uint index=0u;ivec3 art=ivec3(0);bool drawn=false;"
-  "if((visible&99u)!=0u){ivec2 t=ivec2(coord(a.x,a.z,b.x,x,sx,sy),coord(a.y,a.w,b.y,x,sx,sy));\n"
+  "if((visible&99u)!=0u){ivec2 t=ivec2(coord(a.x,a.z,b.x,x,mx,my),coord(a.y,a.w,b.y,x,mx,my));\n"
   "#ifdef HD_AFFINE\n"
   "\n#ifdef HD_FIXED\n"
   /* Row p: base texel and Q20 fraction at the leftmost sample, then the step
    * between samples the same way. The fractions cannot overflow a uint. */
-  "if(cfg.x==3||cfg.x==4){uvec4 o=texelFetch(affine_plane,ivec2(0,pixel.y),0),d=texelFetch(affine_plane,ivec2(1,pixel.y),0);"
+  "if(part!=0&&(cfg.x==3||cfg.x==4)){uvec4 o=texelFetch(affine_plane,ivec2(0,pixel.y),0),d=texelFetch(affine_plane,ivec2(1,pixel.y),0);"
   "uint n=uint(p.x);t=ivec2(o.xy+n*d.xy+((o.zw+n*d.zw)>>20u));}\n"
   "#else\n"
-  "if(cfg.x==3||cfg.x==4){ivec4 map=texelFetch(metadata,ivec2(4,n.y),0);bvec2 uncertain=bvec2(true);"
+  "if(part!=0&&(cfg.x==3||cfg.x==4)){ivec4 map=texelFetch(metadata,ivec2(4,n.y),0);bvec2 uncertain=bvec2(true);"
   "if((map.w&1)!=0){ivec4 lo=texelFetch(coordinate_plane,ivec2(n.x,pixel.y),0),hi=texelFetch(coordinate_plane,ivec2(n.x+1,pixel.y),0);"
   "ivec2 frac=lo.zw&65535,delta=(hi.xy-lo.xy)*65536+(hi.zw&65535)-frac;"
   "ivec2 numerator=frac*scale+sx*delta;int den=scale*65536;ivec2 q=ivec2(fd(numerator.x,den),fd(numerator.y,den));"
@@ -180,20 +190,27 @@ static const char *fragment_source =
   "#endif\n"
   "#endif\n"
   "index=fetch_index(t,cfg.z,cfg.y,texelFetch(metadata,ivec2(4,n.y),0),texelFetch(metadata,ivec2(5,n.y),0));"
-  "if(art_layer==cfg.y&&index!=0u&&texelFetch(metadata,ivec2(4,n.y),0).x==0){art=art_at(t,cfg.z);drawn=true;}}"
+  "if(part==2&&art_layer==cfg.y&&index!=0u&&texelFetch(metadata,ivec2(4,n.y),0).x==0){art=art_at(t,cfg.z,sky?0:art_soft);drawn=true;}}"
   "uint bg=index!=0u?0x5000u|index:0x500u;uint mainp=(visible&1u)!=0u?bg:0x500u,sub=(visible&2u)!=0u?bg:0x500u;"
   "if((texelFetch(metadata,ivec2(5,n.y),0).z&2)!=0&&(index&127u)!=0u){uint b2=((index&128u)!=0u?0x9100u:0x1100u)|(index&127u);"
   "if((visible&32u)!=0u&&b2>mainp)mainp=b2;if((visible&64u)!=0u&&b2>sub)sub=b2;}"
   "if((visible&4u)!=0u&&object.r>mainp)mainp=object.r;if((visible&8u)!=0u&&object.r>sub)sub=object.r;"
   "bool inside=(visible&16u)!=0u;bool clip=cond((c.z>>6)&3,inside);"
   "bool math=((mainp>>8)&15u)<6u&&!cond((c.z>>4)&3,inside)&&(uint(c.w)&(1u<<((mainp>>8)&15u)))!=0u;"
-  "uint v=color(mainp,object,n.y),other=uint(c.y);bool halve_color=math&&(c.w&64)!=0&&!clip;"
-  "if(math&&(c.z&2)!=0){if((sub&255u)!=0u)other=color(sub,object,n.y);else halve_color=false;}"
+  "uint v=color(mainp,object,n.y),other=uint(c.y);bool halve_color=math&&(c.w&64)!=0&&!clip;bool fixed_light=true;"
+  "if(math&&(c.z&2)!=0){if((sub&255u)!=0u){other=color(sub,object,n.y);fixed_light=false;}else halve_color=false;}"
+  "int l0=texelFetch(metadata,ivec2(5,n.y),0).w,l1=n.y+1<requested.y/scale?texelFetch(metadata,ivec2(5,n.y+1),0).w:0;"
+  "int k0=texelFetch(metadata,ivec2(6,n.y),0).x,k1=n.y+1<requested.y/scale?texelFetch(metadata,ivec2(6,n.y+1),0).x:0;"
+  "if((k1&0x40000000)==0)k1=k0;bool behind=mainp==0x500u&&(k0&0x20000000)!=0;"
+  "bool arted_sub=math&&!fixed_light&&drawn&&sub==(0x5000u|index);"
+  "if((l1&0x40000000)==0)l1=l0;bool faded=math&&fixed_light&&(l0&0x20000000)!=0;"
   "uvec3 outc=uvec3(0);for(int channel=0;channel<3;++channel){int q=clip?0:int((v>>(5*channel))&31u);"
   "if(math){int s=int((other>>(5*channel))&31u);q=max(0,q+((c.w&128)!=0?-s:s));if(halve_color)q/=2;q=min(q,31);}"
-  "if(drawn&&mainp==(0x5000u|index)){"
-  "int f=clip?0:clamp((int((v>>(5*channel))&31u)*255+15)/31+art[channel],0,255);"
-  "if(math){int s=(int((other>>(5*channel))&31u)*255+15)/31;f=max(0,f+((c.w&128)!=0?-s:s));if(halve_color)f/=2;f=min(f,255);}"
+  "bool arted=drawn&&mainp==(0x5000u|index);if(arted||faded||behind||arted_sub){"
+  "int f=clip?0:clamp((int((v>>(5*channel))&31u)*255+15)/31+(arted?art[channel]:0),0,255);"
+  "if(behind&&!clip){int e0=(k0>>(9*channel))&511,e1=(k1>>(9*channel))&511;f=(e0*(2*scale-2*sy-1)+e1*(2*sy+1)+2*scale)/(4*scale);}"
+  "if(math){int s=(int((other>>(5*channel))&31u)*255+15)/31;if(arted_sub)s=clamp(s+art[channel],0,255);"
+  "if(faded){int e0=(l0>>(9*channel))&511,e1=(l1>>(9*channel))&511;s=(e0*(2*scale-2*sy-1)+e1*(2*sy+1)+2*scale)/(4*scale);}f=max(0,f+((c.w&128)!=0?-s:s));if(halve_color)f/=2;f=min(f,255);}"
   "outc[channel]=uint((2*f*cfg.w+15)/30);continue;}"
   "int lv=brightness_truncate!=0?q*cfg.w/15:(2*q*cfg.w+15)/30;outc[channel]=uint((lv<<3)|(lv>>2));}"
   "uint over=texelFetch(overlay_plane,n,0).r,alpha=over>>24;"
@@ -287,6 +304,7 @@ SnesHdGpu *SnesHdGpuCreate(void) {
   if (max_texture < 1024 || layers < kSnesHdMaxTilemaps || units < kHdTextures) { free(g); return NULL; }
   g->max_texture = (unsigned)max_texture;
   g->art_layer = -1;
+  g->look = (SnesHdLook){2, 0, 2, false};
   g->max_layers = layers < kResidentPictures ? (unsigned)layers : kResidentPictures;
   g->program = hd_program_source(fragment_source, 0);
   if (!g->program) { free(g); return NULL; }
@@ -346,6 +364,63 @@ void SnesHdGpuSetArt(SnesHdGpu *g, SnesMode7Art *art, int soft) {
   if (!g) return;
   if (g->art != art) { g->art = art; g->art_uploaded = false; }
   g->art_soft = soft;
+}
+void SnesHdGpuSetLook(SnesHdGpu *g, SnesHdLook look) { if (g) g->look = look; }
+/* The fixed colour a game changes from row to row shows as bands. Between two
+ * bands a few levels apart, run from the middle of one to the middle of the
+ * next instead. Per row: its colour at the top edge, 9 bits a channel in half
+ * steps of 255; bit 29 when set, bit 30 when the row above runs on into it. */
+static uint16_t hd_light_of(const SnesHdLine *l, bool backdrop) { return backdrop ? l->palette[0] : l->fixed_color; }
+/* `backdrop`: the same for colour 0, which some games also change by the row;
+ * then only for rows under a mosaic (`sky`) or the others (`ground`). */
+static void hd_light(const SnesHdView *v, int32_t *metadata, bool backdrop, bool sky, bool ground) {
+  enum { kFar = 5 };
+  struct { unsigned from, to; bool joined; } band[kSnesHdMaxHeight + 1];
+  unsigned count = 0;
+  for (unsigned y = 0; y < v->height; ++y) {
+    const SnesHdLine *l = &v->lines[y];
+    const bool skip = l->kind == kSnesHdNative || (backdrop && !(l->composition & 4 ? sky : ground));
+    if (skip || (count && band[count - 1].to == y &&
+        v->lines[y - 1].kind != kSnesHdNative && hd_light_of(&v->lines[y - 1], backdrop) == hd_light_of(l, backdrop) &&
+        v->lines[y - 1].cgadsub == l->cgadsub)) {
+      if (!skip) band[count - 1].to = y + 1;
+      continue;
+    }
+    bool joined = count && band[count - 1].to == y && v->lines[y - 1].cgadsub == l->cgadsub;
+    for (unsigned c = 0; joined && c < 3; ++c)
+      if (abs((hd_light_of(l, backdrop) >> 5 * c & 31) - (hd_light_of(&v->lines[y - 1], backdrop) >> 5 * c & 31)) > kFar) joined = false;
+    band[count].from = y; band[count].to = y + 1; band[count++].joined = joined;
+  }
+  for (unsigned i = 0; i < count; ++i) {
+    /* Middles in half rows; a long first or last band turns flat as soon as
+     * its neighbour's half length allows. */
+    #define LEN(k) (band[k].to - band[k].from)
+    const bool up = band[i].joined, down = i + 1 < count && band[i + 1].joined;
+    unsigned half = LEN(i);
+    if (!down && up && LEN(i - 1) < half) half = LEN(i - 1);
+    const unsigned middle = !up && down && LEN(i + 1) < half ? 2 * band[i].to - LEN(i + 1) : 2 * band[i].from + half;
+    for (unsigned y = band[i].from; y < band[i].to; ++y) {
+      const uint16_t here = hd_light_of(&v->lines[band[i].from], backdrop);
+      unsigned other = i, span = 1, away = 0;
+      if (2 * y < middle && up) {
+        const unsigned p = i - 1; const bool pup = band[p].joined;
+        const unsigned pm = !pup && LEN(i) < LEN(p) ? 2 * band[p].to - LEN(i) : 2 * band[p].from + LEN(p);
+        other = p; span = middle - pm; away = middle - 2 * y;
+      } else if (2 * y > middle && down) {
+        const unsigned n = i + 1; const bool ndown = n + 1 < count && band[n + 1].joined;
+        const unsigned nm = 2 * band[n].from + (!ndown && LEN(i) < LEN(n) ? LEN(i) : LEN(n));
+        other = n; span = nm - middle; away = 2 * y - middle;
+      }
+      const uint16_t there = hd_light_of(&v->lines[band[other].from], backdrop);
+      int32_t light = 0x20000000 | (y > band[i].from || up ? 0x40000000 : 0);
+      for (unsigned c = 0; c < 3; ++c) {
+        const unsigned a = here >> 5 * c & 31, b = there >> 5 * c & 31;
+        light |= (int32_t)((a * 510 * (span - away) + b * 510 * away + 31 * span / 2) / (31 * span)) << 9 * c;
+      }
+      metadata[y * 28 + (backdrop ? 24 : 23)] = light;
+    }
+    #undef LEN
+  }
 }
 /* The cells of this frame's map; the tiles once. The caller has saved the GL
  * state. Without art for this map, art_layer matches no row. */
@@ -475,7 +550,7 @@ static bool hd_fixed_rows(SnesHdGpu *g, const SnesHdView *v, unsigned height,
     uint32_t py = (uint32_t)((row / sampling) * 2u + 1u) * (v->height * scale / sampling) /
         ((height / sampling) * 2u) * sampling + row % sampling;
     unsigned y = py / scale;
-    const double left = y < v->height ? g->metadata[y * 24 + 10] : 0, *t = g->affine + row * 4;
+    const double left = y < v->height ? g->metadata[y * 28 + 10] : 0, *t = g->affine + row * 4;
     uint32_t *o = g->affine32 + row * 8, base[2], delta[2];
     for (unsigned axis = 0; axis < 2; ++axis) {
       if (!hd_fixed((t[axis] + left * t[axis + 2]) / 256.0, t[axis + 2] / 256.0 / scale,
@@ -502,7 +577,7 @@ static bool hd_cpu_planes(SnesHdGpu *g, const SnesHdView *v, unsigned height,
     uint32_t py = (uint32_t)((row / sampling) * 2u + 1u) * (requested / sampling) /
         ((height / sampling) * 2u) * sampling + row % sampling;
     unsigned y = py / scale;
-    int32_t left = y < v->height ? g->metadata[y * 24 + 10] : 0;
+    int32_t left = y < v->height ? g->metadata[y * 28 + 10] : 0;
     const double *t = g->affine + row * 4;
     float f[4] = {(float)t[0], (float)t[1], (float)t[2], (float)t[3]};
     memcpy(g->affine32 + row * 8, f, 16); memset(g->affine32 + row * 8 + 4, 0, 16);
@@ -533,7 +608,7 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
     uint32_t *overlay = malloc(v.width * v.height * 4);
     uint16_t *objects = calloc((size_t)v.width * v.height * 4, 2);
     uint16_t *palette = malloc(v.height * 512);
-    int32_t *meta = calloc(v.height, 96);
+    int32_t *meta = calloc(v.height, 112);
     double *transforms = malloc(height * 32);
     if (!native || !overlay || !objects || !palette || !meta || !transforms) {
       free(native); free(overlay); free(objects); free(palette); free(meta); free(transforms); return false;
@@ -610,7 +685,7 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
       p[1] = filtered ? snes_color_lut_map_bgr555(j->object_color[x]) : j->object_color[x];
       p[2] = j->visibility[x]; p[3] = j->native_mask[x];
     }
-    int32_t *m = g->metadata + y * 24;
+    int32_t *m = g->metadata + y * 28;
     m[0] = j->kind; m[1] = j->kind != kSnesHdNative ? (int)source_layers[j->source] : 0;
     m[2] = j->control; m[3] = j->brightness;
     m[4] = j->origin_x; m[5] = j->origin_y; m[6] = j->step_x; m[7] = j->step_y;
@@ -625,8 +700,24 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
            fabs(j->affine[3]) + fabs(j->affine[7]) < 65536)) m[19] = 1;
       if (scale > 64) m[19] = 0;
     }
-    m[20] = j->map_offset_x; m[21] = j->map_offset_y; m[22] = j->composition; m[23] = 0;
+    m[20] = j->map_offset_x; m[21] = j->map_offset_y; m[22] = j->composition; m[23] = m[24] = m[25] = m[26] = m[27] = 0;
   }
+  if (g->look.light) hd_light(&v, g->metadata, false, true, true);
+  if (g->look.light || g->look.sky) hd_light(&v, g->metadata, true, g->look.sky != 0, g->look.light);
+  /* Where a sprite's corner could show: the first and last such x + 1 of each
+   * row, one dot beyond the sprites on every side. */
+  if (g->look.sprites == 1)
+    for (unsigned y = 0; y < v.height; ++y) {
+      const uint16_t *o = v.lines[y].object;
+      unsigned from = 0, to = v.width;
+      while (from < to && !(o[from] & 255)) ++from;
+      while (to > from && !(o[to - 1] & 255)) --to;
+      for (unsigned r = y ? y - 1 : 0; from < to && r < v.height && r <= y + 1; ++r) {
+        int32_t *range = g->metadata + r * 28 + 25;
+        if (!range[1] || range[0] > (int32_t)from) range[0] = (int32_t)from;
+        if (range[1] < (int32_t)to + 1) range[1] = (int32_t)to + 1;
+      }
+    }
 #if HD_GLES
   if (affine && !hd_fixed_rows(g, &v, height, scale, sampling)) return false;
   const bool coordinate_plane = false;
@@ -663,13 +754,13 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
         GL_RED_INTEGER, GL_UNSIGNED_BYTE, m->texels); uploaded += bytes;
   }
   hd_art(g, &v, source_layers);
-  if (g->art_layer >= 0)
+  if (g->art_layer >= 0 && g->look.sprites == 2)
     SnesMode7ArtFigures(g->art, g->objects, g->objects + 1, 4, v.width, v.height);
   /* All staging/upload dimensions are native-sized and independent of scale. */
   hd_image(g, 0, GL_R32UI, v.width, v.height, GL_RED_INTEGER, GL_UNSIGNED_INT, g->native_pixels);
   hd_image(g, 1, GL_RGBA16UI, v.width, v.height, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, g->objects);
   hd_image(g, 2, GL_R16UI, 256, v.height, GL_RED_INTEGER, GL_UNSIGNED_SHORT, g->palette);
-  hd_image(g, 3, GL_RGBA32I, 6, v.height, GL_RGBA_INTEGER, GL_INT, g->metadata);
+  hd_image(g, 3, GL_RGBA32I, 7, v.height, GL_RGBA_INTEGER, GL_INT, g->metadata);
   hd_image(g, 6, GL_RGBA32UI, 2, height, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
       affine && !g->fp64 ? (const void *)g->affine32 : (const void *)g->affine);
   hd_image(g, 7, GL_R32UI, v.width, v.height, GL_RED_INTEGER, GL_UNSIGNED_INT, g->overlay);
@@ -721,6 +812,7 @@ static bool HdDrawSamples(SnesHdGpu *g, const SnesHdFrame *frame, unsigned scale
   glUniform1i(glGetUniformLocation(program, "sampling"), sampling);
   glUniform1i(glGetUniformLocation(program, "art_layer"), g->art_layer);
   glUniform1i(glGetUniformLocation(program, "art_soft"), g->art_soft);
+  glUniform4i(glGetUniformLocation(program, "look"), g->look.map, g->look.sky, g->look.sprites, 0);
   glUniform1i(glGetUniformLocation(program, "brightness_truncate"), g_ppu_brightness_truncate != 0);
   glViewport(0, 0, width, height); glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND);
   glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); hd_srgb_off();

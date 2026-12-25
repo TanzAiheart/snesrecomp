@@ -47,7 +47,8 @@ A port with Mode 7 scenes returns what they are called from `mode7Name()`, such 
 replacement art also returns its file from `mode7Art()` ("" while the player hasn't
 added it) and what to add from `mode7ArtName()`; with the file there, the choices are
 **Vanilla / Smooth / Sharp / Sharp+ / Sharp++ /
-Sharp+++**.
+Sharp+++**. `mode7SkyName()` and `mode7SpritesName()` add rows for those two parts, with
+**Vanilla / Smooth / Sharp**. The bottom line explains the row changed last.
 
 A port that plays an MSU-1 music pack returns true from `hasMusicPack()` once one is
 installed. The Audio tab then offers **Music: MSU-1 / Original**, which calls

@@ -139,6 +139,38 @@ static void test_nearest_presentation(void) {
   glDeleteTextures(1,&source);glDeleteProgram(program);glDeleteShader(vs);glDeleteShader(fs);
 }
 #endif
+/* Each part of the picture has its own look (SnesHdLook). */
+static void test_looks(SnesHdGpu *g) {
+  enum { W = 256, S = 4 };
+  static uint32_t out[2][W * S * HEIGHT * S];
+  setup(); sprite(3);
+  SnesHdFrame *f = scene(W);
+  SnesHdView v; CHECK(SnesHdFrameView(f, &v));
+  make_target(W * S, HEIGHT * S);
+  unsigned sprites = 0, rounded = 0;
+  for (int look = 0; look < 2; ++look) {
+    SnesHdGpuSetLook(g, (SnesHdLook){0, 0, look, false});
+    CHECK(SnesHdGpuDraw(g, f, S, W * S, HEIGHT * S));
+    read_pixels(0, 0, W * S, HEIGHT * S, out[look]);
+  }
+  for (unsigned y = 0; y < HEIGHT * S; ++y)
+    for (unsigned x = 0; x < W * S; ++x) {
+      const unsigned i = y * W * S + x, nx = x / S, ny = y / S;
+      /* All native: the console's dots. */
+      CHECK((out[0][i] & 0xffffff) == (v.lines[ny].native[nx] & 0xffffff));
+      bool near_sprite = false;
+      for (unsigned dy = ny ? ny - 1 : 0; dy <= ny + 1 && dy < HEIGHT; ++dy)
+        for (unsigned dx = nx ? nx - 1 : 0; dx <= nx + 1 && dx < W; ++dx)
+          if (v.lines[dy].object[dx] & 255) near_sprite = true;
+      sprites += near_sprite;
+      /* Rounded sprites leave everything else alone. */
+      if (out[0][i] != out[1][i]) { CHECK(near_sprite); ++rounded; }
+    }
+  CHECK(sprites && rounded < sprites);
+  SnesHdGpuSetLook(g, (SnesHdLook){2, 0, 2, false});
+  SnesHdFrameDestroy(f);
+}
+
 int main(void) {
   SDL_SetMainReady();
   CHECK(SDL_Init(SDL_INIT_VIDEO));
@@ -157,6 +189,7 @@ int main(void) {
 #if !GLES
   test_nearest_presentation();
 #endif
+  test_looks(g);
   unsigned comparisons = 0;
   test_clipped_math();
   for (unsigned flags = 0; flags < 4; ++flags) {

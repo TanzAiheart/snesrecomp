@@ -61,11 +61,29 @@ asks (`kSnesAndroid_Mode7`); a title shows the choice by naming its scenes in
   behind the menu.
 - Keeping the rows cost 0.8 ms a frame on a PC. Not measured on a phone.
 
+## Parts with their own look
+
+`SnesHdLook` (`hd_gpu.h`) chooses for the map, the sky and the sprites separately; on
+Android they come in one `kSnesAndroid_Mode7` value: map | sky << 4 | sprites << 8.
+
+- **Sky:** rows where BG1 has a 2x2 mosaic, such as a map drawn again as a ceiling.
+  Vanilla keeps the console's dots. Redrawn, they lose the mosaic. They are only
+  captured once `SnesHdCaptureSetMosaic` asks, and never join the ground's camera fit.
+  A sky made of tiles in another mode is not one of these rows.
+- **Sprites:** a sprite is never scaled, so there is no detail to add. Smooth rounds
+  its corners with the Scale2x rule, twice: no colour is mixed. Sharp uses the art's
+  figures.
+- **Light:** a fixed colour, or colour 0, that changes from row to row by at most 5 of
+  31 levels becomes an even fade, computed in 8 bits. It goes with the map's Smooth
+  and Sharp; for the sky's colour 0, with the sky's.
+- A part that stays Vanilla shows exactly the console's dots, whatever the others do.
+
 ## Replacement art
 
 A port can offer other art for its Mode 7 maps, as a file the player adds
 (`mode7_art.c` has the format; `GameMenu.Host.mode7Art()` returns the file). The menu
 then sends `kSnesAndroid_Mode7` with 2, or 3, 4 or 5 for the soft, softer and softest variants, and the file's path.
+The sky and the sprites have choices of their own in the same request (next section).
 
 - Art is looked up by a tile and its eight neighbours, not by place. Maps may stream
   in, scroll and change. A set belongs to the map's 256 characters, by hash.

@@ -55,6 +55,10 @@ public class GameMenu extends View {
         /** What the game's Mode 7 scenes are called, to offer them at the
          *  screen's resolution ("World map"), or null. */
         default String mode7Name() { return null; }
+        /** What their sky (rows under a 2x2 mosaic) and their sprites are called,
+         *  to offer each separately, or null. */
+        default String mode7SkyName() { return null; }
+        default String mode7SpritesName() { return null; }
         /** The file with replacement art for them (docs/GPU_HD_MODE7.md), ""
          *  when the player hasn't added it, or null when there is no such art. */
         default String mode7Art() { return null; }
@@ -255,6 +259,16 @@ public class GameMenu extends View {
             "Sharp++: Sharp+, with the grass softer still.",
             "Sharp+++: Sharp++, with softer mountains too." };
 
+    private static final String[] PARTS = { "Vanilla", "Smooth", "Sharp" };
+    private static final String[] SKY_HELP = {
+            "Vanilla: the original SNES picture.",
+            "Smooth: clean beams of light in place of blocks.",
+            "Sharp: Smooth, with stronger contrast." };
+    private static final String[] SPRITE_HELP = {
+            "Vanilla: the original pixels.",
+            "Smooth: the same colours, with rounded corners.",
+            "Sharp: the original pixels, with deeper shading." };
+
     private boolean hasArt() { String a = host.mode7Art(); return a != null && !a.isEmpty(); }
 
     /** The chosen one of MAPS. Without the art, Sharp is Smooth until it is back. */
@@ -264,27 +278,39 @@ public class GameMenu extends View {
         return Math.min(chosen, hasArt() ? MAPS.length - 1 : 1);
     }
 
+    /** The chosen one of PARTS for "mode7Sky" or "mode7Sprites". */
+    private int part(String key) {
+        String name = key.equals("mode7Sky") ? host.mode7SkyName() : host.mode7SpritesName();
+        if (host.mode7Name() == null || name == null) return 0;
+        return Math.min(prefs.getInt(key, 0), hasArt() ? PARTS.length - 1 : 1);
+    }
+
     private void setMode7(int look) { prefs.edit().putInt("mode7Look", look).remove("mode7").apply(); }
 
     private void applyMode7() {
         if (host.mode7Name() == null) return;
-        final int look = mode7();
-        engine.await(engine.post(MODE7, look, look >= 2 ? host.mode7Art() : null), ok -> {
-            if (ok || look == 0) return;
-            engine.say(host.mode7Name() + ": " + MAPS[look] + " doesn't run on this phone");
-            setMode7(look >= 2 ? 1 : 0);
-            if (look >= 2) applyMode7();
+        final int look = mode7(), sky = part("mode7Sky"), sprites = part("mode7Sprites");
+        final boolean art = look >= 2 || sky >= 2 || sprites >= 2;
+        engine.await(engine.post(MODE7, look | sky << 4 | sprites << 8, art ? host.mode7Art() : null), ok -> {
+            if (ok || (look | sky | sprites) == 0) return;
+            engine.say(host.mode7Name() + ": " + (art ? "Sharp" : "Smooth") + " doesn't run on this phone");
+            final int most = art ? 1 : 0;
+            setMode7(Math.min(look, most));
+            prefs.edit().putInt("mode7Sky", Math.min(sky, most)).putInt("mode7Sprites", Math.min(sprites, most)).apply();
+            if (art) applyMode7();
             invalidate();
         });
     }
 
-    /** The line at the bottom: what the current choice does. */
+    /** The line at the bottom: what the choice last changed does. */
     private String help() {
         if (tab != 0 || host.mode7Name() == null) return null;
-        int look = mode7();
         String more = host.mode7Art() != null && !hasArt() ? " Sharp needs " + host.mode7ArtName() + "." : "";
-        return host.mode7Name() + " \u2013 " + MAP_HELP[look] + more;
+        if (helpRow.equals("mode7Sky")) return host.mode7SkyName() + " \u2013 " + SKY_HELP[part(helpRow)] + more;
+        if (helpRow.equals("mode7Sprites")) return host.mode7SpritesName() + " \u2013 " + SPRITE_HELP[part(helpRow)] + more;
+        return host.mode7Name() + " \u2013 " + MAP_HELP[mode7()] + more;
     }
+    private String helpRow = "mode7";
 
     private void applyVolume() {
         engine.post(VOLUME, prefs.getBoolean("mute", false) ? 0 : prefs.getInt("volume", 100), null);
@@ -322,7 +348,11 @@ public class GameMenu extends View {
             case 0:
                 r.add(pick("shape", "Screen shape", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
-                if (host.mode7Name() != null) r.add(pick("mode7", host.mode7Name(), MAPS[mode7()]));
+                if (host.mode7Name() != null) {
+                    r.add(pick("mode7", host.mode7Name(), MAPS[mode7()]));
+                    if (host.mode7SkyName() != null) r.add(pick("mode7Sky", host.mode7SkyName(), PARTS[part("mode7Sky")]));
+                    if (host.mode7SpritesName() != null) r.add(pick("mode7Sprites", host.mode7SpritesName(), PARTS[part("mode7Sprites")]));
+                }
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
                 break;
             case 1:
@@ -393,6 +423,15 @@ public class GameMenu extends View {
             case "mode7": {
                 int looks = hasArt() ? MAPS.length : 2;
                 setMode7((mode7() + dir + looks) % looks);
+                helpRow = "mode7";
+                applyMode7();
+                break;
+            }
+            case "mode7Sky":
+            case "mode7Sprites": {
+                int looks = hasArt() ? PARTS.length : 2;
+                e.putInt(row.id, (part(row.id) + dir + looks) % looks).apply();
+                helpRow = row.id;
                 applyMode7();
                 break;
             }

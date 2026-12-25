@@ -3,7 +3,7 @@
 #include "hd_jobs.h"
 struct SnesHdFrame {
   unsigned width, height, source_count, supersample;
-  bool sealed, failed;
+  bool sealed, failed, mosaic;
   SnesHdLine *lines;
   SnesHdPicture *sources[kSnesHdMaxHeight];
   unsigned tilemap_count;

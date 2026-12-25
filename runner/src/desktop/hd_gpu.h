@@ -32,6 +32,14 @@ void SnesHdGpuReset(SnesHdGpu *gpu);
  * all of it, 1 for the soft variant, 2 for the softer and 3 for the softest one. */
 struct SnesMode7Art;
 void SnesHdGpuSetArt(SnesHdGpu *gpu, struct SnesMode7Art *art, int soft);
+/* What to redraw, by part of the picture. A map look of 0 keeps the native
+ * dots, 1 redraws them, 2 with the art. `sky` is the same for rows under a 2x2
+ * mosaic (SnesHdCaptureSetMosaic). `sprites`: 0 as they are, 1 with rounded
+ * corners (each dot keeps one of the sprite's colours), 2 the art's figures.
+ * `light` turns a fixed colour that changes in steps from row to row into an
+ * even fade. The default is {2, 0, 2, false}. */
+typedef struct SnesHdLook { int map, sky, sprites; bool light; } SnesHdLook;
+void SnesHdGpuSetLook(SnesHdGpu *gpu, SnesHdLook look);
 /* No full-resolution staging image. Allocation belongs to the host; this
  * helper chooses bounded dimensions before the host creates its target. */
 bool SnesHdGpuAdmit(SnesHdGpu *gpu, unsigned native_width,

@@ -187,6 +187,7 @@ static void StandardReviewPresented(void);
 
 static const SnesDesktopHostGame *g_game;
 static SnesHdCapture *g_hd_capture;
+static bool g_hd_mosaic;                  /* also rows under a 2x2 mosaic */
 static bool g_custom_frame;
 static bool g_hd_osd_active;
 static uint32_t *g_hd_osd;
@@ -1736,6 +1737,7 @@ static void PreparePpuFrame(void) {
   if (!g_game->hd_frame && (g_hd_peek || (g_config.mode7.enabled && HdPresenter()))) {
     if (!g_hd_capture) g_hd_capture = SnesHdCaptureCreate();
     SnesHdCaptureSetSampling(g_hd_capture,g_config.mode7.supersample);
+    SnesHdCaptureSetMosaic(g_hd_capture, g_hd_mosaic);
     SnesHdCaptureBind(g_hd_capture, g_ppu, (unsigned)fh);
   } else if (g_hd_capture) {
     SnesHdCaptureBind(g_hd_capture, NULL, 0);
@@ -10566,7 +10568,13 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
   case kSnesAndroid_Mode7:
     g_config.mode7.enabled = r->value != 0;
     if (!GlesApplyHd()) return false;
-    return SnesGlesPresent_SetHdArt(r->value >= 2 ? r->text : NULL, r->value - 2) || r->value < 2;
+    {
+      const int map = r->value & 15, sky = r->value >> 4 & 15, sprites = r->value >> 8 & 15;
+      const bool art = map >= 2 || sky >= 2 || sprites >= 2;
+      g_hd_mosaic = sky != 0 || sprites != 0;
+      SnesGlesPresent_SetHdLook(map > 2 ? 2 : map, sky, sprites);
+      return SnesGlesPresent_SetHdArt(art ? r->text : NULL, map > 2 ? map - 2 : 0);
+    }
   case kSnesAndroid_Shader: {
     static char preset[sizeof(r->text)];   /* g_config.shader points here */
     snprintf(preset, sizeof(preset), "%s", r->text);

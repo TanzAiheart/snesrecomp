@@ -38,6 +38,9 @@ struct Ppu;
 SnesHdCapture *SnesHdCaptureCreate(void);
 bool SnesHdCaptureBind(SnesHdCapture *capture, struct Ppu *ppu, unsigned height);
 bool SnesHdCaptureSetSampling(SnesHdCapture *capture, unsigned samples_per_axis);
+/* Also redraw rows under a mosaic of 2x2 (off by default: they stay native).
+ * Bit 4 of their `composition` tells them from the other rows. */
+void SnesHdCaptureSetMosaic(SnesHdCapture *capture, bool redraw);
 void SnesHdCaptureReset(SnesHdCapture *capture);
 void SnesHdCaptureDestroy(SnesHdCapture *capture);
 const SnesHdFrame *SnesHdCaptureFrame(const SnesHdCapture *capture);
@@ -60,7 +63,7 @@ typedef struct SnesHdLine {
    * identifies independent views; raster_line is the original PPU Y. */
   double matrix[8], reciprocal[8];
   uint16_t raster_line, camera;
-  uint8_t perspective, composition; /* composition: direct=1, EXTBG=2 */
+  uint8_t perspective, composition; /* composition: direct=1, EXTBG=2, mosaic=4 */
   int32_t map_offset_x, map_offset_y;
   uint16_t tilemap; /* zero: hardware map; otherwise owned map index + 1 */
 } SnesHdLine;
