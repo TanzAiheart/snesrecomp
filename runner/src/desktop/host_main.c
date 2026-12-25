@@ -9194,6 +9194,7 @@ error_reading:;
     if (g_paused && !prepare_frame && !g_hd_peek && !g_savestate_menu_hotkey && !g_state_menu_pad_hotkey && !g_rewind_hotkey &&
         !g_open_launcher_hotkey && !g_settings_menu_hotkey) {
       SnesRa_Idle();
+      snes_osd_note_pause();
       g_present_alpha = 1;
       DrawPpuFrameWithPerf();
       snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);

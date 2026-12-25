@@ -98,6 +98,14 @@ int main(int argc, char **argv) {
     check(!strcmp(snes_osd_status_text(), expected), "dual rates retain the turbo indicator");
     snes_osd_set_turbo(0);
     snes_osd_reset_fps();
+    snes_osd_note_frame();
+    for (int i = 0; i < 10; i++) { SDL_Delay(10); snes_osd_note_frame(); }
+    snes_osd_note_pause();
+    SDL_Delay(400);
+    for (int i = 0; i < 10; i++) { snes_osd_note_frame(); SDL_Delay(10); }
+    check(snes_osd_fps() > 60.0f, "a pause does not count as a slow frame");
+
+    snes_osd_reset_fps();
     check(snes_osd_fps() == 0 && snes_osd_interpolated_fps() == 0 &&
           !strcmp(snes_osd_status_text(), "0 FPS (0 interp)"),
           "pause/reset drops both stale measurement windows");

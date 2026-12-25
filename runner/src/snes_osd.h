@@ -83,6 +83,9 @@ float snes_osd_interpolated_fps(void);
  * Visibility and the optional presentation field are retained. */
 void snes_osd_reset_fps(void);
 
+/* The game stands still: keep the rate, and leave the wait out of it. */
+void snes_osd_note_pause(void);
+
 /* Current status line, also used by host diagnostics. Valid until next call. */
 const char *snes_osd_status_text(void);
 

@@ -254,6 +254,10 @@ void snes_osd_reset_fps(void) {
     status_refresh();
 }
 
+void snes_osd_note_pause(void) {
+    s_simulation.last_tick = s_presentation.last_tick = 0;
+}
+
 static void note_frame(FpsWindow *window) {
     const Uint64 now = fps_ticks();
     const Uint64 freq = fps_ticks_per_second();
