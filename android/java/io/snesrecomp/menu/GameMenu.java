@@ -50,6 +50,8 @@ public class GameMenu extends View {
         default boolean hasWidescreen() { return false; }
         /** The port reports its effects (SoundTimingFrame): offer the readout. */
         default boolean hasSoundTiming() { return false; }
+        /** The title draws a map of the area with a button of its own: offer it. */
+        default boolean hasAreaMap() { return false; }
         /** A music pack is installed: offer the recordings or the game's own music. */
         default boolean hasMusicPack() { return false; }
         /** The player's pack, whose settings join the Display tab (MenuPack), or
@@ -322,6 +324,7 @@ public class GameMenu extends View {
                         : onOff(controls.getBoolean("visible", true))));
                 r.add(pick("size", "Button size", controls.getInt("size", 100) + "%"));
                 r.add(pick("opacity", "Button opacity", controls.getInt("opacity", 60) + "%"));
+                if (host.hasAreaMap()) r.add(pick("map", "Area map button", onOff(controls.getBoolean("map", false))));
                 r.add(pick("haptics", "Vibrate on press", onOff(controls.getBoolean("haptics", true))));
                 break;
             case 2:
@@ -413,6 +416,10 @@ public class GameMenu extends View {
                 host.controlsChanged();
                 break;
             }
+            case "map":
+                c.putBoolean("map", !controls.getBoolean("map", false)).apply();
+                host.controlsChanged();
+                break;
             case "haptics":
                 c.putBoolean("haptics", !controls.getBoolean("haptics", true)).apply();
                 host.controlsChanged();

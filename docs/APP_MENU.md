@@ -36,6 +36,9 @@ The Controls tab writes the `overlay` preferences: `visible` (absent = automatic
 `size` and `opacity` in percent, `haptics`. The title applies them in
 `controlsChanged()`. Everything else is in the `menu` preferences.
 
+A port with a map of its own returns true from `hasAreaMap()`. The tab then has **Area map
+button**, the `overlay` preference `map`, off until the player turns it on.
+
 A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
 true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
 `g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
