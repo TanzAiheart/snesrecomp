@@ -9,6 +9,7 @@
 #include "types.h"
 #include "glsl_shader.h"
 #include "hd_gpu.h"
+#include "mode7_art.h"
 
 #if SNESRECOMP_SDL3
 #define DeleteGlContext SDL_GL_DestroyContext
@@ -20,6 +21,9 @@ static SDL_Window *s_window;
 static SDL_GLContext s_context;
 static GlslShader *s_shader;
 static SnesHdGpu *s_hd;
+static SnesMode7Art *s_art;           /* outlives contexts */
+static char s_art_path[512];
+static bool s_art_on, s_art_soft;
 static GLuint s_lines_program, s_lines_fbo;
 static GlTextureWithSize s_lines;
 static GLuint s_program, s_vao, s_vbo;
@@ -140,11 +144,28 @@ bool SnesGlesPresent_SetHd(bool on) {
   }
   for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
   s_hd = SnesHdGpuCreate();
-  if (s_hd && SnesHdGpuSupportsAffine(s_hd) && SnesHdGpuWarm(s_hd) >= 2) return true;
+  if (s_hd && SnesHdGpuSupportsAffine(s_hd) && SnesHdGpuWarm(s_hd) >= 2) {
+    SnesHdGpuSetArt(s_hd, s_art_on ? s_art : NULL, s_art_soft);
+    return true;
+  }
   fprintf(stderr, "[gles] high resolution Mode 7 does not run on this device\n");
   SnesHdGpuDestroy(s_hd);
   s_hd = NULL;
   return false;
+}
+
+bool SnesGlesPresent_SetHdArt(const char *path, bool soft) {
+  const bool want = path && *path;
+  if (want && (!s_art || strcmp(path, s_art_path) != 0)) {
+    SnesHdGpuSetArt(s_hd, NULL, false);
+    SnesMode7ArtFree(s_art);
+    s_art = strlen(path) < sizeof(s_art_path) ? SnesMode7ArtLoad(path) : NULL;
+    snprintf(s_art_path, sizeof(s_art_path), "%s", s_art ? path : "");
+  }
+  s_art_on = want && s_art;
+  s_art_soft = soft;
+  SnesHdGpuSetArt(s_hd, s_art_on ? s_art : NULL, s_art_soft);
+  return s_art_on == want;
 }
 
 /* Average every `scale` rows of `t` into one (GlslShader.native_lines). */

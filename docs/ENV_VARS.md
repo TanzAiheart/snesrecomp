@@ -3123,10 +3123,10 @@ SNESRECOMP_GEN_DIR where the generated C goes
 
 Prepared double-precision camera jobs are optional. Register jobs retain the GL3.3 integer path. Apple's OpenGL compiles GL4 double shaders but cannot build them for Metal and falls back to a software path that draws black, reporting no error; there, and without GL4, the coordinate plane is computed on the CPU and the shader stays in single precision.
 
-- Description from: comment above the read, [runner/src/desktop/hd_gpu.c:274](../runner/src/desktop/hd_gpu.c#L274)
+- Description from: comment above the read, [runner/src/desktop/hd_gpu.c:292](../runner/src/desktop/hd_gpu.c#L292)
 - Values (inferred from the read): any value not starting with `0` enables
 - Read as: `const char *no_fp64 = getenv("SNESRECOMP_HD_NO_FP64");`
-- Read at: [runner/src/desktop/hd_gpu.c:279](../runner/src/desktop/hd_gpu.c#L279)
+- Read at: [runner/src/desktop/hd_gpu.c:297](../runner/src/desktop/hd_gpu.c#L297)
 
 ### `SNESRECOMP_HEADLESS_PRESENT`
 
@@ -3168,7 +3168,7 @@ The self-test's proof that the presenter came back: a capture of the real frameb
 - Also read as: `<env_prefix>_INGAME_LAUNCHER_SELFTEST`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("INGAME_LAUNCHER_SELFTEST")) RequestScreenshot();`
-- Read at: [runner/src/desktop/host_main.c:7590](../runner/src/desktop/host_main.c#L7590), [runner/src/desktop/host_main.c:9524](../runner/src/desktop/host_main.c#L9524)
+- Read at: [runner/src/desktop/host_main.c:7590](../runner/src/desktop/host_main.c#L7590), [runner/src/desktop/host_main.c:9525](../runner/src/desktop/host_main.c#L9525)
 - Mentioned in: [docs/LAUNCHER_DESIGN.md](../docs/LAUNCHER_DESIGN.md)
 
 ### `SNESRECOMP_INGAME_LAUNCHER_SELFTEST_RESTART`
@@ -3310,21 +3310,21 @@ SNESRECOMP_OVERLAY_DUMP=\<path> (browser) / SNESRECOMP_REWIND_DUMP=\<path> (film
 
 Overlay self-test (SNESRECOMP_OVERLAY_SELFTEST=\<frame>, off by default). The overlays can only be driven by a human, so nothing automated ever exercised the modal path -- and what shipped there froze the game. This opens the browser at a chosen frame, pumps the present path the modal loop uses, closes it, and lets the run continue.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:9462](../runner/src/desktop/host_main.c#L9462)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:9463](../runner/src/desktop/host_main.c#L9463)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("OVERLAY_SELFTEST");`
-- Read at: [runner/src/desktop/host_main.c:9472](../runner/src/desktop/host_main.c#L9472)
+- Read at: [runner/src/desktop/host_main.c:9473](../runner/src/desktop/host_main.c#L9473)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_LOADAT`
 
 SNESRECOMP_OVERLAY_SELFTEST_LOADAT=\<frame>: at that frame, load the selected save state through the save-state browser (overlay self-test).
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:9438](../runner/src/desktop/host_main.c#L9438)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:9439](../runner/src/desktop/host_main.c#L9439)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_LOADAT`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("OVERLAY_SELFTEST_LOADAT");`
-- Read at: [runner/src/desktop/host_main.c:9440](../runner/src/desktop/host_main.c#L9440)
+- Read at: [runner/src/desktop/host_main.c:9441](../runner/src/desktop/host_main.c#L9441)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_PAD`
 
@@ -3340,21 +3340,21 @@ Pad self-test (SNESRECOMP_OVERLAY_SELFTEST_PAD=\<frame>, off by default). Attach
 
 SNESRECOMP_OVERLAY_SELFTEST_SAVELOAD (any value): in the overlay self-test, press X (save) then A (load) while the browser is open.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:9492](../runner/src/desktop/host_main.c#L9492)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:9493](../runner/src/desktop/host_main.c#L9493)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_SAVELOAD`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("OVERLAY_SELFTEST_SAVELOAD")) {`
-- Read at: [runner/src/desktop/host_main.c:9494](../runner/src/desktop/host_main.c#L9494)
+- Read at: [runner/src/desktop/host_main.c:9495](../runner/src/desktop/host_main.c#L9495)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_SAVEONLY`
 
 Save/load are pad-only (X saves, A loads), so this synthesizes those edges.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:9484](../runner/src/desktop/host_main.c#L9484)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:9485](../runner/src/desktop/host_main.c#L9485)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_SAVEONLY`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("OVERLAY_SELFTEST_SAVEONLY")) {`
-- Read at: [runner/src/desktop/host_main.c:9486](../runner/src/desktop/host_main.c#L9486)
+- Read at: [runner/src/desktop/host_main.c:9487](../runner/src/desktop/host_main.c#L9487)
 
 ### `SNESRECOMP_PANEL_DUMP`
 

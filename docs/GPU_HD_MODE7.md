@@ -61,6 +61,25 @@ asks (`kSnesAndroid_Mode7`); a title shows the choice by naming its scenes in
   behind the menu.
 - Keeping the rows cost 0.8 ms a frame on a PC. Not measured on a phone.
 
+## Replacement art
+
+A port can offer other art for its Mode 7 maps, as a file the player adds
+(`mode7_art.c` has the format; `GameMenu.Host.mode7Art()` returns the file). The menu
+then sends `kSnesAndroid_Mode7` with 2, or 3 for the soft variant, and the file's path.
+
+- Art is looked up by a tile and its eight neighbours, not by place. Maps may stream
+  in, scroll and change. A set belongs to the map's 256 characters, by hash.
+- It is stored as the difference from the game's colour, so fades and colour math
+  still apply. A palette that animates has a set for each step, and the nearest one is
+  used. When none is near, the game's own art is drawn.
+- A dot can be marked soft: variant 3 applies half its difference.
+- Figures replace whole sprites, matched dot by dot.
+- Cells are looked up again only when the map or the step of the palette changes.
+- The renderer needs two more texture units (11) and one texture 2048 wide.
+
+`tests/test_mode7_art.py` covers the file and the lookups. Whoever makes the art
+keeps it: no art belongs in this repository.
+
 ## Qualification and consumers
 
 - CPU checks cover native identity, owned-source isolation, lazy capture,

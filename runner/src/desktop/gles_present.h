@@ -48,6 +48,10 @@ bool SnesGlesPresent_ShaderLoaded(void);
  * False when the device cannot run it; frames are then drawn as they are. */
 bool SnesGlesPresent_SetHd(bool on);
 bool SnesGlesPresent_HdReady(void);
+/* Replacement art for its maps (mode7_art.h) from a file, or NULL for none.
+ * Read once and kept until another file is asked for. False when it cannot be
+ * used; the game's own art is drawn then. */
+bool SnesGlesPresent_SetHdArt(const char *path, bool soft);
 
 /* The app came back and Android had thrown its GL contexts away. Drops every
  * handle without touching GL; call Open again. */

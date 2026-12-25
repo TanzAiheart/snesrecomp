@@ -10565,7 +10565,8 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
 #if SNESRECOMP_GLES3_SHADERS
   case kSnesAndroid_Mode7:
     g_config.mode7.enabled = r->value != 0;
-    return GlesApplyHd();
+    if (!GlesApplyHd()) return false;
+    return SnesGlesPresent_SetHdArt(r->value >= 2 ? r->text : NULL, r->value == 3) || r->value < 2;
   case kSnesAndroid_Shader: {
     static char preset[sizeof(r->text)];   /* g_config.shader points here */
     snprintf(preset, sizeof(preset), "%s", r->text);

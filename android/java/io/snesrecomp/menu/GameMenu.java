@@ -55,6 +55,11 @@ public class GameMenu extends View {
         /** What the game's Mode 7 scenes are called, to offer them at the
          *  screen's resolution ("World map"), or null. */
         default String mode7Name() { return null; }
+        /** The file with replacement art for them (docs/GPU_HD_MODE7.md), ""
+         *  when the player hasn't added it, or null when there is no such art. */
+        default String mode7Art() { return null; }
+        /** What to add for it: "the World Map Pack". */
+        default String mode7ArtName() { return "the art pack"; }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -241,17 +246,42 @@ public class GameMenu extends View {
         });
     }
 
-    private boolean smoothMode7() { return host.mode7Name() != null && prefs.getBoolean("mode7", false); }
+    private static final String[] MAPS = { "Vanilla", "Smooth", "Sharp", "Sharp+" };
+    private static final String[] MAP_HELP = {
+            "Vanilla: the original SNES picture.",
+            "Smooth: the original art, drawn at your phone's resolution.",
+            "Sharp: Smooth, with crisper art and stronger contrast.",
+            "Sharp+: Sharp, but gentler on grass, sand and water." };
+
+    private boolean hasArt() { String a = host.mode7Art(); return a != null && !a.isEmpty(); }
+
+    /** The chosen one of MAPS. Without the art, Sharp is Smooth until it is back. */
+    private int mode7() {
+        if (host.mode7Name() == null) return 0;
+        int chosen = prefs.getInt("mode7Look", prefs.getBoolean("mode7", false) ? 1 : 0);
+        return hasArt() ? chosen : Math.min(chosen, 1);
+    }
+
+    private void setMode7(int look) { prefs.edit().putInt("mode7Look", look).remove("mode7").apply(); }
 
     private void applyMode7() {
         if (host.mode7Name() == null) return;
-        final boolean on = smoothMode7();
-        engine.await(engine.post(MODE7, on ? 1 : 0, null), ok -> {
-            if (ok || !on) return;
-            engine.say(host.mode7Name() + ": Smooth doesn't run on this phone");
-            prefs.edit().remove("mode7").apply();
+        final int look = mode7();
+        engine.await(engine.post(MODE7, look, look >= 2 ? host.mode7Art() : null), ok -> {
+            if (ok || look == 0) return;
+            engine.say(host.mode7Name() + ": " + MAPS[look] + " doesn't run on this phone");
+            setMode7(look >= 2 ? 1 : 0);
+            if (look >= 2) applyMode7();
             invalidate();
         });
+    }
+
+    /** The line at the bottom: what the current choice does. */
+    private String help() {
+        if (tab != 0 || host.mode7Name() == null) return null;
+        int look = mode7();
+        String more = host.mode7Art() != null && !hasArt() ? " Sharp needs " + host.mode7ArtName() + "." : "";
+        return host.mode7Name() + " \u2013 " + MAP_HELP[look] + more;
     }
 
     private void applyVolume() {
@@ -290,7 +320,7 @@ public class GameMenu extends View {
             case 0:
                 r.add(pick("shape", "Screen shape", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
-                if (host.mode7Name() != null) r.add(pick("mode7", host.mode7Name(), smoothMode7() ? "Smooth" : "Vanilla"));
+                if (host.mode7Name() != null) r.add(pick("mode7", host.mode7Name(), MAPS[mode7()]));
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
                 break;
             case 1:
@@ -358,10 +388,12 @@ public class GameMenu extends View {
                 applyShader(f);
                 break;
             }
-            case "mode7":
-                e.putBoolean("mode7", !smoothMode7()).apply();
+            case "mode7": {
+                int looks = hasArt() ? MAPS.length : 2;
+                setMode7((mode7() + dir + looks) % looks);
                 applyMode7();
                 break;
+            }
             case "fps": {
                 boolean on = !prefs.getBoolean("fps", false);
                 e.putBoolean("fps", on).apply();
@@ -612,6 +644,12 @@ public class GameMenu extends View {
         }
 
         float fs = panel.height() * 0.034f, fy = (bottom + panel.bottom) / 2;
+        String help = help();
+        if (help != null) {
+            fs = panel.height() * 0.04f;
+            write(c, help, panel.left + pad, fy, fit(help, fs, panel.width() - 2 * pad), 0, AMBER_TXT);
+            return;
+        }
         write(c, max > 0 ? "Tap to change, drag to scroll" : "Tap to change", panel.left + pad, fy, fs, 0, SUB);
         write(c, "Game paused", panel.right - pad, fy, fs, 2, SUB);
     }
