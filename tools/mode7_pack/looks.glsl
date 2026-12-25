@@ -35,7 +35,9 @@ void rgb(uint c){result=vec4(vec3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0,1.0);}
   /* A map drawn as the inside of a ball enlarges each row more than the last,
    * until rows near the bottom stand still and then run backwards. Below the
    * row the map turns about (`home`), let the enlarging level off instead:
-   * `bend` 1 keeps part of the curve, 2 little of it. Everything is read from
+   * `bend` 1 keeps part of the curve, 2 little of it. 3 goes on as the flat ground
+   * that touches the ball at that row, in true perspective: enlarging by
+   * 1/(1+u/h) keeps every straight line straight and has no kink there. Everything is read from
    * two rows' own numbers, so it follows the game. Only for a map that is not
    * turned, curves that strongly and has a sky row above it; so not for the
    * plane's view, which curves too.
@@ -49,6 +51,7 @@ if(home<rows/2||home>rows-16||y<=float(home))return t;
 float u=y-float(home),a0=float(texelFetch(metadata,ivec2(1,home),0).z);
 float slope=(a0-float(texelFetch(metadata,ivec2(1,home-24),0).z))/24.0,strong=smoothstep(1.2,2.2,-slope*350.0/a0);
 float end=slope*(bend==1?0.42:0.15),tail=bend==1?22.0:16.0,to=a0+end*u+(slope-end)*tail*(1.0-exp(-u/tail));
+if(bend==3)to=a0/(1.0+u*(float(texelFetch(metadata,ivec2(1,home-12),0).z)-a0)/(12.0*a0));
 vec2 centre=vec2(float(p.x)+column*float(p.z),float(p.y+(home-r.x)*p.z))/256.0;
 return centre+(t-centre)*mix(1.0,to/a,strong);}
 #endif

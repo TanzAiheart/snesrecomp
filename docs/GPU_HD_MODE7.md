@@ -81,7 +81,7 @@ values are combined with OR and sent as one `kSnesAndroid_Mode7` value:
 | Bits | Meaning (`SnesHdLook`) |
 |---|---|
 | 0-1 | map: 0 native, 1 redrawn, 2 with the art |
-| 2-3 | ground: 0 the game's curve, 1 gentler, 2 nearly flat. Passed on as part of `map`; only the shader reads it |
+| 2-3 | ground: 0 the game's curve, 1 gentler, 2 nearly flat, 3 true perspective. Passed on as part of `map`; only the shader reads it |
 | 4-7 | the art's soft variant, 0 to 3 |
 | 8-11 | sky, like the map |
 | 12-15 | sprites: 0 native, 1 rounded corners, 2 the art's figures |
