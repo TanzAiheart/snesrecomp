@@ -22,8 +22,8 @@ SnesMode7Art *SnesMode7ArtLoad(const char *path);
 void SnesMode7ArtFree(SnesMode7Art *art);
 
 /* All tiles, 8 rows of 8 dots of 4 bytes each: red, green and blue difference
- * + 128, and 255 where the soft variants take half the difference, or 128 where
- * the softer one takes a quarter. */
+ * + 128, and 255 where the soft variants take half the difference, 128 where
+ * the softer two take a quarter, or 64 where only the softest one takes half. */
 const uint8_t *SnesMode7ArtTiles(const SnesMode7Art *art, unsigned *count);
 
 /* For each of the 128x128 cells of the map in `vram`, its tile + 1, or 0 where

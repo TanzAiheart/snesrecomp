@@ -246,13 +246,14 @@ public class GameMenu extends View {
         });
     }
 
-    private static final String[] MAPS = { "Vanilla", "Smooth", "Sharp", "Sharp+", "Sharp++" };
+    private static final String[] MAPS = { "Vanilla", "Smooth", "Sharp", "Sharp+", "Sharp++", "Sharp+++" };
     private static final String[] MAP_HELP = {
             "Vanilla: the original SNES picture.",
             "Smooth: the original art, drawn at your phone's resolution.",
             "Sharp: Smooth, with crisper art and stronger contrast.",
             "Sharp+: Sharp, but gentler on grass, sand and water.",
-            "Sharp++: Sharp+, with the grass softer still." };
+            "Sharp++: Sharp+, with the grass softer still.",
+            "Sharp+++: Sharp++, with softer mountains too." };
 
     private boolean hasArt() { String a = host.mode7Art(); return a != null && !a.isEmpty(); }
 

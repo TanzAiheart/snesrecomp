@@ -46,7 +46,8 @@ A port with Mode 7 scenes returns what they are called from `mode7Name()`, such 
 (`docs/GPU_HD_MODE7.md`), and says at the bottom what the choice does. A port with
 replacement art also returns its file from `mode7Art()` ("" while the player hasn't
 added it) and what to add from `mode7ArtName()`; with the file there, the choices are
-**Vanilla / Smooth / Sharp / Sharp+ / Sharp++**.
+**Vanilla / Smooth / Sharp / Sharp+ / Sharp++ /
+Sharp+++**.
 
 A port that plays an MSU-1 music pack returns true from `hasMusicPack()` once one is
 installed. The Audio tab then offers **Music: MSU-1 / Original**, which calls

@@ -65,15 +65,15 @@ asks (`kSnesAndroid_Mode7`); a title shows the choice by naming its scenes in
 
 A port can offer other art for its Mode 7 maps, as a file the player adds
 (`mode7_art.c` has the format; `GameMenu.Host.mode7Art()` returns the file). The menu
-then sends `kSnesAndroid_Mode7` with 2, 3 for the soft variant or 4 for the softer one, and the file's path.
+then sends `kSnesAndroid_Mode7` with 2, or 3, 4 or 5 for the soft, softer and softest variants, and the file's path.
 
 - Art is looked up by a tile and its eight neighbours, not by place. Maps may stream
   in, scroll and change. A set belongs to the map's 256 characters, by hash.
 - It is stored as the difference from the game's colour, so fades and colour math
   still apply. A palette that animates has a set for each step, and the nearest one is
   used. When none is near, the game's own art is drawn.
-- A dot can be marked soft (255): variants 3 and 4 apply half its difference. Marked
-  softer (128), it takes half in variant 3 and a quarter in 4.
+- A dot can be marked soft (255): variants 3 to 5 apply half its difference. Marked
+  128, it takes half in variant 3 and a quarter in 4 and 5; marked 64, half in 5 only.
 - Figures replace whole sprites, matched dot by dot.
 - Cells are looked up again only when the map or the step of the palette changes.
 - The renderer needs two more texture units (11) and one texture 2048 wide.

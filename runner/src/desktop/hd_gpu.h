@@ -29,7 +29,7 @@ void SnesHdGpuDestroy(SnesHdGpu *gpu);
 void SnesHdGpuReset(SnesHdGpu *gpu);
 /* Replacement art for Mode 7 maps (mode7_art.h), or NULL. Stays the caller's
  * and must outlive the renderer or the next call. `soft`: 0 for
- * all of it, 1 for the soft variant, 2 for the softer one. */
+ * all of it, 1 for the soft variant, 2 for the softer and 3 for the softest one. */
 struct SnesMode7Art;
 void SnesHdGpuSetArt(SnesHdGpu *gpu, struct SnesMode7Art *art, int soft);
 /* No full-resolution staging image. Allocation belongs to the host; this
