@@ -222,8 +222,7 @@ int main(void) {
   {
     /* The looks are a pack's: tools/mode7_pack/looks.glsl. */
     static char looks[1 << 16];
-    const char *path = getenv("LOOKS_GLSL");
-    FILE *in = fopen(path ? path : "tools/mode7_pack/looks.glsl", "rb"); CHECK(in);
+    FILE *in = fopen("tools/mode7_pack/looks.glsl", "rb"); CHECK(in);
     size_t n = fread(looks, 1, sizeof(looks) - 1, in); fclose(in); CHECK(n && n < sizeof(looks) - 1);
     SnesHdGpu *pack = SnesHdGpuCreateWith(looks); CHECK(pack);
     CHECK(SnesHdGpuSupportsAffine(pack)); CHECK(SnesHdGpuWarm(pack) >= 2);
