@@ -34,15 +34,14 @@ void rgb(uint c){result=vec4(vec3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0,1.0);}
 #ifdef HD_FIXED
   /* A map drawn as the inside of a ball enlarges each row more than the last,
    * until rows near the bottom stand still and then run backwards. Below the
-   * row the map turns about (`home`), let the enlarging level off instead:
-   * `bend` 1 keeps part of the curve, 2 little of it. 3 goes on as the flat ground
-   * that touches the ball at that row, in true perspective: enlarging by
-   * 1/(1+u/h) keeps every straight line straight and has no kink there. Everything is read from
+   * row the map turns about (`home`), go on instead as the flat ground that
+   * touches the ball there, in true perspective: enlarging by 1/(1+u/h) keeps
+   * every straight line straight and leaves no bend. Everything is read from
    * two rows' own numbers, so it follows the game. Only for a map that is not
    * turned and curves that strongly inwards. On flat ground, even seen from low
    * as from the plane, the enlarging slows down towards the viewer instead.
    * t: place on the map, y: row of the picture, a: the row's step, 256 a dot. */
-vec2 unbend(vec2 t,float y,float a,int bend){int rows=requested.y/scale;ivec2 r=ivec2(rows*9/16,rows*7/8);
+vec2 unbend(vec2 t,float y,float a){int rows=requested.y/scale;ivec2 r=ivec2(rows*9/16,rows*7/8);
 ivec4 p=texelFetch(metadata,ivec2(1,r.x),0),q=texelFetch(metadata,ivec2(1,r.y),0);
 int turned=p.w|q.w|texelFetch(metadata,ivec2(2,r.x),0).x|texelFetch(metadata,ivec2(2,r.y),0).x,d=p.z-q.z;
 if(turned!=0||d<40)return t;
@@ -52,8 +51,7 @@ int far=texelFetch(metadata,ivec2(1,home-64),0).z,kind=texelFetch(metadata,ivec2
 if((kind!=3&&kind!=4)||far-texelFetch(metadata,ivec2(1,home-32),0).z>=texelFetch(metadata,ivec2(1,home),0).z-texelFetch(metadata,ivec2(1,home+32),0).z)return t;
 float u=y-float(home),a0=float(texelFetch(metadata,ivec2(1,home),0).z);
 float slope=(a0-float(texelFetch(metadata,ivec2(1,home-24),0).z))/24.0,strong=smoothstep(1.2,2.2,-slope*350.0/a0);
-float end=slope*(bend==1?0.42:0.15),tail=bend==1?22.0:16.0,to=a0+end*u+(slope-end)*tail*(1.0-exp(-u/tail));
-if(bend==3)to=a0/(1.0+u*(float(texelFetch(metadata,ivec2(1,home-12),0).z)-a0)/(12.0*a0));
+float to=a0/(1.0+u*(float(texelFetch(metadata,ivec2(1,home-12),0).z)-a0)/(12.0*a0));
 vec2 centre=vec2(float(p.x)+column*float(p.z),float(p.y+(home-r.x)*p.z))/256.0;
 return centre+(t-centre)*mix(1.0,to/a,strong);}
 #endif
@@ -62,12 +60,12 @@ p=p*sampling+pixel%sampling;ivec2 n=p/scale;uvec4 object=texelFetch(object_plane
 if(scale==1||cfg.x==1||object.a!=0u){rgb(texelFetch(native_plane,n,0).r);return;}
 ivec4 a=texelFetch(metadata,ivec2(1,n.y),0),b=texelFetch(metadata,ivec2(2,n.y),0),c=texelFetch(metadata,ivec2(3,n.y),0);
 int x=b.z+n.x;if(x<b.w||x>=c.x){rgb(0u);return;}int sx=p.x%scale,sy=p.y%scale;
-ivec2 extra=texelFetch(metadata,ivec2(6,n.y),0).yz;bool sky=(texelFetch(metadata,ivec2(5,n.y),0).z&4)!=0;int part=sky?look.y:look.x&3,bend=sky?0:look.x>>2;
+ivec2 extra=texelFetch(metadata,ivec2(6,n.y),0).yz;bool sky=(texelFetch(metadata,ivec2(5,n.y),0).z&4)!=0;int part=sky?look.y:look.x&3,bend=sky?0:look.x>>2; /* 1 to 3: straight on */
 bool sprite=(object.r&255u)!=0u;if(look.z==1&&n.x+1>=extra.x&&n.x+1<=extra.y)object.rg=ob4(n*4+ivec2(sx,sy)*4/scale);
 bool moved=false;vec2 to=vec2(0.0);
 #ifdef HD_FIXED
   /* A Vanilla map with another ground: whole console dots, from their new place. */
-if(part==0&&bend>0&&(cfg.x==3||cfg.x==4)){vec2 at=(vec2(a.xy)+float(x)*vec2(a.zw))/256.0;to=unbend(at,float(n.y),float(a.z),bend);moved=to!=at;}
+if(part==0&&bend>0&&(cfg.x==3||cfg.x==4)){vec2 at=(vec2(a.xy)+float(x)*vec2(a.zw))/256.0;to=unbend(at,float(n.y),float(a.z));moved=to!=at;}
 #endif
 if(!moved&&part==0&&(look.z==0||!(sprite||(object.r&255u)!=0u))){rgb(texelFetch(native_plane,n,0).r);return;}
 int mx=part==0?0:sx,my=part==0?0:sy;
@@ -80,7 +78,7 @@ if((visible&99u)!=0u){ivec2 t=ivec2(coord(a.x,a.z,b.x,x,mx,my),coord(a.y,a.w,b.y
 if(part!=0&&(cfg.x==3||cfg.x==4)){uvec4 o=texelFetch(affine_plane,ivec2(0,pixel.y),0),d=texelFetch(affine_plane,ivec2(1,pixel.y),0);
 uint n=uint(p.x);t=ivec2(o.xy+n*d.xy+((o.zw+n*d.zw)>>20u));
 if(part!=0&&bend>0){vec2 at=vec2(ivec2(o.xy+n*d.xy))+vec2(o.zw+n*d.zw)/1048576.0;
-to=unbend(at,(float(p.y)+0.5)/float(scale)-0.5,(float(int(d.x))+float(d.z)/1048576.0)*float(scale)*256.0,bend);if(to!=at)t=ivec2(floor(to));}
+to=unbend(at,(float(p.y)+0.5)/float(scale)-0.5,(float(int(d.x))+float(d.z)/1048576.0)*float(scale)*256.0);if(to!=at)t=ivec2(floor(to));}
 if(sky&&look.w>0){vec2 rate=abs(vec2(ivec2(d.xy))+vec2(d.zw)/1048576.0);if(rate.y>rate.x)along=ivec2(1,0);
 uvec2 part20=(o.zw+n*d.zw)&1048575u;beam=float(along.x!=0?part20.x:part20.y)/1048576.0;}}
 #else
