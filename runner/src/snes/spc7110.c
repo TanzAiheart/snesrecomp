@@ -37,6 +37,7 @@ typedef struct State {
 struct Spc7110 {
   const uint8_t *rom;
   uint32_t rom_size, data_size;
+  uint32_t expansion_size; /* 0 unless the board carries the third ROM chip */
   uint8_t *ram;
   uint32_t ram_size;
   bool has_rtc;
@@ -74,6 +75,9 @@ static uint8_t data_read(const Spc7110 *s, uint32_t adr) {
 
 uint32_t spc7110_rom_offset(const Spc7110 *s, uint8_t bank, uint16_t adr) {
   if (!s) return UINT32_MAX;
+  if (s->expansion_size && bank >= 0x40 && bank < 0x50)
+    return SPC7110_EXPANSION_OFFSET +
+           (((uint32_t)(bank & 0x0f) << 16 | adr) & (s->expansion_size - 1));
   if (bank < 0xc0 && ((bank & 0x40) || adr < 0x8000)) return UINT32_MAX;
   const uint32_t low = (uint32_t)(bank & 0x0f) << 16 | adr;
   const unsigned window = bank >> 4 & 3;
@@ -457,7 +461,7 @@ uint8_t spc7110_cpu_read(Spc7110 *s, uint8_t bank, uint16_t adr, uint8_t open_bu
     }
     return spc7110_read(s, adr, open_bus);
   }
-  if (bank >= 0x40 && bank < 0x80) return open_bus;
+  if (bank >= 0x50 && bank < 0x80) return open_bus;
   const uint32_t off = spc7110_rom_offset(s, bank, adr);
   return off == UINT32_MAX ? 0 : s->rom[off]; /* page hidden by $4834 */
 }
@@ -520,6 +524,10 @@ Spc7110 *spc7110_create(const uint8_t *rom, uint32_t rom_size, uint8_t *ram,
   s->rom = rom;
   s->rom_size = rom_size;
   s->data_size = rom_size - SPC7110_PROGRAM_ROM_SIZE;
+  if (rom_size == SPC7110_EXPANSION_OFFSET + SPC7110_EXPANSION_SIZE) {
+    s->data_size = SPC7110_EXPANSION_OFFSET - SPC7110_PROGRAM_ROM_SIZE;
+    s->expansion_size = SPC7110_EXPANSION_SIZE;
+  }
   s->ram = ram;
   s->ram_size = ram ? ram_size : 0;
   s->has_rtc = has_rtc;

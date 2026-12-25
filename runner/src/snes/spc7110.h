@@ -6,6 +6,7 @@
  *   $00-$3F/$80-$BF:$4840-$4842  RTC (type $F9 boards)
  *   $00-$3F/$80-$BF:$6000-$7FFF  battery RAM, gated by $4830 bit 7
  *   $00-$3F/$80-$BF:$8000-$FFFF  upper halves of the four 1 MiB windows
+ *   $40-$4F                      1 MiB expansion ROM, on 7 MiB boards only
  *   $50 / $58                    aliases of $4800 / $4808
  *   $C0-$CF                      program ROM, fixed
  *   $D0-$DF, $E0-$EF, $F0-$FF    data ROM pages chosen by $4831-$4833

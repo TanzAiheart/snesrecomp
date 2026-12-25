@@ -127,6 +127,34 @@ static void test_mapping(void) {
   check("contents kept", cart->ram[0], 0x22);
 }
 
+/* A third ROM chip at $40-$4F exists only on the full 7 MiB board. */
+static void test_expansion(void) {
+  const size_t big = 0x700000;
+  uint8_t *img = malloc(big);
+  check("$40 without the chip", rd(0x401234), open_bus);
+  check("no pointer without the chip", cart_getRomPtr(cart, 0x40, 0x1234) == NULL, 1);
+  if (!img) { check("memory", 0, 1); return; }
+  for (size_t i = 0; i < big; ++i) img[i] = (uint8_t)(i * 7 + (i >> 8) * 13 + (i >> 16) * 31);
+  header(img, 0x3a, 0xf9);
+  check("load 7 MiB", snes_loadRom(&snes, img, (int)big), 1);
+  check("7 MiB type", cart->type, CART_SPC7110);
+  check("7 MiB not padded", cart->romSize, (uint32_t)big);
+  cart_reset(cart);
+  check("$40:0000", rd(0x400000), img[0x600000]);
+  check("$4F:FFFF", rd(0x4fffff), img[0x6fffff]);
+  check("$C0 is still the program", rd(0xc11234), img[0x11234]);
+  check("expansion pointer", cart_getRomPtr(cart, 0x45, 0x6789) == cart->rom + 0x656789, 1);
+  check("$51 is not the chip", rd(0x511234), open_bus);
+  wr(0x004834, 7); /* 8 MiB data ROM window over a 5 MiB chip */
+  wr(0x004832, 4);
+  check("fifth data megabyte", rd(0xe01234), img[0x501234]);
+  wr(0x004832, 5);
+  check("data ROM repeats before the chip", rd(0xe01234), img[0x501234]);
+  free(img);
+  snes_loadRom(&snes, image + 512, IMAGE);
+  cart_reset(cart);
+}
+
 static void test_data_port(void) {
   const uint8_t *data = image + 512 + DATA;
   cart_reset(cart);
@@ -336,6 +364,7 @@ int main(void) {
   cart_set_master_clock_source(cart, &master);
   test_loader();
   test_mapping();
+  test_expansion();
   test_data_port();
   test_alu();
   test_dcu();

@@ -9,6 +9,12 @@
  * is everything after it. */
 #define SPC7110_PROGRAM_ROM_SIZE 0x100000u
 
+/* A 7 MiB image is the full 1 + 5 MiB board plus a third ROM chip, which the
+ * CPU sees directly at $40-$4F. No retail game fills it; the English Tengai
+ * Makyou Zero does. */
+#define SPC7110_EXPANSION_OFFSET 0x600000u
+#define SPC7110_EXPANSION_SIZE   0x100000u
+
 /* Input is the headerless image in linear cartridge order. SPC7110 boards use
  * map mode $2A/$3A with cartridge type $F5 (chip + battery) or $F9 (the same
  * plus the RTC-4513). ST018 shares $F5 but is a LoROM board, so the map mode
