@@ -51,7 +51,7 @@ bool SnesGlesPresent_HdReady(void);
 /* Replacement art for its maps (mode7_art.h) from a file, or NULL for none.
  * Read once and kept until another file is asked for. False when it cannot be
  * used; the game's own art is drawn then. */
-bool SnesGlesPresent_SetHdArt(const char *path, bool soft);
+bool SnesGlesPresent_SetHdArt(const char *path, int soft);
 
 /* The app came back and Android had thrown its GL contexts away. Drops every
  * handle without touching GL; call Open again. */

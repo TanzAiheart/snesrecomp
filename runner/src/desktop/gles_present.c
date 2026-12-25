@@ -23,7 +23,8 @@ static GlslShader *s_shader;
 static SnesHdGpu *s_hd;
 static SnesMode7Art *s_art;           /* outlives contexts */
 static char s_art_path[512];
-static bool s_art_on, s_art_soft;
+static bool s_art_on;
+static int s_art_soft;
 static GLuint s_lines_program, s_lines_fbo;
 static GlTextureWithSize s_lines;
 static GLuint s_program, s_vao, s_vbo;
@@ -154,10 +155,10 @@ bool SnesGlesPresent_SetHd(bool on) {
   return false;
 }
 
-bool SnesGlesPresent_SetHdArt(const char *path, bool soft) {
+bool SnesGlesPresent_SetHdArt(const char *path, int soft) {
   const bool want = path && *path;
   if (want && (!s_art || strcmp(path, s_art_path) != 0)) {
-    SnesHdGpuSetArt(s_hd, NULL, false);
+    SnesHdGpuSetArt(s_hd, NULL, 0);
     SnesMode7ArtFree(s_art);
     s_art = strlen(path) < sizeof(s_art_path) ? SnesMode7ArtLoad(path) : NULL;
     snprintf(s_art_path, sizeof(s_art_path), "%s", s_art ? path : "");

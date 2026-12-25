@@ -71,7 +71,8 @@ struct SnesHdGpu {
   SnesHdGpuStats stats;
   /* Replacement art (mode7_art.h): units 9 (tile of each cell) and 10. */
   SnesMode7Art *art;
-  bool art_soft, art_uploaded;
+  bool art_uploaded;
+  int art_soft;
   int art_layer;
 };
 typedef struct HdState {
@@ -142,7 +143,7 @@ static const char *fragment_source =
   "ivec3 art_at(ivec2 t,int control){bool outside=any(lessThan(t,ivec2(0)))||any(greaterThanEqual(t,ivec2(1024)));if(outside&&(control&128)!=0)return ivec3(0);"
   "ivec2 p=t&1023;int n=int(texelFetch(art_cells,p>>3,0).r)-1;if(n<0)return ivec3(0);"
   "ivec4 d=ivec4(texelFetch(art_tiles,ivec2((n%256)*8+(p.x&7),(n/256)*8+(p.y&7)),0));ivec3 v=d.rgb-128;"
-  "return art_soft!=0&&d.a!=0?(v+1)>>1:v;}\n"
+  "if(art_soft==0||d.a==0)return v;return art_soft==2&&d.a==128?(v+2)>>2:(v+1)>>1;}\n"
   "void rgb(uint c){result=vec4(vec3((c>>16)&255u,(c>>8)&255u,c&255u)/255.0,1.0);}\n"
   "void main(){ivec2 pixel=ivec2(gl_FragCoord.xy);ivec2 p=ivec2((uvec2(pixel/sampling)*2u+1u)*uvec2(requested/sampling)/(uvec2(output_size/sampling)*2u));"
   "p=p*sampling+pixel%sampling;ivec2 n=p/scale;uvec4 object=texelFetch(object_plane,n,0);ivec4 cfg=texelFetch(metadata,ivec2(0,n.y),0);"
@@ -341,7 +342,7 @@ SnesHdGpu *SnesHdGpuCreate(void) {
             !g->affine_program ? "off" : g->fp64 ? "double" : HD_GLES ? "fixed point" : "single + CPU plane");
   return g;
 }
-void SnesHdGpuSetArt(SnesHdGpu *g, SnesMode7Art *art, bool soft) {
+void SnesHdGpuSetArt(SnesHdGpu *g, SnesMode7Art *art, int soft) {
   if (!g) return;
   if (g->art != art) { g->art = art; g->art_uploaded = false; }
   g->art_soft = soft;
@@ -883,7 +884,7 @@ bool SnesHdGpuSupportsAffine(const SnesHdGpu *g) { (void)g; return false; }
 bool SnesHdGpuAffineExact(const SnesHdGpu *g) { (void)g; return false; }
 void SnesHdGpuDestroy(SnesHdGpu *g) { (void)g; }
 void SnesHdGpuReset(SnesHdGpu *g) { (void)g; }
-void SnesHdGpuSetArt(SnesHdGpu *g, SnesMode7Art *a, bool s) { (void)g; (void)a; (void)s; }
+void SnesHdGpuSetArt(SnesHdGpu *g, SnesMode7Art *a, int s) { (void)g; (void)a; (void)s; }
 bool SnesHdGpuAdmit(SnesHdGpu *g,unsigned w,unsigned h,unsigned s,size_t b,unsigned *x,unsigned *y) {
   (void)g;(void)w;(void)h;(void)s;(void)b;(void)x;(void)y;return false;
 }

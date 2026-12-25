@@ -28,9 +28,10 @@ bool SnesHdGpuAffineExact(const SnesHdGpu *gpu);
 void SnesHdGpuDestroy(SnesHdGpu *gpu);
 void SnesHdGpuReset(SnesHdGpu *gpu);
 /* Replacement art for Mode 7 maps (mode7_art.h), or NULL. Stays the caller's
- * and must outlive the renderer or the next call. `soft`: the milder variant. */
+ * and must outlive the renderer or the next call. `soft`: 0 for
+ * all of it, 1 for the soft variant, 2 for the softer one. */
 struct SnesMode7Art;
-void SnesHdGpuSetArt(SnesHdGpu *gpu, struct SnesMode7Art *art, bool soft);
+void SnesHdGpuSetArt(SnesHdGpu *gpu, struct SnesMode7Art *art, int soft);
 /* No full-resolution staging image. Allocation belongs to the host; this
  * helper chooses bounded dimensions before the host creates its target. */
 bool SnesHdGpuAdmit(SnesHdGpu *gpu, unsigned native_width,

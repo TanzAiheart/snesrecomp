@@ -246,12 +246,13 @@ public class GameMenu extends View {
         });
     }
 
-    private static final String[] MAPS = { "Vanilla", "Smooth", "Sharp", "Sharp+" };
+    private static final String[] MAPS = { "Vanilla", "Smooth", "Sharp", "Sharp+", "Sharp++" };
     private static final String[] MAP_HELP = {
             "Vanilla: the original SNES picture.",
             "Smooth: the original art, drawn at your phone's resolution.",
             "Sharp: Smooth, with crisper art and stronger contrast.",
-            "Sharp+: Sharp, but gentler on grass, sand and water." };
+            "Sharp+: Sharp, but gentler on grass, sand and water.",
+            "Sharp++: Sharp+, with the grass softer still." };
 
     private boolean hasArt() { String a = host.mode7Art(); return a != null && !a.isEmpty(); }
 
@@ -259,7 +260,7 @@ public class GameMenu extends View {
     private int mode7() {
         if (host.mode7Name() == null) return 0;
         int chosen = prefs.getInt("mode7Look", prefs.getBoolean("mode7", false) ? 1 : 0);
-        return hasArt() ? chosen : Math.min(chosen, 1);
+        return Math.min(chosen, hasArt() ? MAPS.length - 1 : 1);
     }
 
     private void setMode7(int look) { prefs.edit().putInt("mode7Look", look).remove("mode7").apply(); }
