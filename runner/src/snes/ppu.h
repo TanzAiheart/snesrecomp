@@ -271,6 +271,7 @@ struct Ppu {
   // so a BG3 status bar never tiles into the margins). SMW sets it to the HUD
   // band height so water/level content on BG3 below the bar fills 16:9.
   uint8_t wsBg3WidenY;
+  uint8_t wsBg3Centered; // PpuSetWidescreenBg3Centered
   // Optional bitmask of BG layers allowed to render in the side margins.
   // Zero preserves the default behavior (BG1/BG2 wide, BG3 policy above).
   uint8_t wsLayerWidenMask;
@@ -1020,6 +1021,14 @@ void PpuWsEnableOamFullX(Ppu *ppu, bool enabled);
 // level content on BG3 below it (e.g. SMW water) fills 16:9. from_y 0 = off.
 // Like the other widescreen setters, callers re-apply per frame.
 void PpuSetWidescreenBg3Widen(Ppu *ppu, uint8_t from_y);
+
+// Keep BG3 (layer 2) in the middle of the physical frame while view anchoring
+// slides the room under it: for a layer of text boxes and status figures. Its
+// windows and viewport inset move with it. Lines that PpuSetWidescreenBg3Widen
+// opens stay as they are, and so does a view that has not slid. For the sprites
+// that belong to it: PpuSetWsHudOamBand(ppu, h, 1, 255) with
+// PpuSetWsHudOamShiftRange. Callers re-apply per frame.
+void PpuSetWidescreenBg3Centered(Ppu *ppu, bool enabled);
 
 // Restrict side-margin background rendering to the selected BG layer bits.
 // The authentic center and OBJ rendering are unaffected. A zero mask restores
