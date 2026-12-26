@@ -40,7 +40,8 @@ when automating. Rematch/reset archives an explicit checkpoint before starting
 a new session. The log prints the destination and which setting enabled it.
 
 The journal is buffered and flushed about once a second. Checkpoints replace
-the previous JSON atomically about every five seconds and at orderly shutdown,
+the previous JSON atomically about every five seconds (another interval, or 0 for
+none, with `SNESRECOMP_TIER2_CHECKPOINT_SECONDS`) and at orderly shutdown,
 reset and disable. A hard process termination can lose recent buffered data.
 The final checkpoint contains instruction costs; the journal contains transfer
 observations, so a recovered journal alone is not complete cost accounting.

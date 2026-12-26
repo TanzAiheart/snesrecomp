@@ -7278,16 +7278,23 @@ void Tier2CoverageWriteManifest(const char *path, const char *rom_title) {
     tier2_capture_flush();
 }
 
-/* Wall-clock checkpoint every five seconds and journal flush every second.
+/* Wall-clock checkpoint every five seconds (or as set) and journal flush every second.
  * Also called by the interpreter so a stalled guest still exports evidence. */
 void Tier2CoverageTick(int frame) {
     (void)frame;
     static time_t flushed, checkpointed;
+    static int every = -1;
     if (!g_tier2_capture_active) return;
+    if (every < 0) {
+        /* SNESRECOMP_TIER2_CHECKPOINT_SECONDS: seconds between two writes of the tier-2 manifest while playing (default 5); 0 writes it only at exit or when the title asks, for a host that must not spend a frame on it. The journal is flushed every second either way. */
+        const char *v = getenv("SNESRECOMP_TIER2_CHECKPOINT_SECONDS");
+        every = v && *v ? atoi(v) : 5;
+        if (every < 0) every = 5;
+    }
     time_t now = time(NULL);
     if (!checkpointed) checkpointed = now;
     if (now != flushed) { tier2_capture_flush(); flushed = now; }
-    if (now - checkpointed >= 5) {
+    if (every && now - checkpointed >= every) {
         Tier2CoverageWriteDefaultManifest(rtl_game_title());
         checkpointed = now;
     }
