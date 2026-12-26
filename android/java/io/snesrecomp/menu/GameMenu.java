@@ -52,6 +52,8 @@ public class GameMenu extends View {
         default boolean hasSoundTiming() { return false; }
         /** The title draws a map of the area with a button of its own: offer it. */
         default boolean hasAreaMap() { return false; }
+        /** The title has a button that reports a moment: offer to hide it. */
+        default boolean hasReports() { return false; }
         /** A music pack is installed: offer the recordings or the game's own music. */
         default boolean hasMusicPack() { return false; }
         /** The player's pack, whose settings join the Display tab (MenuPack), or
@@ -325,6 +327,7 @@ public class GameMenu extends View {
                 r.add(pick("size", "Button size", controls.getInt("size", 100) + "%"));
                 r.add(pick("opacity", "Button opacity", controls.getInt("opacity", 60) + "%"));
                 if (host.hasAreaMap()) r.add(pick("map", "Map button", onOff(controls.getBoolean("map", false))));
+                if (host.hasReports()) r.add(pick("report", "Report button", onOff(controls.getBoolean("report", true))));
                 r.add(pick("haptics", "Vibrate on press", onOff(controls.getBoolean("haptics", true))));
                 break;
             case 2:
@@ -418,6 +421,10 @@ public class GameMenu extends View {
             }
             case "map":
                 c.putBoolean("map", !controls.getBoolean("map", false)).apply();
+                host.controlsChanged();
+                break;
+            case "report":
+                c.putBoolean("report", !controls.getBoolean("report", true)).apply();
                 host.controlsChanged();
                 break;
             case "haptics":

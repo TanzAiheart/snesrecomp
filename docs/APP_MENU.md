@@ -38,7 +38,8 @@ The Controls tab writes the `overlay` preferences: `visible` (absent = automatic
 
 A port with a map of its own returns true from `hasAreaMap()`. The tab then has **Map
 button** (`overlay` preference `map`), off until the player turns it on. The title draws the
-button and decides what it does.
+button and decides what it does. **Report button** (`report`, on) works the same way for a
+port that returns true from `hasReports()`.
 
 A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
 true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
