@@ -1197,6 +1197,11 @@ for mode in default env0 env1 envempty api_false api_over_env; do
     "$OUT/apu_master_clock_default_test" "$mode"
 done
 
+echo "=== app menu request queue ==="
+"$CC" -std=c11 -Wall -I"$ROOT/runner/src" -I"$ROOT/runner/src/desktop" \
+    "$ROOT/tests/android_requests_test.c" -lpthread -o "$OUT/android_requests_test"
+"$OUT/android_requests_test"
+
 echo "=== DMA snapshot layouts ==="
 "$CC" $RTL_UNIT_FLAGS "$RTL_AUDIO_CORE" "$ROOT/tests/dma_snapshot_test.c" \
     "$ROOT/runner/src/snes/dma.c" \

@@ -48,7 +48,16 @@
 #include "program_sources.h"
 #include "host_clock.h"
 #include "host_pad_binding.h"
+/* The phone app's requests (android_host.h). A desktop build can define this
+ * to test them; it then adds android_host.c itself. */
+#ifndef SNES_HOST_ANDROID_REQUESTS
 #ifdef __ANDROID__
+#define SNES_HOST_ANDROID_REQUESTS 1
+#else
+#define SNES_HOST_ANDROID_REQUESTS 0
+#endif
+#endif
+#if SNES_HOST_ANDROID_REQUESTS
 #include "android_host.h"
 #endif
 #include "runner_input.h"
@@ -205,6 +214,9 @@ static void SetOverlayModal(bool modal);
 static uint32 GetActiveControllers(void);
 static void HandleVolumeAdjustment(int volume_adjustment);
 static void ApplyVolume(void);
+#if SNES_HOST_ANDROID_REQUESTS
+static void RunAndroidRequests(void);
+#endif
 /* Set when a config parameter has been changed live this session: the volume
  * or fullscreen hotkeys, any snesrecomp_set_* helper, or dependent code that
  * writes a g_config field directly (a native menu). The shutdown path
@@ -2245,7 +2257,7 @@ static void DrawPpuFrameWithPerf(void) {
  * gets, minus the script (an overlay is a human facility). */
 static uint32 OverlayNavInputs(void) {
   return g_input_state | g_pad_buttons | g_gamepad[0].axis_buttons
-#ifdef __ANDROID__
+#if SNES_HOST_ANDROID_REQUESTS
       | snesrecomp_android_buttons()
 #endif
       ;
@@ -5884,9 +5896,10 @@ error_reading:;
       }
     }
 
-#ifdef __ANDROID__
+#if SNES_HOST_ANDROID_REQUESTS
     if(snesrecomp_android_commands(&running,&g_paused)) GameReset();
     if(!running) { exit_reason="Android return to launcher"; break; }
+    RunAndroidRequests();
 #endif
     ProfileEnd(kProfileEvents, event_profile_start);
     lua_bridge_poll();
@@ -6981,6 +6994,63 @@ static void ApplyVolume(void) {
 #endif
   g_sdl_audio_mixer_volume = (v * SNESRECOMP_SDL_MIX_MAXVOLUME + 50) / 100;
 }
+#if SNES_HOST_ANDROID_REQUESTS
+/* Load a state for the app menu. The state holds an older copy of the battery
+ * RAM; a title can ask to keep the player's in-game saves instead. */
+static bool LoadStateKeepingSaves(int slot) {
+  char path[RTL_SAVE_PATH_MAX];
+  RtlSaveSlotPath(slot, path, sizeof(path));
+  if (!path[0]) return false;
+  uint8 *kept = NULL;
+  const RtlGameInfo *info = g_rtl_game_info;
+  if (info && info->battery_has_save && g_sram && g_sram_size > 0 &&
+      info->battery_has_save(g_sram, (size_t)g_sram_size)) {
+    kept = malloc((size_t)g_sram_size);
+    if (!kept) return false;
+    memcpy(kept, g_sram, (size_t)g_sram_size);
+  }
+  const bool ok = RtlLoadSnapshot(path);
+  if (ok) {
+    if (kept) memcpy(g_sram, kept, (size_t)g_sram_size);
+    GameReset();
+  }
+  free(kept);
+  return ok;
+}
+static bool RunAndroidRequest(const SnesAndroidRequest *r) {
+  switch (r->command) {
+  case kSnesAndroid_SaveState:
+    return snes_savestate_menu_write_slot(r->value) != 0;
+  case kSnesAndroid_LoadState:
+    return LoadStateKeepingSaves(r->value);
+  case kSnesAndroid_Reset:
+    ConsoleReset();
+    return true;
+  case kSnesAndroid_Volume:
+    g_config.volume = r->value;
+    ApplyVolume();
+    return true;
+  case kSnesAndroid_ShowFps:
+    snes_osd_set_fps_visible(r->value != 0);
+    return true;
+  case kSnesAndroid_Screen:
+    g_config.ignore_aspect_ratio = r->value < 0;
+    if (r->value >= 0) g_config.display_aspect = (uint8)SnesDisplayAspect_Clamp(r->value);
+    return true;
+  default:
+    return false;
+  }
+}
+static void RunAndroidRequests(void) {
+  SnesAndroidRequest request;
+  while (snesrecomp_android_take(&request)) {
+    const bool ok = RunAndroidRequest(&request);
+    host_report_breadcrumb("menu request %d value %d: %s", request.command,
+                           request.value, ok ? "done" : "FAILED");
+    snesrecomp_android_finish(request.sequence, ok);
+  }
+}
+#endif
 static void HandleVolumeAdjustment(int volume_adjustment) {
   g_config.volume = IntMin(IntMax(0, g_config.volume + volume_adjustment * 5), 100);
   ApplyVolume();

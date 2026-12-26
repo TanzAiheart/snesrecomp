@@ -1181,6 +1181,7 @@ function(snesrecomp_target_desktop_host target)
     if(ANDROID)
         target_sources(${target} PRIVATE
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_menu.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
     elseif(NOT SNESRECOMP_SDL_GLES2_ONLY)
         snesrecomp_target_opengl(${target})

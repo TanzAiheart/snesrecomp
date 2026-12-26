@@ -148,6 +148,11 @@ typedef struct RtlGameInfo {
   void (*state_save_extra)(struct SaveLoadInfo *sli);
   void (*state_load_extra)(struct SaveLoadInfo *sli, uint32_t version);
   void (*on_state_loaded)(uint32_t version);
+  /* Optional, for a title whose battery RAM only changes when the player saves:
+   * true when `sram` holds saves worth keeping. The app menu (docs/APP_MENU.md)
+   * then puts them back after loading a save state, instead of the older copy
+   * inside the state. NULL: the state's copy is used. */
+  bool (*battery_has_save)(const uint8_t *sram, size_t size);
   /* Optional soft-return rematch hook — NULL-safe. Called from
    * snes_host_session_reset() before SnesInit on lobby rematch so
    * process-lifetime LLE / frame gates do not survive snes_free.
