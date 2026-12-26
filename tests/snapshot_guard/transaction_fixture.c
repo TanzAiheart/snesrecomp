@@ -23,6 +23,8 @@ static Ppu ppu;
 static Cart cart;
 static unsigned char ram[0x20000];
 static unsigned char sram[32];
+uint8 *g_sram = sram;
+int g_sram_size = sizeof sram;
 Snes *g_snes = &machine;
 CpuState g_cpu;
 int snes_frame_counter;
