@@ -212,6 +212,14 @@ typedef struct RtlGameInfo {
    * of ppuBeamState/raster ownership. Its short/long callback intervals can
    * compensate each other: neither rebase its clock nor round each one up. */
   bool owns_master_clock;
+  /* Optional: loading a save-state slot does not replace the player's in-game
+   * saves. A state carries the whole battery save from its own moment, and the
+   * host writes that memory to disk at exit, so one wrong load could put an old
+   * or empty save over the real one. Asked before a slot load whether `sram`
+   * holds a save worth keeping. Slots only: a state file by path, rewind,
+   * netplay and rollback restore everything. NULL: the state's copy is used.
+   * Set it only when the battery RAM holds nothing but saves. */
+  bool (*battery_has_save)(const uint8_t *sram, size_t size);
 } RtlGameInfo;
 
 extern const RtlGameInfo *g_rtl_game_info;

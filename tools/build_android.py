@@ -104,6 +104,8 @@ def main():
         target=project/source.relative_to(source_project)
         target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(source,target)
+    # The app menu (docs/APP_MENU.md), compiled into the title's app.
+    shutil.copytree(ENGINE/'android/java',project/'app/src/main/java',dirs_exist_ok=True)
     content(a.desktop_package,project/'app/src/main/assets/content.zip',a.desktop_package_sha256)
     env=dict(os.environ,SNESRECOMP_TITLE_ROOT=str(a.title),SNESRECOMP_ROOT=str(ENGINE),SNESRECOMP_GENERATED_DIR=str(a.build_dir/'generated'),
         SNESRECOMP_NATIVE_MODULES_DIR=str(a.build_dir/'native-modules'),SNESRECOMP_ANDROID_DEPENDENCIES=str(dependencies),

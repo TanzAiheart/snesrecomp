@@ -374,6 +374,9 @@ void RtlSramFilePath(char *buf, size_t buflen);
 void RtlMigrateLegacySram(const char *legacy_title);
 bool RtlSaveSnapshot(const char *filename);
 bool RtlLoadSnapshot(const char *filename);
+/* The same for a save-state slot: RtlGameInfo.battery_has_save decides whether
+ * the in-game saves stay as they are. */
+bool RtlLoadSnapshotKeepingBattery(const char *filename);
 /* Opt-in native execution extension for title state callbacks. Save/load in
  * state_*_extra; apply in on_state_loaded, after generic post-load cleanup.
  * Version/size checked, pointer-free; intended for matching runtime builds. */

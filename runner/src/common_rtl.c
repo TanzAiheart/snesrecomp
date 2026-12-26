@@ -1326,6 +1326,23 @@ bool RtlLoadSnapshot(const char *filename) {
   return ok;
 }
 
+bool RtlLoadSnapshotKeepingBattery(const char *filename) {
+  uint8 *kept = NULL;
+  const size_t size = g_sram && g_sram_size > 0 ? (size_t)g_sram_size : 0;
+  if (size && g_rtl_game_info && g_rtl_game_info->battery_has_save &&
+      g_rtl_game_info->battery_has_save(g_sram, size)) {
+    kept = malloc(size);
+    if (!kept) return false;   /* rather no load than a lost save */
+    memcpy(kept, g_sram, size);
+  }
+  const bool ok = RtlLoadSnapshot(filename);
+  if (kept) {
+    memcpy(g_sram, kept, size);
+    free(kept);
+  }
+  return ok;
+}
+
 size_t RtlSnapshotGuestLayout(uint32 *version_out, size_t *wram_offset_out) {
   size_t offset = SIZE_MAX;
   MemorySli count = {{&memory_sli_func}, NULL, 0, sizeof(uint32)*2, true, false};
@@ -1981,7 +1998,7 @@ void RtlSaveLoad(int cmd, int slot) {
   if (cmd == kSaveLoad_Save)
     RtlSaveSnapshot(name);
   else
-    RtlLoadSnapshot(name);
+    RtlLoadSnapshotKeepingBattery(name);
 }
 
 

@@ -29,7 +29,7 @@ bool RtlSaveSnapshot(const char *path) {
     fclose(f);
     return ok;
 }
-bool RtlLoadSnapshot(const char *path) {
+bool RtlLoadSnapshotKeepingBattery(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return false;
     bool ok = fread(&value, sizeof(value), 1, f) == 1;

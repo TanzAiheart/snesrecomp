@@ -479,7 +479,7 @@ static void menu_submit(int save)
         else snes_osd_push_slot_empty(s_selected);
         return;
     }
-    if (!RtlLoadSnapshot(path)) {
+    if (!RtlLoadSnapshotKeepingBattery(path)) {
         set_local_status("LOAD FAILED: SLOT %02d", "QUICK LOAD FAILED");
         return;
     }

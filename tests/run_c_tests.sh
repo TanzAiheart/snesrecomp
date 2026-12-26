@@ -377,6 +377,13 @@ echo "=== fiber snapshot (rewindable execution position) ==="
     -o "$OUT/fiber_snapshot_test"
 "$OUT/fiber_snapshot_test"
 
+echo "=== the app menu's request queue ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 -D_POSIX_C_SOURCE=200809L \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/desktop" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/host/android_requests_test.c" "$ROOT/runner/src/desktop/android_host.c" \
+    -lpthread -o "$OUT/android_requests_test"
+"$OUT/android_requests_test"
+
 echo "=== interpreter and bridge ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -D_POSIX_C_SOURCE=200809L -I "$ROOT/runner/src/snes" \
