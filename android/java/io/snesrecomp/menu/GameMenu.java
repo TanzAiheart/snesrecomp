@@ -330,7 +330,7 @@ public class GameMenu extends View {
                 if (host.hasAreaMap()) r.add(pick("map", "Area map button", onOff(controls.getBoolean("map", false))));
                 if (host.hasAreaMap()) {
                     r.add(pick("mini", "Mini map", MINI[mini()]));
-                    if (mini() > 0) r.add(pick("mini_opacity", "Mini map opacity", controls.getInt("mini_opacity", 75) + "%"));
+                    if (mini() > 0) r.add(pick("mini_opacity", "Mini map opacity", controls.getInt("mini_opacity", 90) + "%"));
                 }
                 r.add(pick("haptics", "Vibrate on press", onOff(controls.getBoolean("haptics", true))));
                 break;
@@ -432,7 +432,7 @@ public class GameMenu extends View {
                 host.controlsChanged();
                 break;
             case "mini_opacity":
-                c.putInt("mini_opacity", step(OPACITIES, controls.getInt("mini_opacity", 75), dir, false)).apply();
+                c.putInt("mini_opacity", step(OPACITIES, controls.getInt("mini_opacity", 90), dir, false)).apply();
                 host.controlsChanged();
                 break;
             case "haptics":
