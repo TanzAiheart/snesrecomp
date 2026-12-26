@@ -50,7 +50,7 @@ public class GameMenu extends View {
         default boolean hasWidescreen() { return false; }
         /** The port reports its effects (SoundTimingFrame): offer the readout. */
         default boolean hasSoundTiming() { return false; }
-        /** The title draws a map of the area with a button of its own, and a small live one: offer them. */
+        /** The title draws a map of the area with a button of its own: offer it. */
         default boolean hasAreaMap() { return false; }
         /** A music pack is installed: offer the recordings or the game's own music. */
         default boolean hasMusicPack() { return false; }
@@ -122,7 +122,6 @@ public class GameMenu extends View {
     private static final int[] SPEEDS = { 1, 2, 3, 4 };
     private static final int[] VOLUMES = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
     private static final int[] SIZES = { 60, 70, 80, 90, 100, 110, 120, 130, 140 };
-    private static final String[] MINI = { "Off", "Small", "Medium", "Large" };
     private static final int[] OPACITIES = { 15, 30, 45, 60, 75, 90, 100 };
 
     private static final int SCRIM = 0x90060A10, PANEL = 0xF2101622, RAIL = 0xFA0C111B, LINE = 0xFF283548,
@@ -222,8 +221,6 @@ public class GameMenu extends View {
     public void opened() { applyTiming(); armed = null; dragging = false; invalidate(); }
 
     // ---- choices ----
-
-    private int mini() { return Math.max(0, Math.min(controls.getInt("mini", 0), MINI.length - 1)); }
 
     private int shapes() { return host.hasWidescreen() ? SHAPES.length : SHAPES.length - 1; }
 
@@ -327,11 +324,7 @@ public class GameMenu extends View {
                         : onOff(controls.getBoolean("visible", true))));
                 r.add(pick("size", "Button size", controls.getInt("size", 100) + "%"));
                 r.add(pick("opacity", "Button opacity", controls.getInt("opacity", 60) + "%"));
-                if (host.hasAreaMap()) r.add(pick("map", "Area map button", onOff(controls.getBoolean("map", false))));
-                if (host.hasAreaMap()) {
-                    r.add(pick("mini", "Mini map", MINI[mini()]));
-                    if (mini() > 0) r.add(pick("mini_opacity", "Mini map opacity", controls.getInt("mini_opacity", 90) + "%"));
-                }
+                if (host.hasAreaMap()) r.add(pick("map", "Map button", onOff(controls.getBoolean("map", false))));
                 r.add(pick("haptics", "Vibrate on press", onOff(controls.getBoolean("haptics", true))));
                 break;
             case 2:
@@ -425,14 +418,6 @@ public class GameMenu extends View {
             }
             case "map":
                 c.putBoolean("map", !controls.getBoolean("map", false)).apply();
-                host.controlsChanged();
-                break;
-            case "mini":
-                c.putInt("mini", (mini() + dir + MINI.length) % MINI.length).apply();
-                host.controlsChanged();
-                break;
-            case "mini_opacity":
-                c.putInt("mini_opacity", step(OPACITIES, controls.getInt("mini_opacity", 90), dir, false)).apply();
                 host.controlsChanged();
                 break;
             case "haptics":
