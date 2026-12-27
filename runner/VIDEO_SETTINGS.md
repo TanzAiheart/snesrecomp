@@ -6,7 +6,7 @@ The desktop host exposes standard SNES pixel proportions when
 their game-defined meaning and do not opt into SNES DisplayAspect persistence.
 
 Bundle the shared CRT Soft, LCD Grid, Sharp and Warm Composite presets with
-`snesrecomp_target_shader_presets(target)` in CMake. MSBuild hosts may import
+`snesrecomp_target_shader_presets(target [PRESETS name...])` in CMake. MSBuild hosts may import
 `runner/msbuild/shader_presets.targets`. These copy the catalog next to the
 executable under `assets/shaders`, preserving user-added presets. Release
 packaging must include that directory along with other launcher assets.

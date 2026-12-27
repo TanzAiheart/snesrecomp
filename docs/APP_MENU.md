@@ -2,9 +2,9 @@
 
 One in-game menu for the Android ports: a drawer with tabs. The game is paused
 while it is open and is still drawn behind it. This is the plain part of the
-menu on the `Rage4CalmSnesRecomp` branch: screen shape, FPS, touch controls,
+menu on the `Rage4CalmSnesRecomp` branch: screen shape, shaders, FPS, touch controls,
 volume, 12 save-state slots and a quick one, reset and return to the launcher.
-Shaders, widescreen, game speed, packs, music and sound timing need that branch's
+Widescreen, game speed, packs, music and sound timing need that branch's
 engine and are left out. The `Host` methods, preferences and command numbers here
 are the same there, so a title can move to the full menu unchanged.
 
@@ -33,6 +33,9 @@ back with the menu open.
 The Controls tab writes the `overlay` preferences: `visible` (absent = automatic),
 `size` and `opacity` in percent, `haptics`. The title applies them in
 `controlsChanged()`. Everything else is in the `menu` preferences.
+
+The Shader row lists the presets it finds in the app's data folder, under
+`assets/shaders/`, and is absent without any: [ANDROID_SHADERS.md](ANDROID_SHADERS.md).
 
 Set `RtlGameInfo.battery_has_save` if loading a save state from this menu must not
 replace the in-game saves. It is only right for a game that touches its battery

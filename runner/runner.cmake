@@ -187,6 +187,8 @@ if(SNESRECOMP_SDL_GLES2_ONLY)
     set(SNESRECOMP_SDL_BACKEND "SDL2" CACHE STRING
         "Desktop SDL backend (SDL3 or SDL2)" FORCE)
 endif()
+# An OpenGL ES 3 context made only once a preset is chosen.
+option(SNESRECOMP_GLES3_SHADERS "Android: run GLSL presets on OpenGL ES 3" ON)
 set(SNESRECOMP_SDL_BACKEND "SDL3" CACHE STRING
     "Desktop SDL backend (SDL3 or SDL2)")
 set_property(CACHE SNESRECOMP_SDL_BACKEND PROPERTY STRINGS SDL3 SDL2)
@@ -910,13 +912,38 @@ endfunction()
 
 # Opt-in shared shader catalog; each source retains its own license/notice.
 # Keep user-added presets in place; updating built-ins must not delete them.
+# PRESETS <name>... stages only those presets, with the passes they name and the
+# GPL 2 text; without it the whole catalog goes.
 function(snesrecomp_target_shader_presets target)
+    cmake_parse_arguments(_sp "" "" "PRESETS" ${ARGN})
     set(_presets "${SNESRECOMP_RUNNER_ROOT}/assets/shaders")
+    set(_staged "$<TARGET_FILE_DIR:${target}>/assets/shaders")
+    if(_sp_PRESETS)
+        set(_passes "")
+        foreach(_name IN LISTS _sp_PRESETS)
+            file(STRINGS "${_presets}/${_name}.glslp" _lines REGEX "^shader[0-9]+ *=")
+            foreach(_line IN LISTS _lines)
+                string(REGEX REPLACE "^[^\"]*\"([^\"]*)\".*" "\\1" _pass "${_line}")
+                list(APPEND _passes "${_presets}/${_pass}")
+            endforeach()
+        endforeach()
+        list(REMOVE_DUPLICATES _passes)
+        list(TRANSFORM _sp_PRESETS PREPEND "${_presets}/")
+        list(TRANSFORM _sp_PRESETS APPEND ".glslp")
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${_sp_PRESETS} ${_passes})
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_staged}/_passes" "${_staged}/_licenses"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_sp_PRESETS} "${_staged}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_passes} "${_staged}/_passes"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${_presets}/_licenses/GPL-2.0.txt" "${_staged}/_licenses"
+            COMMENT "${target}: staging SNES shader presets" VERBATIM)
+        return()
+    endif()
     file(GLOB_RECURSE _preset_files CONFIGURE_DEPENDS "${_presets}/*")
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${_preset_files})
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${_presets}" "$<TARGET_FILE_DIR:${target}>/assets/shaders"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${_presets}" "${_staged}"
         COMMENT "${target}: staging shared SNES shader presets" VERBATIM)
 endfunction()
 
@@ -945,6 +972,15 @@ function(snesrecomp_target_glsl_shader target)
     if(NOT MSVC)
         target_link_libraries(${target} PRIVATE m)
     endif()
+endfunction()
+
+# The presets on OpenGL ES 3, for Android (docs/ANDROID_SHADERS.md).
+function(snesrecomp_target_gles3_shaders target)
+    snesrecomp_target_glsl_shader(${target})
+    target_sources(${target} PRIVATE
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/gles_present.c)
+    target_compile_definitions(${target} PRIVATE SNESRECOMP_GLES3_SHADERS=1)
+    target_link_libraries(${target} PRIVATE GLESv3)
 endfunction()
 
 # Shared desktop OpenGL presenter: the GL 3.1 loader, the GLSL preset
@@ -1183,6 +1219,9 @@ function(snesrecomp_target_desktop_host target)
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_menu.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
+        if(SNESRECOMP_GLES3_SHADERS)
+            snesrecomp_target_gles3_shaders(${target})
+        endif()
     elseif(NOT SNESRECOMP_SDL_GLES2_ONLY)
         snesrecomp_target_opengl(${target})
     endif()
