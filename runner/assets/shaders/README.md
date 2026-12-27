@@ -5,7 +5,9 @@ The empty shader selection keeps the original output and does no filtering.
 Only one preset runs at a time. Adding presets preserves saved selections.
 
 The catalog includes **xBRZ**, **HQ2x**, **HQ3x**, **HQ4x**, **CRT Soft**,
-**LCD Grid**, **Sharp**, and **Warm Composite**.
+**LCD Grid**, **Sharp**, **Warm Composite**, **Sharp Shimmerless**,
+**CRT Easymode** and **CRT GDV Mini Ultra Trinitron**. The last three also run on
+Android (`docs/ANDROID_SHADERS.md`).
 
 The xBRZ and HQ kernels and HQ lookup images are unmodified sources from
 libretro/glsl-shaders at `a35069864b4bf30f8c8e740d57206543fb7e745e`.
@@ -22,6 +24,13 @@ source edge. The game view and HUD keep their original geometry.
 
 The four original presets and the final nearest-copy pass are public domain /
 CC0-1.0; their original attribution is retained.
+
+Sharp Shimmerless is by zadpos (public domain), CRT Easymode by EasyMode (GPL),
+CRT GDV Mini Ultra by guest(r) with work by DariusG (GPL 2 or later). Their
+programs are unmodified and name their author and licence. The GDV one is a GLSL
+port of the slang shader, not an official libretro release; its preset turns the
+dark corners off. `native_lines` in a preset is for high resolution Mode 7 on the
+branch these come from, and is ignored here.
 
 Preset paths and `_passes/` filenames are stable so existing MMX configurations
 continue to work. `_passes/` is hidden by the launcher picker. Users can add

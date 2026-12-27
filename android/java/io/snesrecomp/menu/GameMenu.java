@@ -23,7 +23,7 @@ import java.util.List;
 /**
  * The in-game menu shared by our ports (snesrecomp docs/APP_MENU.md): a drawer with tabs on the left and rows on the right,
  * after the author's Metal Max Returns app. The game is paused while it is
- * open, and keeps being drawn, so a screen shape shows at once.
+ * open, and keeps being drawn, so a shader or a screen shape shows at once.
  *
  * A row with "&lt; value &gt;" steps forward when tapped, and back when the left
  * half of the value is tapped. Rows that lose something ask for a second tap.
@@ -69,6 +69,9 @@ public class GameMenu extends View {
             return path.startsWith("/") ? new File(path) : new File(context.getFilesDir(), path);
         }
 
+        /** The title packed this preset and put it in its data folder. */
+        boolean hasShader(String name) { return new File(context.getFilesDir(), shaderPath(name)).isFile(); }
+
         void say(String text) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show(); }
     }
 
@@ -79,11 +82,14 @@ public class GameMenu extends View {
 
     // SnesAndroidCommand (runner/src/desktop/android_host.h)
     static final int SAVE_STATE = 0, LOAD_STATE = 1, RESET = 2, SPEED = 3, VOLUME = 4, SHOW_FPS = 5,
-            SCREEN = 6;
+            SCREEN = 6, SHADER = 7;
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
     private static final String[] TABS = { "Display", "Controls", "Audio", "Gameplay", "Saves", "System" };
+    private static final String[] SHADERS = { "Off", "Sharp Shimmerless", "CRT Easymode", "CRT GDV Trinitron" };
+    /** runner/assets/shaders; stored by name, so the list can change. */
+    private static final String[] SHADER_FILES = { "", "sharp-shimmerless", "crt-easymode", "crt-gdv-mini-ultra-trinitron" };
     private static final String[] SHAPES = { "4:3 (TV)", "8:7 (square pixels)", "Stretched", "16:9 (widescreen)" };
     /** SnesDisplayAspect, -1 = stretched, 3 = widescreen; stored by position. */
     private static final int[] SHAPE_VALUES = { 0, 1, -1, 3 };
@@ -138,6 +144,7 @@ public class GameMenu extends View {
         applyVolume();
         engine.post(SHOW_FPS, prefs.getBoolean("fps", false) ? 1 : 0, null);
         engine.post(SCREEN, SHAPE_VALUES[shape()], null);
+        if (shader() != 0) applyShader(shader());
     }
 
     public void opened() { armed = null; dragging = false; invalidate(); }
@@ -149,6 +156,28 @@ public class GameMenu extends View {
     private int shape() {
         int s = prefs.getInt("shape", 0);
         return s >= 0 && s < shapes() ? s : 0;
+    }
+
+    private static String shaderPath(String name) { return "assets/shaders/" + name + ".glslp"; }
+
+    private boolean has(int shader) { return shader == 0 || engine.hasShader(SHADER_FILES[shader]); }
+
+    private int shader() {
+        String name = prefs.getString("shader", "");
+        for (int i = 1; i < SHADER_FILES.length; i++) if (SHADER_FILES[i].equals(name) && has(i)) return i;
+        return 0;
+    }
+
+    private void applyShader(int i) {
+        engine.await(engine.post(SHADER, 0, i == 0 ? "" : shaderPath(SHADER_FILES[i])), ok -> {
+            if (ok || i == 0) return;
+            engine.say(SHADERS[i] + " doesn't run on this phone");
+            if (shader() == i) {
+                prefs.edit().remove("shader").apply();
+                engine.post(SHADER, 0, "");
+                invalidate();
+            }
+        });
     }
 
     private void applyVolume() {
@@ -174,6 +203,7 @@ public class GameMenu extends View {
         switch (tab) {
             case 0:
                 r.add(pick("shape", "Screen shape", SHAPES[shape()]));
+                if (has(1) || has(2) || has(3)) r.add(pick("shader", "Shader", SHADERS[shader()]));
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
                 break;
             case 1:
@@ -231,6 +261,13 @@ public class GameMenu extends View {
                 int s = (shape() + dir + shapes()) % shapes();
                 e.putInt("shape", s).apply();
                 engine.post(SCREEN, SHAPE_VALUES[s], null);
+                break;
+            }
+            case "shader": {
+                int s = shader();
+                do s = (s + dir + SHADERS.length) % SHADERS.length; while (!has(s));
+                e.putString("shader", SHADER_FILES[s]).apply();
+                applyShader(s);
                 break;
             }
             case "fps": {

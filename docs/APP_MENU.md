@@ -3,8 +3,8 @@
 The in-game menu of the phone apps: a drawer with tabs, after the Metal Max Returns
 app. The game is paused while it is open and is still drawn behind it. This is the
 basic version of the menu on `Rage4CalmSnesRecomp`: save states, speed, volume,
-touch controls, screen shape, FPS, reset and quit. That branch adds shaders,
-widescreen, Mode 7 and music. The command numbers are the same, so the two merge.
+touch controls, screen shape, shaders, FPS, reset and quit. That branch adds
+Mode 7, packs and music. The command numbers are the same, so the two merge.
 
 | Part | File |
 |---|---|
@@ -39,6 +39,9 @@ A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) retur
 true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
 `g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
 `widescreen_off_by_default` too, or a new `config.ini` starts wide.
+
+The Shader row lists the presets it finds in the app's data folder, under
+`assets/shaders/`, and is absent without any: [ANDROID_SHADERS.md](ANDROID_SHADERS.md).
 
 Set `RtlGameInfo.battery_has_save` if loading a save state must not replace the
 in-game saves. It also covers the PC's slot hotkeys and save-state browser.
