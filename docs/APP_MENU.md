@@ -4,7 +4,7 @@ One in-game menu for the Android ports: a drawer with tabs. The game is paused
 while it is open and is still drawn behind it. This is the plain part of the
 menu on the `Rage4CalmSnesRecomp` branch: screen shape, shaders, FPS, touch controls,
 volume, 12 save-state slots and a quick one, reset and return to the launcher.
-Widescreen, game speed, packs, music and sound timing need that branch's
+Game speed, packs, music and sound timing need that branch's
 engine and are left out. The `Host` methods, preferences and command numbers here
 are the same there, so a title can move to the full menu unchanged.
 

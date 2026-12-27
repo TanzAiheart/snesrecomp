@@ -43,6 +43,8 @@ public class GameMenu extends View {
         /** Hide the menu and unpause. */
         void resumeGame();
         void quitGame();
+        /** The port draws a wider picture itself: offer it as a screen shape. */
+        default boolean hasWidescreen() { return false; }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -92,9 +94,9 @@ public class GameMenu extends View {
     private static final String[] SHADERS = { "Off", "Sharp Shimmerless", "CRT Easymode", "CRT GDV Trinitron" };
     /** runner/assets/shaders; stored by name, so the list can change. */
     private static final String[] SHADER_FILES = { "", "sharp-shimmerless", "crt-easymode", "crt-gdv-mini-ultra-trinitron" };
-    private static final String[] SHAPES = { "4:3 (TV)", "8:7 (square pixels)", "Stretched" };
-    /** SnesDisplayAspect, -1 = stretched; stored by position. */
-    private static final int[] SHAPE_VALUES = { 0, 1, -1 };
+    private static final String[] SHAPES = { "4:3 (TV)", "8:7 (square pixels)", "Stretched", "16:9 (widescreen)" };
+    /** SnesDisplayAspect, -1 = stretched, 3 = widescreen; stored by position. */
+    private static final int[] SHAPE_VALUES = { 0, 1, -1, 3 };
     private static final int[] VOLUMES = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
     private static final int[] SIZES = { 60, 70, 80, 90, 100, 110, 120, 130, 140 };
     private static final int[] OPACITIES = { 15, 30, 45, 60, 75, 90, 100 };
@@ -152,9 +154,11 @@ public class GameMenu extends View {
 
     // ---- choices ----
 
+    private int shapes() { return host.hasWidescreen() ? SHAPES.length : SHAPES.length - 1; }
+
     private int shape() {
         int s = prefs.getInt("shape", 0);
-        return s >= 0 && s < SHAPES.length ? s : 0;
+        return s >= 0 && s < shapes() ? s : 0;
     }
 
     private static String shaderPath(String name) { return "assets/shaders/" + name + ".glslp"; }
@@ -254,7 +258,7 @@ public class GameMenu extends View {
         SharedPreferences.Editor e = prefs.edit(), c = controls.edit();
         switch (row.id) {
             case "shape": {
-                int s = (shape() + dir + SHAPES.length) % SHAPES.length;
+                int s = (shape() + dir + shapes()) % shapes();
                 e.putInt("shape", s).apply();
                 engine.post(SCREEN, SHAPE_VALUES[s], null);
                 break;

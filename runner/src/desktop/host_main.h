@@ -144,6 +144,7 @@ typedef struct SnesDesktopHostGame {
   int frame_width, frame_height;
   /* Use the runner's widened PPU field instead of a game-owned compositor. */
   int native_widescreen;
+  int widescreen_off_by_default; /* with native_widescreen: until config.ini or the menu asks */
   /* F7/F8 menus, with legacy slot 7/8 loads moved to F11/F12. */
   int state_menu_hotkeys;
   int display_aspect_supported; /* expose the three SNES pixel-aspect choices */

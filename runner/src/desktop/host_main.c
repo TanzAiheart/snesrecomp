@@ -4988,7 +4988,7 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
   /* Before after_config, so a port that wants to inspect the parsed rewind
    * settings sees the same opt-in the writer will honour. */
   if (game->native_widescreen && !ConfigHasWidescreen())
-    g_config.widescreen = true;
+    g_config.widescreen = !game->widescreen_off_by_default;
   if (game->rewind_settings) ConfigEnableRewindKeys();
   char app_save_root[RTL_SAVE_PATH_MAX]="saves";
   if(game->save_root)snprintf(app_save_root,sizeof(app_save_root),"%s",game->save_root);
@@ -7157,6 +7157,9 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
     return true;
   case kSnesAndroid_Screen:
     g_config.ignore_aspect_ratio = r->value < 0;
+    /* A port with native_widescreen reads this in its prepare_frame. */
+    g_config.widescreen = r->value == kSnesAndroidScreen_Wide;
+    if (g_config.widescreen) return g_game->native_widescreen != 0;
     if (r->value >= 0) g_config.display_aspect = (uint8)SnesDisplayAspect_Clamp(r->value);
     return true;
 #if SNESRECOMP_GLES3_SHADERS
@@ -7359,8 +7362,8 @@ static const char *DefaultConfigIni(void) {
     const char *anchor = strstr(src, "NoSpriteLimits = 1\n");
     if (anchor) {
       size_t split = (size_t)(anchor - src) + strlen("NoSpriteLimits = 1\n");
-      snprintf(ws_buf, sizeof(ws_buf), "%.*sWidescreen = 1\n%s",
-               (int)split, src, src + split);
+      snprintf(ws_buf, sizeof(ws_buf), "%.*sWidescreen = %d\n%s",
+               (int)split, src, !g_game->widescreen_off_by_default, src + split);
       src = ws_buf;
     }
   }
