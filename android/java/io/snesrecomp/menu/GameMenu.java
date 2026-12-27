@@ -58,9 +58,12 @@ public class GameMenu extends View {
         /** Runs then.done(true or false) once the emulation thread has answered. */
         void await(int sequence, Done then) { poll(sequence, then, 0); }
 
+        /** Two minutes: the first requests wait for the game to start. */
+        private static final int TRIES = 4800;
+
         private void poll(int sequence, Done then, int tries) {
             int result = nativeResult(sequence);
-            if (result < 0 && tries < 200) ui.postDelayed(() -> poll(sequence, then, tries + 1), 25);
+            if (result < 0 && tries < TRIES) ui.postDelayed(() -> poll(sequence, then, tries + 1), 25);
             else then.done(result == 1);
         }
 
