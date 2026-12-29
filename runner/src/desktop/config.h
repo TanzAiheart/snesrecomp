@@ -111,6 +111,7 @@ typedef struct Config {
   // Render genuine extra PPU columns to match the current display aspect.
   // This is host presentation state, not emulated game state.
   bool widescreen;
+  bool widescreen_fill;   /* with widescreen: as wide as the screen, if the port can */
   bool display_perf_title;
 
   // Skip the per-frame SDL_Delay pacing. Off by default (pacing on) so audio

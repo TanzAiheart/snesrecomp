@@ -97,6 +97,9 @@ public class GameMenu extends View {
     private static final String[] SHAPES = { "4:3 (TV)", "8:7 (square pixels)", "Stretched", "16:9 (widescreen)" };
     /** SnesDisplayAspect, -1 = stretched, 3 = widescreen; stored by position. */
     private static final int[] SHAPE_VALUES = { 0, 1, -1, 3 };
+    /** A port with a wider picture fills the screen with that, and never stretches. */
+    private static final int STRETCHED = 2, FULL_VALUE = 4;
+    private static final int[] SHAPE_ORDER = { 0, 1, 2 }, WIDE_SHAPE_ORDER = { 0, 1, 3, STRETCHED };
     private static final int[] VOLUMES = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
     private static final int[] SIZES = { 60, 70, 80, 90, 100, 110, 120, 130, 140 };
     private static final int[] OPACITIES = { 15, 30, 45, 60, 75, 90, 100 };
@@ -146,7 +149,7 @@ public class GameMenu extends View {
     public void applyAll() {
         applyVolume();
         engine.post(SHOW_FPS, prefs.getBoolean("fps", false) ? 1 : 0, null);
-        engine.post(SCREEN, SHAPE_VALUES[shape()], null);
+        engine.post(SCREEN, shapeValue(shape()), null);
         if (shader() != 0) applyShader(shader());
     }
 
@@ -154,11 +157,26 @@ public class GameMenu extends View {
 
     // ---- choices ----
 
-    private int shapes() { return host.hasWidescreen() ? SHAPES.length : SHAPES.length - 1; }
+    private int[] shapes() { return host.hasWidescreen() ? WIDE_SHAPE_ORDER : SHAPE_ORDER; }
+
+    private String shapeName(int s) {
+        return s == STRETCHED && host.hasWidescreen() ? "Full screen" : SHAPES[s];
+    }
+
+    private int shapeValue(int s) {
+        return s == STRETCHED && host.hasWidescreen() ? FULL_VALUE : SHAPE_VALUES[s];
+    }
+
+    private int nextShape(int dir) {
+        int[] order = shapes();
+        int at = 0;
+        while (order[at] != shape()) at++;
+        return order[(at + dir + order.length) % order.length];
+    }
 
     private int shape() {
         int s = prefs.getInt("shape", 0);
-        return s >= 0 && s < shapes() ? s : 0;
+        return s >= 0 && s < (host.hasWidescreen() ? 4 : 3) ? s : 0;
     }
 
     private static String shaderPath(String name) { return "assets/shaders/" + name + ".glslp"; }
@@ -205,7 +223,7 @@ public class GameMenu extends View {
         List<Row> r = new ArrayList<>();
         switch (tab) {
             case 0:
-                r.add(pick("shape", "Screen shape", SHAPES[shape()]));
+                r.add(pick("shape", "Screen shape", shapeName(shape())));
                 if (has(1) || has(2) || has(3)) r.add(pick("shader", "Shader", SHADERS[shader()]));
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
                 break;
@@ -258,9 +276,9 @@ public class GameMenu extends View {
         SharedPreferences.Editor e = prefs.edit(), c = controls.edit();
         switch (row.id) {
             case "shape": {
-                int s = (shape() + dir + shapes()) % shapes();
+                int s = nextShape(dir);
                 e.putInt("shape", s).apply();
-                engine.post(SCREEN, SHAPE_VALUES[s], null);
+                engine.post(SCREEN, shapeValue(s), null);
                 break;
             }
             case "shader": {

@@ -20,7 +20,7 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers; those l
   kSnesAndroid_Screen = 6,    /* value = SnesDisplayAspect, -1 = stretched, or: */
   kSnesAndroid_Shader = 7     /* text = GLSL preset, "" = none */
 } SnesAndroidCommand;
-enum { kSnesAndroidScreen_Wide = 3 };
+enum { kSnesAndroidScreen_Wide = 3, kSnesAndroidScreen_WideFill = 4 };
 typedef struct SnesAndroidRequest {
   int sequence, command, value;
   char text[256];

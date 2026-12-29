@@ -653,6 +653,8 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
     } else if (StringEqualsNoCase(key, "Widescreen")) {
       s_widescreen_seen = true;
       return ParseBool(value, &g_config.widescreen);
+    } else if (StringEqualsNoCase(key, "WidescreenFill")) {
+      return ParseBool(value, &g_config.widescreen_fill);
     } else if (StringEqualsNoCase(key, "Shader")) {
       g_config.shader = *value ? value : NULL;
       return true;
