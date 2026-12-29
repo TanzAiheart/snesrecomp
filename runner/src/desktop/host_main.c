@@ -7215,7 +7215,8 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
   case kSnesAndroid_Screen:
     g_config.ignore_aspect_ratio = r->value < 0;
     /* A port with native_widescreen reads this in its prepare_frame. */
-    g_config.widescreen = r->value == kSnesAndroidScreen_Wide;
+    g_config.widescreen_fill = r->value == kSnesAndroidScreen_Full;
+    g_config.widescreen = r->value == kSnesAndroidScreen_Wide || g_config.widescreen_fill;
     if (g_config.widescreen) return g_game->native_widescreen != 0;
     if (r->value >= 0) g_config.display_aspect = (uint8)SnesDisplayAspect_Clamp(r->value);
     return true;

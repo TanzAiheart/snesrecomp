@@ -3,8 +3,8 @@
 The in-game menu of the phone apps: a drawer with tabs, after the Metal Max Returns
 app. The game is paused while it is open and is still drawn behind it. This is the
 basic version of the menu on `Rage4CalmSnesRecomp`: save states, speed, volume,
-touch controls, screen shape, shaders, FPS, reset and quit. The Java is that branch's
-(dd54fd2f) but for a longer wait at a slow start. What needs Mode 7, packs, music, a map,
+touch controls, aspect ratio, shaders, FPS, reset and quit. The Java is that branch's
+(dd54fd2f) but for a longer wait at a slow start, and Aspect ratio, which is Screen shape there. What needs Mode 7, packs, music, a map,
 reports or sound timing stays hidden, because the title does not say it has it, and the
 engine here does not do it. The command numbers are the same, so the two merge.
 
@@ -40,9 +40,12 @@ where a title forgets buttons the player has moved. There is no Mute: a stored o
 volume 0. Everything else is in the `menu` preferences.
 
 A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
-true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
+true from `hasWidescreen()`. The menu then offers **16:9**, which sets
 `g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
-`widescreen_off_by_default` too, or a new `config.ini` starts wide.
+`widescreen_off_by_default` too, or a new `config.ini` starts wide. If it also returns true
+from `hasFullScreen()`, there is **Full screen** in place of Stretched, which sets
+`g_config.widescreen_fill` too: `prepare_frame` then picks a width that fits the
+drawable size it is given, and `compute_viewport` places it.
 
 When the sound moves to another output (headphones, Bluetooth), the menu asks the engine
 to open it again once the switch has settled, or Android can leave it with a long delay.

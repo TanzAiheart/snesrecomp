@@ -19,13 +19,14 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
   kSnesAndroid_Volume,      /* value = 0..100 */
   kSnesAndroid_ShowFps,     /* value = 0 or 1 */
   kSnesAndroid_Screen,      /* value = SnesDisplayAspect, -1 = stretched,
-                               * or kSnesAndroidScreen_Wide */
+                               * or kSnesAndroidScreen_Wide or _Full */
   kSnesAndroid_Shader,      /* text = preset path, "" = none */
   /* 8, 10 and 11 (sound timing, music, Mode 7) are only on Rage4CalmSnesRecomp;
    * the menu does not send them unless the title says it has them. */
   kSnesAndroid_AudioOutput = 9 /* the sound moved; text = the new output's name */
 } SnesAndroidCommand;
-enum { kSnesAndroidScreen_Wide = 3 };  /* the port's own wide picture */
+/* The port's own wide picture: 16:9, or as wide as the screen. */
+enum { kSnesAndroidScreen_Wide = 3, kSnesAndroidScreen_Full = 4 };
 typedef struct SnesAndroidRequest {
   int sequence, command, value;
   char text[256];

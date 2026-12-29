@@ -111,6 +111,9 @@ typedef struct Config {
   // Render genuine extra PPU columns to match the current display aspect.
   // This is host presentation state, not emulated game state.
   bool widescreen;
+  /* With widescreen: fill the output's shape instead of 16:9 (the Android menu's
+   * Full screen). A port reads it in its prepare_frame. Not in config.ini. */
+  bool widescreen_fill;
   bool display_perf_title;
 
   // Skip the per-frame SDL_Delay pacing. Off by default (pacing on) so audio

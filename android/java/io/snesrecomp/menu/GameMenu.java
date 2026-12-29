@@ -26,7 +26,7 @@ import java.util.List;
 /**
  * The in-game menu shared by our ports (snesrecomp docs/APP_MENU.md): a drawer with tabs on the left and rows on the right,
  * after the author's Metal Max Returns app. The game is paused while it is
- * open, and keeps being drawn, so a shader or a screen shape shows at once.
+ * open, and keeps being drawn, so a shader or an aspect ratio shows at once.
  *
  * A row with "&lt; value &gt;" steps forward when tapped, and back when the left
  * half of the value is tapped. Rows that lose something ask for a second tap.
@@ -47,7 +47,7 @@ public class GameMenu extends View {
         /** Hide the menu and unpause. */
         void resumeGame();
         void quitGame();
-        /** The port draws a wider picture itself: offer it as a screen shape. */
+        /** The port draws a wider picture itself: offer it as an aspect ratio. */
         default boolean hasWidescreen() { return false; }
         /** Its wider picture can also take the screen's own shape. */
         default boolean hasFullScreen() { return false; }
@@ -131,9 +131,11 @@ public class GameMenu extends View {
     private static final String[] SHADERS = { "Off", "Sharp Shimmerless", "CRT Easymode", "CRT GDV Trinitron" };
     /** runner/assets/shaders; stored by name, so the list can change. */
     private static final String[] SHADER_FILES = { "", "sharp-shimmerless", "crt-easymode", "crt-gdv-mini-ultra-trinitron" };
-    private static final String[] SHAPES = { "4:3 (TV)", "8:7 (square pixels)", "Stretched", "16:9 (widescreen)", "Full screen" };
+    private static final String[] SHAPES = { "4:3", "8:7", "Stretched", "16:9", "Full screen" };
     /** SnesDisplayAspect, -1 = stretched, 3 = widescreen, 4 = the screen's shape; stored by position. */
     private static final int[] SHAPE_VALUES = { 0, 1, -1, 3, 4 };
+    /** The ones offered, in order: a full screen takes the place of the stretched picture. */
+    private static final int[] PLAIN = { 0, 1, 2 }, WIDE = { 0, 3, 1, 2 }, FULL = { 0, 3, 1, 4 };
     private static final int[] SPEEDS = { 1, 2, 3, 4 };
     private static final int[] VOLUMES = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
     private static final int[] SIZES = { 60, 70, 80, 90, 100, 110, 120, 130, 140 };
@@ -240,11 +242,12 @@ public class GameMenu extends View {
 
     // ---- choices ----
 
-    private int shapes() { return !host.hasWidescreen() ? 3 : host.hasFullScreen() ? 5 : 4; }
+    private int[] shapes() { return !host.hasWidescreen() ? PLAIN : host.hasFullScreen() ? FULL : WIDE; }
 
     private int shape() {
         int s = prefs.getInt("shape", 0);
-        return s >= 0 && s < shapes() ? s : 0;
+        for (int i : shapes()) if (i == s) return s;
+        return s == 2 ? 4 : 0; // a stretched picture filled the screen
     }
 
     private int shader() {
@@ -340,7 +343,7 @@ public class GameMenu extends View {
         List<Row> r = new ArrayList<>();
         switch (tab) {
             case DISPLAY:
-                r.add(pick("shape", "Screen shape", SHAPES[shape()]));
+                r.add(pick("shape", "Aspect ratio", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
                 break;
             case ENHANCEMENTS:
@@ -413,7 +416,10 @@ public class GameMenu extends View {
         }
         switch (row.id) {
             case "shape": {
-                int s = (shape() + dir + shapes()) % shapes();
+                int[] list = shapes();
+                int at = 0;
+                while (list[at] != shape()) at++;
+                int s = list[(at + dir + list.length) % list.length];
                 e.putInt("shape", s).apply();
                 engine.post(SCREEN, SHAPE_VALUES[s], null);
                 break;
