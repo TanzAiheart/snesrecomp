@@ -2006,6 +2006,15 @@ static void DrawPpuFrameWithPerf(void) {
           snesrecomp_opengl_set_hd(hd, g_hd_osd, surface.width * 4);
 #endif
         g_hd_osd_active = false;
+        /* The backdrop of an overlay opened now: the title's own surface may
+         * be any size, so the field it was made from. */
+        const int field_width = g_game->native_widescreen ? g_snes_width : 256;
+        const size_t field_bytes = (size_t)field_width * g_snes_height * 4;
+        if (field_bytes <= sizeof(g_frozen_frame)) {
+          memcpy(g_frozen_frame, g_my_pixels, field_bytes);
+          g_frozen_w = field_width;
+          g_frozen_h = g_snes_height;
+        }
         debug_server_note_composed_frame(destination, (unsigned)pitch,
             surface.width, surface.height);
         FrameDump_Present(g_present_frame, destination, pitch, surface.width, surface.height);

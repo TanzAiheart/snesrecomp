@@ -273,6 +273,7 @@ struct Ppu {
   // Optional scanline bands: scale a native-width layer across the full
   // widescreen budget. Used for full-screen liquid/effect planes.
   uint8_t wsStretchY0[4], wsStretchY1[4];
+  uint8_t wsStretchHalf;  // PpuSetWidescreenStretchHalf
   // Optional scanline bands: anchor a layer's left/right chunks to the
   // expanded viewport edges while retaining its middle chunk at native x.
   uint8_t wsAnchorY0[kPpuWsAnchorBands][4];
@@ -1031,6 +1032,11 @@ void PpuSetWidescreenLayerRepeatBand(Ppu *ppu, uint8_t layer, uint8_t y0,
                                      uint8_t y1);
 void PpuSetWidescreenLayerStretchBand(Ppu *ppu, uint8_t layer, uint8_t y0,
                                       uint8_t y1);
+// Sample the stretch bands half an output column further right. Drawing a line
+// with this off and on gives the even and odd columns of a picture twice as
+// dense, where a stretch by 3/2 makes every source column three dots wide.
+// Re-apply per frame.
+void PpuSetWidescreenStretchHalf(Ppu *ppu, bool half);
 
 // On scanlines [y0,y1), anchor [0,left_end) and [right_start,256) of
 // BG(layer+1) to the expanded viewport edges while keeping the middle
