@@ -116,10 +116,11 @@ void ConfigUsePresentationDebugDefaults(void) {
   kDefaultKbdControls[kKeys_PresentationStepBack] = C(SDLK_F7);
 #endif
 }
-/* For a cartridge with a clock: Ctrl+T an hour, Alt+T a day. */
+/* For a cartridge with a clock: Ctrl+T an hour, Alt+T a day, Shift+T back. */
 void ConfigUseClockSkipDefaults(void) {
   kDefaultKbdControls[kKeys_ClockSkipHour] = C(SDLK_t);
   kDefaultKbdControls[kKeys_ClockSkipDay] = A(SDLK_t);
+  kDefaultKbdControls[kKeys_ClockRealTime] = S(SDLK_t);
 }
 #undef _
 #undef A
@@ -144,7 +145,7 @@ static const KeyNameId kKeyNameId[] = {
   S(SaveStateMenu), S(Rewind), S(Screenshot), S(OpenLauncher),
   S(ToggleVSync), S(ToggleFrameBlend), S(ToggleRunAhead),
   S(PresentationDebug), S(PresentationStepForward), S(PresentationStepBack),
-  S(ClockSkipHour), S(ClockSkipDay),
+  S(ClockSkipHour), S(ClockSkipDay), S(ClockRealTime),
 };
 #undef S
 #undef M

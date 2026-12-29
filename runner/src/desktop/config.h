@@ -74,6 +74,7 @@ enum {
   kKeys_PresentationStepBack,
   kKeys_ClockSkipHour,
   kKeys_ClockSkipDay,
+  kKeys_ClockRealTime,
   kKeys_Total,
 };
 

@@ -6790,8 +6790,9 @@ static void PollLocalControls(const uint8_t *keys) {
         ? keybinds_read_player_desktop(keys, g_mouse_buttons, seat + 1) : 0;
 }
 
+/* 0 = back to real time */
 static void SkipCartClock(int seconds) {
-  if (!RtlCartClockSkip((uint64_t)seconds)) return;
+  if (!(seconds ? RtlCartClockSkip((uint64_t)seconds) : RtlCartClockSetToHost())) return;
   const time_t now = (time_t)RtlCartClockNow();
   const struct tm *tm = gmtime(&now);
   char text[64];
@@ -6923,6 +6924,7 @@ static void HandleCommand(uint32 j, bool pressed) {
       break;
     case kKeys_ClockSkipHour:
     case kKeys_ClockSkipDay: SkipCartClock(j == kKeys_ClockSkipDay ? 86400 : 3600); break;
+    case kKeys_ClockRealTime: SkipCartClock(0); break;
     case kKeys_VolumeUp:
     case kKeys_VolumeDown: HandleVolumeAdjustment(j == kKeys_VolumeUp ? 1 : -1); break;
     default: assert(0);

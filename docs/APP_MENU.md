@@ -45,7 +45,7 @@ A title whose cartridge has a clock returns true from `hasClock()` and gets a Ti
 tab: the game's date, a skip by an amount, a jump to an hour, Sunday or one of the
 title's own `clockDays()`, and back to real time. A skip moves the cartridge clock
 (`RtlCartClockSkip`), as if the console had been off that long. On a PC
-`cart_clock_skip` in the host descriptor binds Ctrl+T (an hour) and Alt+T (a day), and
+`cart_clock_skip` in the host descriptor binds Ctrl+T (an hour), Alt+T (a day) and Shift+T (back to real time), and
 an input script has `clock <seconds>`.
 
 The host keeps such a clock at real time (`RtlCartClockUpdate`): time spent paused, in
