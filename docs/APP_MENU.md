@@ -3,8 +3,10 @@
 The in-game menu of the phone apps: a drawer with tabs, after the Metal Max Returns
 app. The game is paused while it is open and is still drawn behind it. This is the
 basic version of the menu on `Rage4CalmSnesRecomp`: save states, speed, volume,
-touch controls, screen shape, shaders, FPS, reset and quit. That branch adds
-Mode 7, packs and music. The command numbers are the same, so the two merge.
+touch controls, screen shape, shaders, FPS, reset and quit. The Java is that branch's
+(dd54fd2f) but for a longer wait at a slow start. What needs Mode 7, packs, music, a map,
+reports or sound timing stays hidden, because the title does not say it has it, and the
+engine here does not do it. The command numbers are the same, so the two merge.
 
 | Part | File |
 |---|---|
@@ -33,15 +35,19 @@ back with the menu open.
 
 The Controls tab writes the `overlay` preferences: `visible` (absent = automatic),
 `size` and `opacity` in percent, `haptics`. The title applies them in
-`controlsChanged()`. Everything else is in the `menu` preferences.
+`controlsChanged()`. **Reset touch controls** removes these four and calls `resetPlaces()`,
+where a title forgets buttons the player has moved. There is no Mute: a stored one becomes
+volume 0. Everything else is in the `menu` preferences.
 
 A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
 true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
 `g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
 `widescreen_off_by_default` too, or a new `config.ini` starts wide.
 
-The Shader row lists the presets it finds in the app's data folder, under
-`assets/shaders/`, and is absent without any: [ANDROID_SHADERS.md](ANDROID_SHADERS.md).
+When the sound moves to another output (headphones, Bluetooth), the menu asks the engine
+to open it again once the switch has settled, or Android can leave it with a long delay.
+
+The Shader row needs the three presets in the app's data folder, under `assets/shaders/`: [ANDROID_SHADERS.md](ANDROID_SHADERS.md).
 
 Set `RtlGameInfo.battery_has_save` if loading a save state must not replace the
 in-game saves. It also covers the PC's slot hotkeys and save-state browser.
