@@ -1298,6 +1298,14 @@ static void LoadScript(const char *path) {
       e->host_command = kKeys_Screenshot;
       e->wait_frames = pending_wait;
       pending_wait = 0;
+    } else if (strcmp(cmd, "clock") == 0) {   /* clock <seconds forward> */
+      const long seconds = sscanf(line, "%*s %63s", arg1) == 1 ? strtol(arg1, NULL, 0) : 0;
+      ScriptEntry *e = NewScriptEntry(&cap);
+      e->mask = kScriptHostControl;
+      e->host_command = kKeys_ClockSkipHour;
+      e->poke_count = (int)seconds;
+      e->wait_frames = pending_wait;
+      pending_wait = 0;
     } else if (strcmp(cmd, "renderer") == 0) {
       if (sscanf(line, "%*s %63s", arg1) != 1 || strcmp(arg1, "toggle")) {
         fprintf(stderr, "script: expected 'renderer toggle': %s", line);
@@ -1467,7 +1475,10 @@ static uint32 TickScript(void) {
     } else if (e->mask & kScriptDump) {
       ScriptDump(e->dump_tag, frame);
     } else if (e->mask & kScriptHostControl) {
-      if (e->host_command) {
+      if (e->host_command == kKeys_ClockSkipHour) {
+        fprintf(stderr, "script f=%u clock +%d s: %s\n", frame, e->poke_count,
+                RtlCartClockSkip((uint64_t)e->poke_count) ? "ok" : "refused");
+      } else if (e->host_command) {
         HandleCommand(e->host_command, true);
         if (e->host_command == kKeys_Screenshot)
           fprintf(stderr, "script f=%u screenshot requested\n", frame);
@@ -4980,6 +4991,7 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
   if (game->state_menu_hotkeys) ConfigUseStateMenuDefaults();
   ConfigUsePresentationDebugDefaults();
   if (game->in_game_launcher) ConfigUseInGameLauncherDefaults();
+  if (game->cart_clock_skip) ConfigUseClockSkipDefaults();
   /* Before parsing: default [GamepadMap] rows exist for each routed seat. */
   ConfigSetPadSeats(HostConfiguredSeats());
   ParseConfigFile(config_file);
@@ -5816,6 +5828,9 @@ error_reading:;
   double run_start = MonotonicSeconds();
   const double run_cpu_start = ProcessCpuSeconds();
   uint8 audiopaused = true;
+  bool clock_follows = !capture_mode && !g_script_count && !SnesReplaySessionPlaying() &&
+                       !getenv("SNESRECOMP_RTC_EPOCH");
+  if (HostGetenv("RTC_FOLLOW")) clock_follows = atoi(HostGetenv("RTC_FOLLOW")) != 0;
   SnesHostClock video_clock;
   g_observation_clock=&video_clock;
   double presentation_hz = WantedPresentationHz(DisplayRefresh());
@@ -6027,10 +6042,14 @@ error_reading:;
       }
     }
 
+    /* Real time goes on while the game is paused or slow. Not in runs that
+     * have to repeat: scripts, captures, replays, netplay, a fixed clock. */
+    if (clock_follows && !g_netplay_session) RtlCartClockUpdate();
 #if SNES_HOST_ANDROID_REQUESTS
     if(snesrecomp_android_commands(&running,&g_paused)) GameReset();
     if(!running) { exit_reason="Android return to launcher"; break; }
     RunAndroidRequests();
+    snesrecomp_android_set_clock(RtlCartClockNow());
 #endif
     ProfileEnd(kProfileEvents, event_profile_start);
     lua_bridge_poll();
@@ -6770,6 +6789,14 @@ static void PollLocalControls(const uint8_t *keys) {
         ? keybinds_read_player_desktop(keys, g_mouse_buttons, seat + 1) : 0;
 }
 
+static void SkipCartClock(int seconds) {
+  if (!RtlCartClockSkip((uint64_t)seconds)) return;
+  const time_t now = (time_t)RtlCartClockNow();
+  const struct tm *tm = gmtime(&now);
+  char text[64];
+  if (tm && strftime(text, sizeof text, "GAME TIME %Y-%m-%d %H:%M", tm)) snes_osd_push(text, 2500);
+}
+
 static void HandleCommand(uint32 j, bool pressed) {
   static const uint8 kKbdRemap[] = { 4, 5, 6, 7, 2, 3, 8, 0, 9, 1, 10, 11 };
   if (j < kKeys_Controls)
@@ -6893,6 +6920,8 @@ static void HandleCommand(uint32 j, bool pressed) {
     case kKeys_ToggleRunAhead:
       snesrecomp_set_run_ahead(g_config.run_ahead + 1);
       break;
+    case kKeys_ClockSkipHour:
+    case kKeys_ClockSkipDay: SkipCartClock(j == kKeys_ClockSkipDay ? 86400 : 3600); break;
     case kKeys_VolumeUp:
     case kKeys_VolumeDown: HandleVolumeAdjustment(j == kKeys_VolumeUp ? 1 : -1); break;
     default: assert(0);
@@ -7161,6 +7190,9 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
     g_config.volume = r->value;
     ApplyVolume();
     return true;
+  case kSnesAndroid_ClockSkip:
+    return r->value ? r->value > 0 && RtlCartClockSkip((uint64_t)r->value)
+                    : RtlCartClockSetToHost();
   case kSnesAndroid_ShowFps:
     snes_osd_set_fps_visible(r->value != 0);
     return true;

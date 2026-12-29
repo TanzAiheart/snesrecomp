@@ -41,4 +41,16 @@ Set `RtlGameInfo.battery_has_save` if loading a save state from this menu must n
 replace the in-game saves. It is only right for a game that touches its battery
 RAM to save and load, and for nothing else.
 
+A title whose cartridge has a clock returns true from `hasClock()` and gets a Time
+tab: the game's date, a skip by an amount, a jump to an hour, Sunday or one of the
+title's own `clockDays()`, and back to real time. A skip moves the cartridge clock
+(`RtlCartClockSkip`), as if the console had been off that long. On a PC
+`cart_clock_skip` in the host descriptor binds Ctrl+T (an hour) and Alt+T (a day), and
+an input script has `clock <seconds>`.
+
+The host keeps such a clock at real time (`RtlCartClockUpdate`): time spent paused, in
+slow frames or lost to a save state is added, and a loaded state never puts it back.
+Scripts, captures, replays, netplay and `SNESRECOMP_RTC_EPOCH` leave it on emulated
+time, so those runs repeat; `SNESRECOMP_RTC_FOLLOW=0` or `1` overrides that.
+
 A PC build keeps the save-state browser, rewind and hotkeys it has.

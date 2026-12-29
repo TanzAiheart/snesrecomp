@@ -262,6 +262,72 @@ static void rtc_expect(const char *what, const char *digits) {
   }
 }
 
+/* A clock kept at real time by the host. */
+static void test_follow(Rtc4513 *rtc) {
+  Rtc4513Follow f = {0};
+  const int64_t host = 1000000;
+  rtc_set();                              /* 1999-12-31 23:59:58 */
+  wr(0x004840, 0);
+  int64_t set = rtc4513_calendar(rtc);    /* part of a second may have been counted */
+  check("calendar as seconds", set == 946684798 || set == 946684799, 1);
+  rtc4513_follow(rtc, &f, host);
+  rtc4513_follow(rtc, &f, host + 1);
+  check("a second is no lag", rtc4513_calendar(rtc) == set, 1);
+  rtc4513_follow(rtc, &f, host + 7200);   /* paused for two hours */
+  check("caught up", rtc4513_calendar(rtc) == set + 7200, 1);
+  Rtc4513 state = *rtc;                   /* a save state */
+  rtc4513_follow(rtc, &f, host + 90000);
+  *rtc = state;
+  rtc4513_follow(rtc, &f, host + 90000);
+  check("an old state catches up", rtc4513_calendar(rtc) == set + 90000, 1);
+
+  /* Forward 60 days: the next state and pause keep that distance. */
+  check("skip", rtc4513_skip(rtc, 60 * 86400), 1);
+  rtc4513_follow(rtc, &f, host + 90000);
+  check("ahead is kept", rtc4513_calendar(rtc) == set + 90000 + 60 * 86400, 1);
+  rtc4513_follow(rtc, &f, host + 90100);
+  check("and goes on", rtc4513_calendar(rtc) == set + 90100 + 60 * 86400, 1);
+  rtc4513_follow(rtc, &f, host);          /* the host's clock was put back */
+  check("never backwards", rtc4513_calendar(rtc) == set + 90100 + 60 * 86400, 1);
+
+  /* Fast forward gets ahead by seconds and waits. */
+  for (int i = 0; i < 600; ++i) {
+    master += 21477272u / 10u;
+    rd(0x004840);
+    rtc4513_follow(rtc, &f, host);
+  }
+  const int64_t ahead = rtc4513_calendar(rtc) - (set + 90100 + 60 * 86400);
+  check("fast forward waits", ahead >= 1 && ahead <= 3, 1);
+
+  /* The program sets the clock, back or forward: that is the new time. */
+  rtc_set();
+  wr(0x004840, 0);
+  set = rtc4513_calendar(rtc);
+  rtc4513_follow(rtc, &f, host + 5);
+  check("the program's own setting", rtc4513_calendar(rtc) == set && set <= 946684799, 1);
+  /* Not in the middle of a read, nor when stopped. */
+  rtc_begin(12, 0);
+  check("in use", rtc4513_skip(rtc, 60), 0);
+  rtc4513_follow(rtc, &f, host + 500);
+  check("waits for the read", rtc4513_calendar(rtc) == set, 1);
+  wr(0x004840, 0);
+  rtc4513_follow(rtc, &f, host + 500);
+  check("then catches up", rtc4513_calendar(rtc) == set + 495, 1);
+  rtc->stop = 1;
+  rtc4513_follow(rtc, &f, host + 900);
+  check("stopped stays", rtc4513_calendar(rtc) == set + 495, 1);
+  rtc->stop = 0;
+  /* Every day to 2087 against the calendar's own arithmetic. */
+  int64_t day = rtc4513_calendar(rtc);
+  int wrong = 0;
+  for (int i = 0; i < 32000; ++i) {
+    rtc4513_skip(rtc, 86400);
+    day += 86400;
+    wrong += rtc4513_calendar(rtc) != day || rtc->weekday != (day / 86400 + 4) % 7;
+  }
+  check("dates", wrong, 0);
+}
+
 static void test_rtc(void) {
   cart_reset(cart);
   check("time base", rd(0x004842), 0);
@@ -292,6 +358,8 @@ static void test_rtc(void) {
     check("stopped clock: hour", rtc->hourlo, 0);
     check("stopped clock: second", rtc->secondlo, 1);
   }
+  test_follow(rtc);
+
   memset(blob, 0xff, sizeof blob);
   rtc4513_restore(rtc, blob, 1000000); /* damaged file */
   rtc_begin(12, 8);

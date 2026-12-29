@@ -3264,8 +3264,49 @@ static Rtc4513 *rtl_cart_clock(void) {
   return g_snes && g_snes->cart ? spc7110_rtc(g_snes->cart->spc7110) : NULL;
 }
 
+static Rtc4513Follow s_clock_follow;
+static bool s_clock_follows;
+static uint64_t s_clock_skip;   /* waits for the program to finish a read */
+
+void RtlCartClockUpdate(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  if (!rtc) return;
+  s_clock_follows = true;
+  const int64_t now = rtc4513_host_time();
+  rtc4513_follow(rtc, &s_clock_follow, now);
+  if (s_clock_skip && s_clock_follow.valid && rtc4513_skip(rtc, s_clock_skip)) {
+    s_clock_follow.distance += (int64_t)s_clock_skip;
+    s_clock_skip = 0;
+  }
+}
+
+int64_t RtlCartClockNow(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  return rtc ? rtc4513_calendar(rtc) : -1;
+}
+
+bool RtlCartClockSkip(uint64_t seconds) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  if (!rtc || !seconds || seconds > 3660ull * 86400u) return false;
+  if (rtc->stop || rtc->hold || rtc->pause || !rtc->calendar) return false;
+  s_clock_skip += seconds;
+  RtlCartClockUpdate();
+  return true;
+}
+
+bool RtlCartClockSetToHost(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  if (!rtc || !rtc4513_idle(rtc)) return false;
+  s_clock_skip = 0;
+  rtc4513_set_time(rtc, rtc4513_host_time());
+  s_clock_follow.valid = false;
+  RtlCartClockUpdate();
+  return true;
+}
+
 static void rtl_read_clock(void) {
   Rtc4513 *rtc = rtl_cart_clock();
+  s_clock_follow.valid = false;
   char path[RTL_SAVE_PATH_MAX];
   if (!rtc || !rtl_clock_path(path, sizeof(path))) return;
   FILE *f = fopen(path, "rb");
@@ -3285,6 +3326,7 @@ static int rtl_write_clock(void) {
   uint8 blob[RTC4513_BLOB_SIZE];
   if (!rtl_clock_path(path, sizeof(path))) return 0;
   spc7110_sync(g_snes->cart->spc7110, g_cpu.master_cycles);
+  if (s_clock_follows) RtlCartClockUpdate();   /* the file is stamped with now */
   rtc4513_store(rtc, blob, rtc4513_host_time());
   return RtlWriteSramImage(path, blob, sizeof(blob));
 }

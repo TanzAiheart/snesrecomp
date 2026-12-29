@@ -49,6 +49,26 @@ void rtc4513_restore(Rtc4513 *r, const uint8_t in[RTC4513_BLOB_SIZE], int64_t no
 /* Host time, or SNESRECOMP_RTC_EPOCH (seconds since 1970) for a repeatable run. */
 int64_t rtc4513_host_time(void);
 
+/* ---- Following real time -------------------------------------------------
+ * The board's clock runs on emulated time, so it falls behind whenever the
+ * program is paused, slow, rewound or put back by a save state. These bring it
+ * back to the host's clock at the distance the program itself set. */
+typedef struct Rtc4513Follow {
+  bool valid;
+  uint32_t guest_writes;  /* the program set the clock: measure again */
+  int64_t distance;       /* the calendar minus host time, in seconds */
+} Rtc4513Follow;
+
+/* The calendar as seconds since 1970-01-01 of its own time; years 90 to 99 are
+ * the 1990s. -1 if the registers hold no date. */
+int64_t rtc4513_calendar(const Rtc4513 *r);
+/* No access is half done: the calendar can be changed. */
+bool rtc4513_idle(const Rtc4513 *r);
+/* Moves the calendar forward. False if it is stopped, held or in use. */
+bool rtc4513_skip(Rtc4513 *r, uint64_t seconds);
+/* Call often, with the host's time. */
+void rtc4513_follow(Rtc4513 *r, Rtc4513Follow *f, int64_t now);
+
 /* Force every field into its hardware width after an untrusted load. */
 void rtc4513_sanitize(Rtc4513 *r);
 

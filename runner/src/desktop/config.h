@@ -72,6 +72,8 @@ enum {
   kKeys_PresentationDebug,
   kKeys_PresentationStepForward,
   kKeys_PresentationStepBack,
+  kKeys_ClockSkipHour,
+  kKeys_ClockSkipDay,
   kKeys_Total,
 };
 
@@ -244,6 +246,7 @@ extern bool g_config_dirty;
 void ConfigUseStateMenuDefaults(void);
 void ConfigUsePresentationDebugDefaults(void);
 /* Opt in before parsing: binds [KeyMap] OpenLauncher to Ctrl+L by default. */
+void ConfigUseClockSkipDefaults(void);
 void ConfigUseInGameLauncherDefaults(void);
 void ParseConfigFile(const char *filename);
 // Re-apply only the [KeyMap] section (launcher hotkey editor wrote it after

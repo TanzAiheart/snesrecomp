@@ -16,9 +16,14 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.text.DateFormat;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
+import java.util.GregorianCalendar;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 
 /**
  * The in-game menu shared by our ports (snesrecomp docs/APP_MENU.md): a drawer with tabs on the left and rows on the right,
@@ -45,6 +50,21 @@ public class GameMenu extends View {
         void quitGame();
         /** The port draws a wider picture itself: offer it as a screen shape. */
         default boolean hasWidescreen() { return false; }
+        /** The cartridge has a clock the game waits on: offer to move it forward. */
+        default boolean hasClock() { return false; }
+        /** Days worth going to, by the calendar of the game. */
+        default List<Day> clockDays() { return new ArrayList<>(); }
+        /** Shown before a skip of an hour or more; null = nothing to say. */
+        default String clockWarning() { return null; }
+    }
+
+    /** A yearly date, and how many days it lasts. */
+    public static final class Day {
+        final String name;
+        final int month, day, length;
+        public Day(String name, int month, int day, int length) {
+            this.name = name; this.month = month; this.day = day; this.length = length;
+        }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -52,6 +72,9 @@ public class GameMenu extends View {
         private final Context context;
         private final Handler ui = new Handler(Looper.getMainLooper());
         Engine(Context c) { context = c; }
+
+        /** The cartridge clock, in seconds since 1970 of its own time; -1 = none. */
+        long clock() { return nativeClock(); }
 
         int post(int command, int value, String text) { return nativePost(command, value, text); }
 
@@ -81,16 +104,22 @@ public class GameMenu extends View {
     // runner/src/desktop/android_menu.c
     private static native int nativePost(int command, int value, String text);
     private static native int nativeResult(int sequence);
+    private static native long nativeClock();
     private static native String nativeStatePath(int slot);
 
     // SnesAndroidCommand (runner/src/desktop/android_host.h). The numbers left out belong to the
     // full menu on the Rage4CalmSnesRecomp branch: speed, packs, sound timing and music.
     static final int SAVE_STATE = 0, LOAD_STATE = 1, RESET = 2, VOLUME = 4, SHOW_FPS = 5,
-            SCREEN = 6, SHADER = 7;
+            SCREEN = 6, SHADER = 7, CLOCK_SKIP = 40;
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
-    private static final String[] TABS = { "Display", "Controls", "Audio", "Saves", "System" };
+    private static final String[] TABS = { "Display", "Controls", "Audio", "Saves", "System", "Time" };
+    private static final int SYSTEM = 4, TIME = 5;
+    private static final String[] SKIP_NAMES = { "10 minutes", "50 minutes", "1 hour", "6 hours", "1 day", "1 week", "30 days" };
+    private static final int[] SKIPS = { 600, 3000, 3600, 21600, 86400, 604800, 2592000 };
+    private static final String[] HOUR_NAMES = { "Morning (9 AM)", "Noon", "Evening (6 PM)", "Night (9 PM)" };
+    private static final int[] HOURS = { 9, 12, 18, 21 };
     private static final String[] SHADERS = { "Off", "Sharp Shimmerless", "CRT Easymode", "CRT GDV Trinitron" };
     /** runner/assets/shaders; stored by name, so the list can change. */
     private static final String[] SHADER_FILES = { "", "sharp-shimmerless", "crt-easymode", "crt-gdv-mini-ultra-trinitron" };
@@ -179,6 +208,64 @@ public class GameMenu extends View {
         return s >= 0 && s < (host.hasWidescreen() ? 4 : 3) ? s : 0;
     }
 
+    /** The tabs in the order they are shown. */
+    private int[] tabs() {
+        return host.hasClock() ? new int[] { 0, 1, 2, 3, TIME, SYSTEM } : new int[] { 0, 1, 2, 3, SYSTEM };
+    }
+
+    // The game's clock: seconds of its own calendar, so all of this is in UTC.
+    private static final int DAY = 86400;
+    private int skipBy() { return Math.max(0, Math.min(prefs.getInt("skip", 2), SKIPS.length - 1)); }
+    private int places() { return HOURS.length + 1 + host.clockDays().size(); }
+    private int place() { return Math.max(0, Math.min(prefs.getInt("goto", 2), places() - 1)); }
+
+    private String placeName(int at) {
+        if (at < HOURS.length) return HOUR_NAMES[at];
+        return at == HOURS.length ? "Next Sunday" : host.clockDays().get(at - HOURS.length - 1).name;
+    }
+
+    /** When that comes next, or now itself while the days are on. */
+    private long placeTime(int at, long now) {
+        long today = Math.floorDiv(now, (long) DAY) * DAY;
+        if (at < HOURS.length) {
+            long then = today + HOURS[at] * 3600L;
+            return then > now ? then : then + DAY;
+        }
+        if (at == HOURS.length) {
+            int weekday = (int) Math.floorMod(today / DAY + 4, 7L);   // 1970-01-01 was a Thursday
+            return weekday == 0 ? now : today + (7 - weekday) * (long) DAY + 9 * 3600;
+        }
+        Day day = host.clockDays().get(at - HOURS.length - 1);
+        GregorianCalendar c = new GregorianCalendar(TimeZone.getTimeZone("UTC"), Locale.US);
+        c.setTimeInMillis(today * 1000);
+        int year = c.get(Calendar.YEAR);
+        for (int y = year - 1; ; y++) {
+            c.clear();
+            c.set(y, day.month - 1, day.day);
+            if (c.get(Calendar.DAY_OF_MONTH) != day.day) continue;     // February 29
+            long first = c.getTimeInMillis() / 1000;
+            if (now < first) return first + 9 * 3600;
+            if (now < first + day.length * (long) DAY) return now;
+        }
+    }
+
+    private static String date(long seconds) {
+        SimpleDateFormat f = new SimpleDateFormat("EEE MMM d yyyy, h:mm a", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return f.format(new Date(seconds * 1000));
+    }
+
+    private void moveClock(int seconds) {
+        if (busy) return;
+        busy = true;
+        engine.await(engine.post(CLOCK_SKIP, seconds, null), ok -> {
+            busy = false;
+            engine.say(ok ? "The game's clock has changed" : "The game is using its clock, try again");
+            // The next frame of the paused loop publishes the new time.
+            postInvalidateDelayed(120);
+        });
+    }
+
     private static String shaderPath(String name) { return "assets/shaders/" + name + ".glslp"; }
 
     private boolean has(int shader) { return shader == 0 || engine.hasShader(SHADER_FILES[shader]); }
@@ -247,6 +334,18 @@ public class GameMenu extends View {
                 r.add(act("load", "Load slot " + (slot() + 1), "", true));
                 break;
             }
+            case TIME: {
+                long now = engine.clock();
+                if (now < 0) { r.add(act("clock", "The game has not started", "", false)); break; }
+                r.add(act("clock", "Game time", date(now), false));
+                r.add(pick("skip", "Skip by", SKIP_NAMES[skipBy()]));
+                r.add(act("skipnow", "Skip", "to " + date(now + SKIPS[skipBy()]), true));
+                r.add(pick("goto", "Go to", placeName(place())));
+                long then = placeTime(place(), now);
+                r.add(act("gotonow", "Go", then == now ? "It is now" : "to " + date(then), then != now));
+                r.add(act("realtime", "Back to real time", "", true));
+                break;
+            }
             default:
                 r.add(act("reset", "Reset game", "Unsaved progress is lost", true));
                 r.add(act("exit", "Return to launcher", "Unsaved progress is lost", true));
@@ -267,6 +366,8 @@ public class GameMenu extends View {
     private void activate(Row row, int dir) {
         if (row.confirm && !(row.id.equals(armed) && SystemClock.uptimeMillis() < armedUntil)) {
             armed = row.id;
+            boolean skips = row.id.equals("skipnow") && SKIPS[skipBy()] > 3600;
+            if ((skips || row.id.equals("gotonow")) && host.clockWarning() != null) engine.say(host.clockWarning());
             armedUntil = SystemClock.uptimeMillis() + 3000;
             postInvalidateDelayed(3050);
             invalidate();
@@ -323,6 +424,15 @@ public class GameMenu extends View {
             case "slot":
                 e.putInt("slot", (slot() + dir + SLOTS) % SLOTS).apply();
                 break;
+            case "skip": e.putInt("skip", (skipBy() + dir + SKIPS.length) % SKIPS.length).apply(); break;
+            case "goto": e.putInt("goto", (place() + dir + places()) % places()).apply(); break;
+            case "skipnow": moveClock(SKIPS[skipBy()]); break;
+            case "gotonow": {
+                long now = engine.clock(), then = placeTime(place(), now);
+                if (then > now) moveClock((int) (then - now));
+                break;
+            }
+            case "realtime": moveClock(0); break;
             case "quicksave": state(true, QUICK_SLOT, "Quick save"); break;
             case "quickload": state(false, QUICK_SLOT, "Quick save"); break;
             case "save": state(true, slot(), "Slot " + (slot() + 1)); break;
@@ -360,7 +470,7 @@ public class GameMenu extends View {
     private float divider() { return panel.left + panel.width() * 0.24f; }
     private float bodyTop() { return panel.top + panel.height() * 0.13f; }
     private float bodyBottom() { return panel.bottom - panel.height() * 0.075f; }
-    private float tabHeight() { return (bodyBottom() - bodyTop()) / TABS.length; }
+    private float tabHeight() { return (bodyBottom() - bodyTop()) / tabs().length; }
     private float rowHeight() { return (bodyBottom() - bodyTop()) / 5f; }
     private float maxScroll(int count) { return Math.max(0, count * rowHeight() - (bodyBottom() - bodyTop())); }
 
@@ -410,7 +520,7 @@ public class GameMenu extends View {
         if (!panel.contains(x, y)) { host.resumeGame(); return; }
         if (y < bodyTop() || y >= bodyBottom()) return;
         if (x < divider()) {
-            tab = Math.min(TABS.length - 1, (int) ((y - bodyTop()) / tabHeight()));
+            tab = tabs()[Math.min(tabs().length - 1, (int) ((y - bodyTop()) / tabHeight()))];
             scroll = 0;
             armed = null;
             invalidate();
@@ -480,14 +590,15 @@ public class GameMenu extends View {
         float railR = divider() - pad * 0.15f;
         box(c, new RectF(panel.left + pad * 0.5f, top, railR, bottom), rad * 0.5f, RAIL, 0, 0);
         float th = tabHeight();
-        for (int i = 0; i < TABS.length; i++) {
+        int[] tabs = tabs();
+        for (int i = 0; i < tabs.length; i++) {
             RectF t = new RectF(panel.left + pad * 0.8f, top + i * th + th * 0.05f, railR - pad * 0.3f, top + (i + 1) * th - th * 0.05f);
-            boolean on = i == tab;
+            boolean on = tabs[i] == tab;
             if (on) box(c, t, rad * 0.5f, CARD_SEL, AMBER, 1.5f * d);
             float icon = Math.min(th * 0.42f, t.width() * 0.2f), ix = t.left + pad * 0.6f + icon / 2;
-            drawIcon(c, i, ix, t.centerY(), icon, on ? AMBER_TXT : SUB);
+            drawIcon(c, tabs[i], ix, t.centerY(), icon, on ? AMBER_TXT : SUB);
             float lx = ix + icon / 2 + pad * 0.5f;
-            write(c, TABS[i], lx, t.centerY(), fit("Controls", th * 0.36f, t.right - lx - pad * 0.3f), 0, on ? TEXT : SUB);
+            write(c, TABS[tabs[i]], lx, t.centerY(), fit("Controls", th * 0.36f, t.right - lx - pad * 0.3f), 0, on ? TEXT : SUB);
         }
 
         // Rows.
@@ -564,6 +675,11 @@ public class GameMenu extends View {
                 c.drawRect(x - u, y - u, x + u, y + u, stroke);
                 c.drawRect(x - u * 0.45f, y - u, x + u * 0.45f, y - u * 0.25f, stroke);
                 c.drawRect(x - u * 0.55f, y + u * 0.15f, x + u * 0.55f, y + u, stroke);
+                break;
+            case TIME: // clock
+                c.drawCircle(x, y, u * 0.95f, stroke);
+                c.drawLine(x, y, x, y - u * 0.6f, stroke);
+                c.drawLine(x, y, x + u * 0.45f, y + u * 0.2f, stroke);
                 break;
             default: // gear
                 c.drawCircle(x, y, u * 0.42f, stroke);

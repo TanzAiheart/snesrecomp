@@ -124,6 +124,13 @@ static void tick_second(Rtc4513 *r) {
   tick_minute(r);
 }
 
+static void tick_seconds(Rtc4513 *r, uint64_t seconds) {
+  for (; seconds >= 86400; seconds -= 86400) tick_day(r);
+  for (; seconds >= 3600; seconds -= 3600) tick_hour(r);
+  for (; seconds >= 60; seconds -= 60) tick_minute(r);
+  for (; seconds; --seconds) tick_second(r);
+}
+
 /* ---- periodic events ------------------------------------------------------ */
 
 static void raise_irq(Rtc4513 *r, unsigned period) {
@@ -208,7 +215,10 @@ static void apply_hour_mode(Rtc4513 *r) {
   else r->hourhi &= 1;
 }
 
+static uint32_t s_guest_writes;
+
 static void reg_write(Rtc4513 *r, unsigned adr, uint8_t v) {
+  s_guest_writes++;
   switch (adr & 15) {
     case 0: r->secondlo = v; break;
     case 1: r->secondhi = v & 7; r->batteryfailure = v >> 3; break;
@@ -395,10 +405,59 @@ void rtc4513_restore(Rtc4513 *r, const uint8_t in[RTC4513_BLOB_SIZE], int64_t no
   /* The year counter has two digits, so a century repeats; this also bounds
    * the loop for a damaged timestamp. */
   if (gap > 36525ull * 86400u) { rtc4513_set_time(r, now); return; }
-  for (; gap >= 86400; gap -= 86400) tick_day(r);
-  for (; gap >= 3600; gap -= 3600) tick_hour(r);
-  for (; gap >= 60; gap -= 60) tick_minute(r);
-  for (; gap; --gap) tick_second(r);
+  tick_seconds(r, gap);
+}
+
+/* ---- following real time --------------------------------------------------- */
+
+int64_t rtc4513_calendar(const Rtc4513 *r) {
+  const int year = r->yearhi * 10 + r->yearlo, month = r->monthhi * 10 + r->monthlo;
+  const int day = r->dayhi * 10 + r->daylo;
+  int hour = r->hourhi * 10 + r->hourlo;
+  if (year > 99 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23) return -1;
+  if (!r->atime) hour = hour % 12 + (r->meridian ? 12 : 0);
+  /* Days from the civil date, with the year starting in March. */
+  const int y = year + (year >= 90 ? 1900 : 2000) - (month <= 2);
+  const int era = y / 400, of_era = y - era * 400;
+  const int of_year = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+  const int64_t days = (int64_t)era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 +
+                       of_year - 719468;
+  return days * 86400 + hour * 3600 + (r->minutehi * 10 + r->minutelo) * 60 +
+         r->secondhi * 10 + r->secondlo;
+}
+
+bool rtc4513_idle(const Rtc4513 *r) {
+  return r->chipselect != 1 && r->calendar && !r->hold && !r->stop && !r->pause;
+}
+
+bool rtc4513_skip(Rtc4513 *r, uint64_t seconds) {
+  if (!rtc4513_idle(r) || seconds > 36525ull * 86400u) return false;
+  tick_seconds(r, seconds);
+  r->resync = 1;
+  return true;
+}
+
+void rtc4513_follow(Rtc4513 *r, Rtc4513Follow *f, int64_t now) {
+  enum { kSlack = 2, kStep = 60 };
+  if (!rtc4513_idle(r)) {
+    /* A stopped or held clock is the program's doing; one in use is not. */
+    if (r->hold || r->stop || r->pause || !r->calendar) f->valid = false;
+    return;
+  }
+  const int64_t calendar = rtc4513_calendar(r);
+  if (calendar < 0) { f->valid = false; return; }
+  const int64_t behind = f->distance + now - calendar;
+  if (!f->valid || f->guest_writes != s_guest_writes || behind < -kStep) {
+    /* Far ahead: a save state from a later date, or the host's clock was put
+     * back. A program that keeps dates must not see time go backwards. */
+    f->valid = true;
+    f->guest_writes = s_guest_writes;
+    f->distance = calendar - now;
+  } else if (behind >= kSlack) {
+    if (!rtc4513_skip(r, (uint64_t)behind)) f->valid = false;
+  } else if (behind <= -kSlack) {
+    r->clocks = 0;   /* fast forward: wait for real time to catch up */
+  }
 }
 
 void rtc4513_sanitize(Rtc4513 *r) {

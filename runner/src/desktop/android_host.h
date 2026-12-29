@@ -18,7 +18,8 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers; those l
   kSnesAndroid_Volume = 4,    /* value = 0..100 */
   kSnesAndroid_ShowFps = 5,   /* value = 0 or 1 */
   kSnesAndroid_Screen = 6,    /* value = SnesDisplayAspect, -1 = stretched, or: */
-  kSnesAndroid_Shader = 7     /* text = GLSL preset, "" = none */
+  kSnesAndroid_Shader = 7,    /* text = GLSL preset, "" = none */
+  kSnesAndroid_ClockSkip = 40 /* value = seconds forward, 0 = back to real time */
 } SnesAndroidCommand;
 enum { kSnesAndroidScreen_Wide = 3, kSnesAndroidScreen_WideFill = 4 };
 typedef struct SnesAndroidRequest {
@@ -27,6 +28,9 @@ typedef struct SnesAndroidRequest {
 } SnesAndroidRequest;
 /* The request's sequence number (1, 2, ...), or 0 when the queue is full or
  * the text is too long. */
+/* The cartridge clock (RtlCartClockNow), for the UI thread. */
+void snesrecomp_android_set_clock(int64_t seconds);
+int64_t snesrecomp_android_clock(void);
 int snesrecomp_android_post(int command, int value, const char *text);
 /* -1 = still waiting (or older than the last 64), 0 = failed, 1 = done. */
 int snesrecomp_android_result(int sequence);

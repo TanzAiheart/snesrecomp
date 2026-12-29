@@ -324,6 +324,15 @@ bool RtlUploadSpcImageFromDp(CpuState *cpu);
 bool RtlUploadSpcImageFromDpLive(CpuState *cpu);
 bool RtlRunFrame(uint32 inputs);
 void RtlReadSram();
+/* A cartridge's own clock (save.rtc). Update keeps it at real time through
+ * pauses, slow frames and save states; a host that wants that calls it once a
+ * loop, on the emulation thread. A run that must repeat exactly does not. */
+void RtlCartClockUpdate(void);
+/* Its date as seconds since 1970 in its own time, -1 without one. */
+int64_t RtlCartClockNow(void);
+/* Move it forward, as if the console had been off that long. */
+bool RtlCartClockSkip(uint64_t seconds);
+bool RtlCartClockSetToHost(void);
 /* Returns 1 when the battery file was durably replaced, 0 on any failure
  * (the previous file is left in place). */
 int RtlWriteSram(void);
