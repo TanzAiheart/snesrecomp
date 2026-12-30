@@ -35,6 +35,7 @@
  * host_contract.c in a scaffolded project).
  */
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "display_aspect.h"
@@ -514,10 +515,19 @@ typedef struct SnesDesktopHostGame {
    * controller button, changed inside the game. NULL: the page with the
    * button's own names, which is what most titles want. */
   const struct SnesControlsTitle *controls;
+  /* 1: [General] FastTransitions defaults on for this title (the file can
+   * still turn it off). See snesrecomp_set_fast_transitions. */
+  int fast_transitions_default;
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */
 int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **argv);
+/* Fast transitions: frames where the picture is black and the sound is
+ * silent are run without waiting for the frame clock and without being shown,
+ * and silent fades run at double speed (every other frame shown). The guest
+ * runs exactly the same frames; only their presentation changes, and no
+ * audible sample is ever dropped. Safe to call from another thread. */
+void snesrecomp_set_fast_transitions(bool on);
 /* For title setting save hooks; respects an explicitly selected config file. */
 const char *snesrecomp_desktop_config_path(void);
 

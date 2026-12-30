@@ -318,6 +318,13 @@ int RtlAudioDeliveryStatsJson(char *out, size_t capacity);
  * keeps only the newest PCM that fits its cushion, so turbo leaves no stale
  * latency behind. */
 void RtlAudioSetFastForward(bool active);
+/* Fast transitions: RtlAudioWriteMark() before a guest frame, then
+ * RtlAudioDropSilentSince(mark, threshold) after it takes back the PCM that
+ * frame produced if every sample of it is quieter than `threshold`, and
+ * returns whether it was silent. PCM queued before the mark is never touched,
+ * and enough silence stays queued to keep delivery at its cushion. */
+uint32_t RtlAudioWriteMark(void);
+bool RtlAudioDropSilentSince(uint32_t mark, int threshold);
 /* Optional host backpressure. Register during host initialization (NULL disables).
  * From the producer thread, call RtlAudioWaitForConsumer after releasing the
  * outermost APU mutex. The callback must bound its wait, bypass inactive devices,

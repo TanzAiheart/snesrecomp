@@ -417,6 +417,15 @@ int snesrecomp_desktop_set_title_speed(int multiplier) {
 int snesrecomp_desktop_title_speed(void) { return g_title_speed; }
 /* The guest runs fast: the player's Turbo or the title's own speed. */
 static bool FastForward(void) { return g_turbo || g_title_fast; }
+/* Fast transitions (see host_main.h). -1: follow [General] FastTransitions. */
+static volatile int g_fast_transitions_override = -1;
+void snesrecomp_set_fast_transitions(bool on) { g_fast_transitions_override = on ? 1 : 0; }
+static bool FastTransitionsEnabled(void) {
+  int o = g_fast_transitions_override;
+  return o >= 0 ? o != 0 : g_config.fast_transitions;
+}
+/* PCM quieter than this (of 32768) counts as silence: -60 dB. */
+#define FAST_TRANSITION_SILENCE 32
 
 static double MonotonicSeconds(void) {
 #if defined(__linux__)
@@ -8639,6 +8648,7 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
   ConfigSetOldRewindKey(game->old_rewind_key);
   /* Before parsing: default [GamepadMap] rows exist for each routed seat. */
   ConfigSetPadSeats(HostConfiguredSeats());
+  g_config.fast_transitions = game->fast_transitions_default != 0;
   ParseConfigFile(config_file);
   g_active_config_file = config_file;
   /* Local overrides (gitignored). Last parser to set a key wins. */
@@ -10291,6 +10301,11 @@ error_reading:;
      * backlog never becomes latency once it ends. */
     RtlAudioSetFastForward(FastForward() && !prepare_frame && !capture_mode);
     g_audio_producer_active = paced_realtime && g_audio_device != 0;
+    /* Fast transitions decide after the frame; mark where its PCM starts. */
+    const bool ft_active = paced_realtime && !paced_custom && !prepare_frame &&
+                           !capture_mode && !FastForward() && !g_netplay_session &&
+                           FastTransitionsEnabled();
+    const uint32_t ft_mark = ft_active ? RtlAudioWriteMark() : 0;
     /* A title speed draws only the frame it will present, decided before the
      * frame runs so that frame has its own picture. */
     if (g_title_fast && !g_turbo)
@@ -10387,6 +10402,36 @@ error_reading:;
       g_snes->disableRender = false;
     }
     snes_osd_set_turbo(g_turbo);   /* the player's only: a title speed shows nothing */
+    /* Fast transitions. A frame that started and ended black (forced blank or
+     * brightness 0) and whose own PCM is all silence is not shown and not
+     * waited for, and its silence is taken back out of the audio queue. A
+     * silent fade shows every other frame. Anything audible runs normally,
+     * so music fades and starts are never touched. At least one frame is
+     * shown every 100 ms to keep the window and input alive. */
+    bool ft_fast = false;
+    {
+      static bool ft_prev_black;
+      static unsigned ft_phase;
+      static double ft_last_shown;
+      if (ft_active && g_snes->ppu) {
+        const uint8 ini = g_snes->ppu->inidisp;
+        const bool black = (ini & 0x80) || (ini & 0x0F) == 0;
+        const bool dim = !black && (ini & 0x0F) < 15;
+        const bool silent = (black || dim) &&
+            RtlAudioDropSilentSince(ft_mark, FAST_TRANSITION_SILENCE);
+        const double now = MonotonicSeconds();
+        if (silent && black && ft_prev_black) ft_fast = true;
+        else if (silent && dim) ft_fast = (++ft_phase & 1) != 0;
+        else ft_phase = 0;
+        if (ft_fast && now - ft_last_shown > 0.1) ft_fast = false;
+        if (ft_fast) g_snes->disableRender = true;
+        else ft_last_shown = now;
+        ft_prev_black = black;
+      } else {
+        ft_prev_black = false;
+        ft_phase = 0;
+      }
+    }
 
     profile_start = ProfileStart();
     /* Run-ahead already did this, from the speculated frame, before it
@@ -10419,7 +10464,9 @@ error_reading:;
      * reading: stay on the trimming path there too, or the surplus queues up
      * and normal play afterwards waits for it to drain. */
     RtlAudioSetFastForward(stalled || (paced_turbo && !prepare_frame));
-    if (paced_turbo) {
+    if (ft_fast) {
+      /* Not shown and not waited for: the next frame runs at once. */
+    } else if (paced_turbo) {
       /* Capped turbo keeps a few turbo periods of debt, so timer overshoot
        * and the turbo present do not shave the rate; no long burst. */
       snes_host_clock_turbo_done(&video_clock, MonotonicSeconds(),

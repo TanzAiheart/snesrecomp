@@ -3336,6 +3336,43 @@ static void rtl_audio_drain_natives(Dsp *dsp) {
   recomp_audio_push(s_audio_bridge, first, (int)got);
 }
 
+uint32_t RtlAudioWriteMark(void) {
+  if (!g_snes || !g_snes->apu) return 0;
+  RtlApuLock();
+  uint32_t w = g_snes->apu->dsp->sampleWrite;
+  RtlApuUnlock();
+  return w;
+}
+
+/* True when every native made since `mark` and not yet delivered is quieter
+ * than `threshold`. That silence is then taken back out of the FIFO, except
+ * what delivery still needs to stay at its cushion (starving would restart
+ * the startup gate in front of the next sound). */
+bool RtlAudioDropSilentSince(uint32_t mark, int threshold) {
+  if (!g_snes || !g_snes->apu) return false;
+  RtlApuLock();
+  Dsp *dsp = g_snes->apu->dsp;
+  uint32_t start = mark;
+  if ((int32_t)(dsp->sampleRead - start) > 0) start = dsp->sampleRead;
+  bool silent = (int32_t)(dsp->sampleWrite - start) >= 0;
+  for (uint32_t i = start; silent && i != dsp->sampleWrite; i++) {
+    uint32_t w = i & (DSP_SAMPLE_RING - 1);
+    int l = dsp->sampleBuffer[w * 2], r = dsp->sampleBuffer[w * 2 + 1];
+    if (l >= threshold || l <= -threshold || r >= threshold || r <= -threshold)
+      silent = false;
+  }
+  if (silent) {
+    double room_ms = RTL_AUDIO_TARGET_MS -
+        (s_audio_bridge ? recomp_audio_fill_ms(s_audio_bridge) : 0);
+    uint32_t keep = dsp->sampleRead +
+        (room_ms > 0 ? (uint32_t)(room_ms * RTL_AUDIO_NATIVE_RATE / 1000.0) : 0);
+    if ((int32_t)(keep - start) > 0) start = keep;
+    if ((int32_t)(dsp->sampleWrite - start) > 0) dsp->sampleWrite = start;
+  }
+  RtlApuUnlock();
+  return silent;
+}
+
 static void rtl_audio_deliver(Dsp *dsp, int16 *out, int frames) {
   if (!rtl_audio_bridge_ready()) {
     memset(out, 0, (size_t)frames * 2 * sizeof(int16));

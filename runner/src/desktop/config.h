@@ -152,6 +152,7 @@ typedef struct Config {
    * rate, 2..16; 0 (the default) is as fast as possible, as before.
    * snesrecomp_desktop_set_turbo_speed() changes it for this session. */
   uint8 turbo_speed;
+  bool fast_transitions;   /* [General] FastTransitions, host_main.h */
 
   /* [Graphics] ShaderWarmup (default 1): build and draw every GPU program the
    * presentation settings can use before the frame that needs it; 0 restores

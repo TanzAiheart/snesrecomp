@@ -849,6 +849,8 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.display_perf_title);
     } else if (StringEqualsNoCase(key, "RetroAchievements")) {
       return ParseBool(value, &g_config.retroachievements);
+    } else if (StringEqualsNoCase(key, "FastTransitions")) {
+      return ParseBool(value, &g_config.fast_transitions);
     } else if (StringEqualsNoCase(key, "DisableFrameDelay")) {
       return ParseBool(value, &g_config.disable_frame_delay);
     } else if (StringEqualsNoCase(key, "TurboSpeed")) {
