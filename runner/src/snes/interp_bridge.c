@@ -5650,10 +5650,16 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                             (unsigned)_sp_pre, (int)_air, (unsigned)in.sp);
                 /* Sequential code and inline arguments advance the 16-bit
                  * PC within the caller's program bank. */
+                /* A resumed frame may have moved its return frame before popping
+                 * it (PLY; PLA; PHY; RTS drops a stacked value and leaves a
+                 * stale copy at entry S + 1). What its RTS/RTL popped is still
+                 * just under S, wherever the frame ended up. */
+                const uint16_t ret_frame_s = _air == RECOMP_RETURN_NORMAL && _fs
+                    ? (uint16_t)(cpu->S - _fs) : resume_entry_s;
                 const uint32_t ret = resume_frameless
                     ? aot_frameless_return_pc(cpu, _sp_pre, resume_entry_s)
                     : resume_fn
-                    ? aot_resume_return_pc(cpu, resume_entry_s, _fs, pc_before)
+                    ? aot_resume_return_pc(cpu, ret_frame_s, _fs, pc_before)
                     : (pc_before & 0xFF0000u) |
                       ((pc_before + (uint32_t)call_len +
                         (uint32_t)cpu_dispatch_inline_arg_bytes(target)) & 0xFFFFu);
