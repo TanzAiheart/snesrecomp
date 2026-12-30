@@ -1934,9 +1934,23 @@ fn analyze_certified(
             nodes.insert(key, summary);
         }
 
+        // A cfg-declared exit is authoritative and must not be re-derived. Keep
+        // declared variants out of the recursive solve so a dependency on one
+        // resolves through its declared fact; otherwise a never-returning
+        // declared loop (a reset loop reached again by a JML from inside the
+        // tasks it dispatches) pulls its callers into its own unsolvable SCC.
+        let solver_equations: BTreeMap<VariantKey, ExitEquation> = round_equations
+            .iter()
+            .filter(|(key, _)| {
+                let fact_key = (key.pc24, key.m, key.x);
+                !inputs.declared_exit_modes.contains_key(&fact_key)
+                    && !inputs.declared_exit_sets.contains_key(&fact_key)
+            })
+            .map(|(key, equation)| (*key, equation.clone()))
+            .collect();
         let (recursive_solutions, recursive_candidates) = solve_exit_equation_sccs_with_candidates(
             mapping,
-            &round_equations,
+            &solver_equations,
             &active_exact,
             &active_sets,
         );
@@ -2123,7 +2137,7 @@ fn analyze_certified(
                 if let Ok(target) = parse_root(&target_text) {
                     let solved = solve_exit_equation_sccs(
                         mapping,
-                        &round_equations,
+                        &solver_equations,
                         &active_exact,
                         &active_sets,
                     );
