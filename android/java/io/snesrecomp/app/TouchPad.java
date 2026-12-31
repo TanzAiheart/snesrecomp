@@ -71,6 +71,8 @@ public class TouchPad extends View {
     private float knobX, knobY;     // knob offset from the stick's centre
     private FourWay fourWaySource;
     private boolean fourWay;
+    private FourWay mapSource;
+    private boolean mapFree = true;
     private static final int POLL_MS = 100;
     private final Runnable poll = this::pollFourWay;
     protected final float density;
@@ -98,6 +100,9 @@ public class TouchPad extends View {
 
     /** What the map button does; null: there is none. */
     public void setOnMap(Menu m) { if (m != onMap) { onMap = m; invalidate(); } }
+    /** Asked ten times a second and when it is tapped: may the map button be there now? */
+    public void setMapSource(FourWay s) { mapSource = s; }
+    private boolean mapThere() { return onMap != null && mapFree; }
     /** The small map is on: the button shows it. */
     public void setMapLit(boolean lit) { if (lit != mapLit) { mapLit = lit; invalidate(); } }
     public float mapX() { return getWidth() - gearX; }
@@ -180,7 +185,7 @@ public class TouchPad extends View {
 
     /** A button is there, so the title's own thing must leave the finger to it. */
     protected final boolean onButton(float x, float y) {
-        if (Math.hypot(x - gearX, y - gearY) < gearR * 1.5f || onMap != null && Math.hypot(x - mapX(), y - mapY()) < gearR * 1.5f
+        if (Math.hypot(x - gearX, y - gearY) < gearR * 1.5f || mapThere() && Math.hypot(x - mapX(), y - mapY()) < gearR * 1.5f
                 || onReport != null && Math.hypot(x - reportX(), y - reportY()) < gearR * 1.4f) return true;
         return padVisible() && (hit(x, y) != 0 || Math.hypot(x - stickX, y - stickY) < stickR * 1.4f);
     }
@@ -200,9 +205,17 @@ public class TouchPad extends View {
         super.onDetachedFromWindow();
     }
 
+    private void pollMap() {
+        boolean now = mapSource == null || mapSource.now();
+        if (now == mapFree) return;
+        mapFree = now;
+        invalidate();
+    }
+
     private void pollFourWay() {
         removeCallbacks(poll);
         postDelayed(poll, POLL_MS);
+        pollMap();
         if (fourWaySource == null) return;
         boolean now = fourWaySource.now();
         if (now == fourWay) return;
@@ -378,7 +391,8 @@ public class TouchPad extends View {
                 if (onMenu != null) onMenu.open();
                 return true;
             }
-            if (onMap != null && Math.hypot(e.getX(i) - mapX(), e.getY(i) - mapY()) < gearR * 1.5f) {
+            if (onMap != null) pollMap();
+            if (mapThere() && Math.hypot(e.getX(i) - mapX(), e.getY(i) - mapY()) < gearR * 1.5f) {
                 release();
                 onMap.open();
                 return true;
@@ -429,7 +443,7 @@ public class TouchPad extends View {
     @Override
     protected void onDraw(Canvas c) {
         drawGear(c); // always there: it is the way back from hidden controls
-        if (onMap != null) drawMapIcon(c, mapX(), mapY(), gearR, a(255), mapLit, density);
+        if (mapThere()) drawMapIcon(c, mapX(), mapY(), gearR, a(255), mapLit, density);
         if (onReport != null) drawReport(c);
         if (!padVisible()) return;
 

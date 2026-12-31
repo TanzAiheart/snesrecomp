@@ -6344,6 +6344,13 @@ static SnesHostAudioDevice g_audio_clock = { .hold = true };
 static uint32_t g_audio_held_ms;   /* the game waited for the device, producer thread */
 /* 128 ms of natives queued for the device (DSP FIFO plus delivery bridge). */
 #define HOST_AUDIO_HIGH_WATER 4096u
+/* A device that was just opened or resumed can take a while to play its first
+ * block, Bluetooth above all. The game does not wait for it so long; what is
+ * too much by then is skipped, all but the newest, instead of played late. */
+#define HOST_AUDIO_WAKE_MS 1000u
+#define HOST_AUDIO_WAKE_KEEP 2048u
+static bool g_audio_waking;        /* both: APU lock */
+static uint32_t g_audio_woken_at;
 #if SNESRECOMP_SDL3
 /* SDL3 replaced the pull callback with an SDL_AudioStream the app pushes into,
  * so delivery needs a scratch buffer sized to whatever the stream asks for. */
@@ -6366,6 +6373,13 @@ void RtlApuLock(void) {
   ++g_apu_lock_depth;
 }
 
+static void AudioWakes(void) {
+  SDL_LockMutex(g_audio_mutex);
+  g_audio_waking = true;
+  g_audio_woken_at = (uint32_t)SDL_GetTicks();
+  SDL_UnlockMutex(g_audio_mutex);
+}
+
 void RtlApuUnlock(void) {
   --g_apu_lock_depth;
   SDL_UnlockMutex(g_audio_mutex);
@@ -6379,10 +6393,18 @@ static void HostWaitForAudioProducer(void) {
   for (;;) {
     RtlApuLock();
     uint32_t queued = RtlAudioQueuedNatives();
+    if (g_audio_waking && (uint32_t)((uint32_t)SDL_GetTicks() - g_audio_woken_at) >= HOST_AUDIO_WAKE_MS) {
+      g_audio_waking = false;
+      if (queued > HOST_AUDIO_HIGH_WATER) {
+        dsp_trimSamples(g_snes->apu->dsp, HOST_AUDIO_WAKE_KEEP);
+        RtlAudioResetDelivery();
+        queued = RtlAudioQueuedNatives();
+      }
+    }
     uint32_t read = g_snes->apu->dsp->sampleRead;
-    const bool hold = g_audio_clock.hold;
+    const bool hold = g_audio_clock.hold && !g_audio_waking;
     RtlApuUnlock();
-    if (!hold) return;   /* the ring drops what a too slow device cannot play */
+    if (!hold) return;   /* the ring drops what a too slow or waking device cannot play */
     if (queued <= HOST_AUDIO_HIGH_WATER) {
       g_audio_consumer_stalled = false;
       return;
@@ -6496,6 +6518,7 @@ static bool InitSdl(Uint32 flags) {
 }
 
 static void SetAudioPaused(bool paused) {
+  if (!paused) AudioWakes();
 #if SNESRECOMP_SDL3
   if (g_audio_stream) {
     if (paused) SDL_PauseAudioStreamDevice(g_audio_stream);
@@ -9612,6 +9635,7 @@ error_reading:;
   double run_start = MonotonicSeconds();
   const double run_cpu_start = ProcessCpuSeconds();
   uint8 audiopaused = true;
+  bool resumed = false;   /* paused since the last frame, SnesDesktopHostFrameStats */
   SnesHostClock video_clock;
   g_observation_clock=&video_clock;
   double presentation_hz = WantedPresentationHz(DisplayRefresh());
@@ -9920,6 +9944,7 @@ error_reading:;
     MarksTick(frameCtr);
     SnesReviewPublish(frameCtr, g_paused);
     const bool pause_audio = g_paused || lua_bridge_paused();
+    if (pause_audio) resumed = true;
     if (pause_audio != audiopaused) {
       audiopaused = pause_audio;
       SetAudioPaused(audiopaused);
@@ -10432,7 +10457,9 @@ error_reading:;
         .run_seconds = now - run_start,
         .guest_seconds = now - guest_start,
         .audio_output_rate = g_audio_output_rate,
+        .resumed = resumed,
       };
+      resumed = false;
       HostAfterRunFrame(game, &st);
       ProfileEnd(kProfileGameHook, profile_start);
     }
@@ -11353,6 +11380,7 @@ static bool ReopenAudioDevice(const char *output) {
   snes_host_audio_device_reset(&g_audio_clock, spec.freq);   /* another device, another speed */
   RtlApuUnlock();
   ResetAudioTimeline();
+  AudioWakes();
   if (!paused) SDL_ResumeAudioStreamDevice(g_audio_stream);
   host_report_breadcrumb("audio device reopened for %s", output);
 #endif

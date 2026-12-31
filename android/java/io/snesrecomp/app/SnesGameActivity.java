@@ -50,6 +50,8 @@ public class SnesGameActivity extends SDLActivity implements InputManager.InputD
     protected void abovePad() { }
     /** Does the game itself go four ways right now, not eight? Asked ten times a second. */
     protected boolean fourWay() { return false; }
+    /** May the map button be there right now? Asked ten times a second. */
+    protected boolean mapAllowed() { return true; }
     /** A page of the port's own is open and keeps the game paused. */
     protected boolean pageOpen() { return false; }
     /** Back, while pageOpen(). */
@@ -87,6 +89,7 @@ public class SnesGameActivity extends SDLActivity implements InputManager.InputD
         inputManager.registerInputDeviceListener(this, null);
         pad.setOnMenu(this::openMenu);
         pad.setFourWaySource(this::fourWay);
+        pad.setMapSource(this::mapAllowed);
         abovePad();
         controlsChanged();
         menu = new GameMenu(this, this);

@@ -73,6 +73,8 @@ typedef struct SnesDesktopHostFrameStats {
   double run_seconds;        /* since the main loop started */
   double guest_seconds;      /* wall time RtlRunFrame took for this frame */
   int audio_output_rate;     /* device rate, 0 when audio is disabled */
+  int resumed;               /* the first frame after a pause: the time since the last
+                                one is the player's, not the game's */
 } SnesDesktopHostFrameStats;
 
 /* Optional normal-report audio observations. Pass the exact visible Diagnostics

@@ -68,6 +68,7 @@ Call `stopGame()` before changing a file the game has open.
 | `belowPad()`, `abovePad()` | views of the game's own, such as a map |
 | `pageOpen()`, `closePage()` | a page that keeps the game paused |
 | `newPad()` | a `TouchPad` of its own, for something else to touch |
+| `mapAllowed()` | false while the map button should not be there: someone speaks, a scene plays |
 | `controlsChanged()` | call `super` first, then `pad.setOnMap()` or `pad.setOnReport()` for those buttons |
 
 Changed art, its names and its settings belong in a pack the player adds, not in the

@@ -55,6 +55,14 @@ static uint32_t ticks, delays;
 static bool consume, callback_only;
 static unsigned locked;
 #define HOST_AUDIO_HIGH_WATER 4096u
+#define HOST_AUDIO_WAKE_MS 1000u
+#define HOST_AUDIO_WAKE_KEEP 2048u
+static bool g_audio_waking;
+static uint32_t g_audio_woken_at, resets;
+static void dsp_trimSamples(Dsp *d, uint32_t keep) {
+  if (d->sampleWrite - d->sampleRead > keep) d->sampleRead = d->sampleWrite - keep;
+}
+static void RtlAudioResetDelivery(void) { ++resets; }
 static void SDL_LockMutex(void *mutex) { (void)mutex; ++locked; }
 static void SDL_UnlockMutex(void *mutex) { (void)mutex; assert(locked); --locked; }
 static uint32_t dsp_available(Dsp *d) { return d->sampleWrite - d->sampleRead; }
@@ -119,6 +127,41 @@ int main(void) {
   g_rtl_speculative_frame = false;
   RtlAudioSetProducerWait(0);
   RtlApuLock(); RtlApuUnlock(); assert(delays == 340 && !locked);
+  return 0;
+}
+'''
+    run_c(tmp_path, source)
+
+
+def test_waking_device_never_holds_the_game(tmp_path):
+    host = (ROOT / "runner/src/desktop/host_main.c").read_text(encoding="utf-8")
+    rtl = (ROOT / "runner/src/common_rtl.c").read_text(encoding="utf-8")
+    source = STUBS
+    source += function(rtl, "RtlAudioSetProducerWait")
+    source += function(rtl, "RtlAudioWaitForConsumer")
+    source += function(host, "RtlApuLock") + function(host, "AudioWakes") + function(host, "RtlApuUnlock")
+    source += function(host, "HostWaitForAudioProducer")
+    source += r'''
+int main(void) {
+  RtlAudioSetProducerWait(HostWaitForAudioProducer);
+  g_audio_producer_active = true;
+  ticks = UINT32_MAX - 500; /* The second must survive SDL tick wrap. */
+  AudioWakes();
+  for (unsigned frame = 0; frame < 59; ++frame) { /* Nothing is played yet. */
+    ticks += 16; dsp.sampleWrite += 534;
+    if (dsp_available(&dsp) > 8192) dsp.sampleRead = dsp.sampleWrite - 8192;
+    RtlApuLock(); RtlApuUnlock();
+  }
+  assert(!delays && !resets && !locked);
+  ticks += 100; /* The second is over: skip what piled up, do not wait for it. */
+  RtlApuLock(); RtlApuUnlock();
+  assert(!delays && resets == 1 && dsp_available(&dsp) == 2048 && !locked);
+  dsp.sampleWrite += 4000; consume = true; /* From here on as ever. */
+  RtlApuLock(); RtlApuUnlock();
+  assert(delays == 61 && resets == 1 && !locked);
+  AudioWakes(); ticks += 1000; /* A device that kept up loses nothing. */
+  RtlApuLock(); RtlApuUnlock();
+  assert(delays == 61 && resets == 1 && dsp_available(&dsp) == 4096 && !locked);
   return 0;
 }
 '''
