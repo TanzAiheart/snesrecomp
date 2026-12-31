@@ -79,7 +79,7 @@ public class TouchPad extends View {
     private boolean gamepad;
     private Boolean userChoice;
     private float sizeScale = 1f, opacity = 0.6f;
-    private boolean haptics = true;
+    private int tick = 1;           // 0 = no vibration, to 3
 
     // Layout, recomputed on size change.
     private float stickX, stickY, stickR, faceX, faceY, faceR, btnR, gearX, gearY, gearR;
@@ -160,7 +160,7 @@ public class TouchPad extends View {
             reportEnd();
             if (dragged) onReportMoved.to(reportAtX, reportAtY);
             else {
-                if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                click();
                 onReport.open();
             }
         }
@@ -226,10 +226,13 @@ public class TouchPad extends View {
     }
 
     /** size 0.6..1.4, opacity 0.15..1. */
-    public void setStyle(float size, float alpha, boolean haptic) {
+    public void setStyle(float size, float alpha, boolean haptic) { setStyle(size, alpha, haptic ? 1 : 0); }
+
+    /** haptic: 0 (off) to 3. */
+    public void setStyle(float size, float alpha, int haptic) {
         sizeScale = Math.max(0.6f, Math.min(1.4f, size));
         opacity = Math.max(0.15f, Math.min(1f, alpha));
-        haptics = haptic;
+        tick = haptic;
         if (getWidth() > 0) onSizeChanged(getWidth(), getHeight(), 0, 0);
         invalidate();
     }
@@ -249,6 +252,9 @@ public class TouchPad extends View {
         if (!padVisible()) release();
         invalidate();
     }
+
+    /** The right end of L, for what else is at the top left; 0 while hidden. */
+    final double shoulderEnd() { return padVisible() ? lRect.right : 0; }
 
     private boolean padVisible() { return userChoice != null ? userChoice : !gamepad; }
 
@@ -425,6 +431,11 @@ public class TouchPad extends View {
         return true;
     }
 
+    /** A tick for a button; without the permission, the system's own. */
+    private void click() {
+        if (tick > 0 && !Haptics.touch(tick)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+
     private void centreStick() { stickId = -1; knobX = knobY = 0; }
 
     private void release() { centreStick(); update(0); }
@@ -432,7 +443,7 @@ public class TouchPad extends View {
     private void update(int m) {
         if (m == mask) return;
         // Buttons click; the joystick does not, or rolling it would buzz.
-        if (haptics && (m & ~mask & (fourWay ? ~0 : ~DIRS)) != 0) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        if ((m & ~mask & (fourWay ? ~0 : ~DIRS)) != 0) click();
         mask = m;
         sink.buttons(m);
         invalidate();

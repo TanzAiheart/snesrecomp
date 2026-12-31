@@ -8,6 +8,7 @@
 #include "snes.h"
 #include "cart.h"
 #include "exhirom.h"
+#include "spc7110_header.h"
 #include "ppu.h"
 #include "dsp.h"
 #if SNESRECOMP_ENABLE_MODS
@@ -94,6 +95,13 @@ bool snes_loadRom(Snes* snes, const uint8_t* data, int length) {
     readHeader(data, length, ex, &headers[used]);
     headers[used].cartType = CART_EXHIROM;
   }
+  /* The SPC7110 board keeps its header at $C0:FFC0 with its own map mode,
+   * which the generic score does not know. */
+  const bool has_spc7110 = !exhirom && spc7110_header(data + copier, length - copier);
+  if (has_spc7110) {
+    used = copier ? 3 : 2;
+    headers[used].cartType = CART_SPC7110;
+  }
   if(used & 1) {
     // odd-numbered ones are for headered roms
     data += 0x200; // move pointer past header
@@ -109,7 +117,7 @@ bool snes_loadRom(Snes* snes, const uint8_t* data, int length) {
   /* Coprocessor id $F means "see the $FFBF sub-type byte"; $10 there is the
    * Cx4. $FFBF is only present in extended headers; without one, map mode $20
    * with cartridge type $F3 is the Cx4 board (no other $F board uses that
-   * pair). The other $F sub-types (SPC7110, ST010/011/018) are still
+   * pair). The other $F sub-types (ST010/011/018) are still
    * unsupported. */
   const bool has_cx4 =
       headers[used].coprocessor == 0xf &&
@@ -131,12 +139,12 @@ bool snes_loadRom(Snes* snes, const uint8_t* data, int length) {
                                    ? CART_DSP1_HIROM
                                    : CART_DSP1;
   }
-  if(headers[used].cartType > CART_SA1 && !exhirom) {
+  if(headers[used].cartType > CART_SA1 && !exhirom && !has_spc7110) {
     printf("Failed to load rom: unsupported type (%d)\n", headers[used].cartType);
     return false;
   }
-if (headers[used].coprocessor == 0xf && !has_cx4) {
-     /* SPC7110 / ST010 / ST011 / ST018 are not modelled. Load as plain LoROM
+if (headers[used].coprocessor == 0xf && !has_cx4 && !has_spc7110) {
+     /* ST010 / ST011 / ST018 are not modelled. Load as plain LoROM
       * so the failure surfaces through the off-rails ring (which names the
       * unbacked window) rather than as a bare refusal — but say so plainly, a
       * silent mismap is the worst outcome. */
@@ -160,6 +168,18 @@ if (headers[used].coprocessor == 0xf && !has_cx4) {
           headers[used].coprocessor, headers[used].chips,
           headers[used].maker, headers[used].cartType);
   const int imageLength = length;
+  if (has_spc7110) {
+    /* Two chips, each with its own mirroring: padding the joined image to a
+     * power of two would change the data ROM's size. */
+    uint8_t *image = malloc((size_t)length);
+    if (!image) return false;
+    memcpy(image, data, (size_t)length);
+    cart_load(snes->cart, CART_SPC7110, image, length,
+              (int)headers[used].ramSize);
+    free(image);
+    snes->cart->romImageSize = imageLength;
+    return true;
+  }
   // expand to a power of 2
   int newLength = 0x8000;
   while(true) {

@@ -6,7 +6,7 @@ from v2.cfg_loader import BankCfg
 
 
 def expand_hirom_cfgs(parsed):
-    if get_rom_mapping() not in ('hirom', 'exhirom'):
+    if get_rom_mapping() not in ('hirom', 'exhirom', 'spc7110'):
         return parsed
     originals = {bank: (path, cfg) for bank, path, cfg in parsed}
     result = {bank: (path, deepcopy(cfg)) for bank, path, cfg in parsed}

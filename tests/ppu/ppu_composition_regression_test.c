@@ -86,7 +86,7 @@ static int test_mode2_world_provider(Ppu *ppu) {
   ppu->extraLeftCur=ppu->extraRightCur=24;
   memset(&ppu->bgBuffers[0],0,sizeof(ppu->bgBuffers[0]));
   test_shadow_calls=0; test_shadow_active=true;
-  PpuDrawBackground_4bpp_opt(ppu,1,false,0,0xc000,0x8000);
+  PpuDrawBackground_4bpp_opt(ppu,&ppu->bgBuffers[0],1,false,0,0xc000,0x8000);
   test_shadow_active=false;
   if (!test_shadow_calls || test_shadow_hscroll!=0x2023 || test_shadow_y!=0x29 ||
       ppu->bgBuffers[0].data[kPpuLineBorder+100]!=0x8001 ||

@@ -351,6 +351,9 @@ void interp_bridge_set_master_deadline(uint64_t master_clock);
  * interp_bridge_set_master_deadline call clears it (0: the master deadline is
  * itself an event), so a host that does not set it keeps the old answer. */
 void interp_bridge_set_event_deadline(uint64_t master_clock);
+/* Nonzero while a run is bounded by that deadline: every instruction advances
+ * the master clock, so the run ends however long the host takes over it. */
+int interp_bridge_master_deadline_armed(void);
 void interp_bridge_reset_dynamic_cache(void);
 
 /* Optional H/V IRQ deadline for region-paced compiled code. The interpreter

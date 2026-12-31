@@ -41,6 +41,7 @@
 #include "snes/superfx.h"
 #include "snes/dsp1.h"
 #include "snes/sa1.h"
+#include "snes/spc7110.h"
 #include "snes/msu1.h"
 #include "mod_audio.h"
 #include "snes/ws_shadow.h"
@@ -2387,14 +2388,18 @@ static int _writereg_dma_count = 0;
  * A DRAM refresh point from the instruction's start up to the access stalls
  * the CPU before the access, so the SA-1 sees it 40 clocks later; the CPU's
  * clock pays for that stall only when the instruction ends. */
-static uint64_t sa1_cpu_access_clock(uint16 reg, bool write) {
+static uint64_t cart_cpu_access_clock(uint16 reg, bool write) {
   extern uint32_t interp_bridge_access_lead(uint16_t adr, uint32_t fallback);
-  if (sa1_timing_is_hybrid()) return g_cpu.master_cycles;
   uint32_t lead = interp_bridge_access_lead(reg, 0xffffffffu);
   if (lead == 0xffffffffu) return g_cpu.master_cycles;
   if (write) lead += 4u;
   const uint64_t start = g_cpu.master_cycles;
   return start + lead + snes_refresh_stall(g_snes, start, lead);
+}
+
+static uint64_t sa1_cpu_access_clock(uint16 reg, bool write) {
+  return sa1_timing_is_hybrid() ? g_cpu.master_cycles
+                                : cart_cpu_access_clock(reg, write);
 }
 
 void WriteReg(uint16 reg, uint8 value) {
@@ -2481,6 +2486,11 @@ void WriteReg(uint16 reg, uint8 value) {
      * it raw compressed data). */
     cart_sync_coprocessors(g_snes->cart, g_cpu.master_cycles);
     cart_write(g_snes->cart, 0, reg, value);
+  } else if (g_snes && cart_is_spc7110_register(g_snes->cart, reg)) {
+    /* The access's own clock, the same in either tier: with the instruction's
+     * clock, a wait on a status bit could loop once more when interpreted. */
+    spc7110_sync(g_snes->cart->spc7110, cart_cpu_access_clock(reg, true));
+    spc7110_write(g_snes->cart->spc7110, reg, value);
   }
   debug_server_on_reg_write(reg, value);
 }
@@ -2545,6 +2555,9 @@ uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
      * semantics apply under the interpreter instead of returning open bus. */
     cart_sync_coprocessors(g_snes->cart, g_cpu.master_cycles);
     return cart_read(g_snes->cart, 0, reg);
+  } else if (g_snes && cart_is_spc7110_register(g_snes->cart, reg)) {
+    spc7110_sync(g_snes->cart->spc7110, cart_cpu_access_clock(reg, false));
+    return spc7110_read(g_snes->cart->spc7110, reg, open_bus);
   }
   return open_bus;
 }
@@ -3347,6 +3360,43 @@ static void rtl_audio_drain_natives(Dsp *dsp) {
   recomp_audio_push(s_audio_bridge, first, (int)got);
 }
 
+uint32_t RtlAudioWriteMark(void) {
+  if (!g_snes || !g_snes->apu) return 0;
+  RtlApuLock();
+  uint32_t w = g_snes->apu->dsp->sampleWrite;
+  RtlApuUnlock();
+  return w;
+}
+
+/* True when every native made since `mark` and not yet delivered is quieter
+ * than `threshold`. That silence is then taken back out of the FIFO, except
+ * what delivery still needs to stay at its cushion (starving would restart
+ * the startup gate in front of the next sound). */
+bool RtlAudioDropSilentSince(uint32_t mark, int threshold) {
+  if (!g_snes || !g_snes->apu) return false;
+  RtlApuLock();
+  Dsp *dsp = g_snes->apu->dsp;
+  uint32_t start = mark;
+  if ((int32_t)(dsp->sampleRead - start) > 0) start = dsp->sampleRead;
+  bool silent = (int32_t)(dsp->sampleWrite - start) >= 0;
+  for (uint32_t i = start; silent && i != dsp->sampleWrite; i++) {
+    uint32_t w = i & (DSP_SAMPLE_RING - 1);
+    int l = dsp->sampleBuffer[w * 2], r = dsp->sampleBuffer[w * 2 + 1];
+    if (l >= threshold || l <= -threshold || r >= threshold || r <= -threshold)
+      silent = false;
+  }
+  if (silent) {
+    double room_ms = RTL_AUDIO_TARGET_MS -
+        (s_audio_bridge ? recomp_audio_fill_ms(s_audio_bridge) : 0);
+    uint32_t keep = dsp->sampleRead +
+        (room_ms > 0 ? (uint32_t)(room_ms * RTL_AUDIO_NATIVE_RATE / 1000.0) : 0);
+    if ((int32_t)(keep - start) > 0) start = keep;
+    if ((int32_t)(dsp->sampleWrite - start) > 0) dsp->sampleWrite = start;
+  }
+  RtlApuUnlock();
+  return silent;
+}
+
 static void rtl_audio_deliver(Dsp *dsp, int16 *out, int frames) {
   if (!rtl_audio_bridge_ready()) {
     memset(out, 0, (size_t)frames * 2 * sizeof(int16));
@@ -3633,7 +3683,93 @@ void RtlMigrateLegacySram(const char *legacy_title) {
           legacy, cur_path);
 }
 
+/* A cartridge clock is battery backed like SRAM but is not part of it: it
+ * lives beside the .srm as <save root>/save.rtc. */
+static bool rtl_clock_path(char *buf, size_t buflen) {
+  return save_path_built(snprintf(buf, buflen, "%s/save.rtc", s_save_root),
+                         buf, buflen, "Cartridge clock");
+}
+
+static Rtc4513 *rtl_cart_clock(void) {
+  return g_snes && g_snes->cart ? spc7110_rtc(g_snes->cart->spc7110) : NULL;
+}
+
+static Rtc4513Follow s_clock_follow;
+static bool s_clock_follows;
+static uint64_t s_clock_skip;   /* waits for the program to finish a read */
+
+void RtlCartClockUpdate(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  if (!rtc) return;
+  s_clock_follows = true;
+  const int64_t now = rtc4513_host_time();
+  rtc4513_follow(rtc, &s_clock_follow, now);
+  if (s_clock_skip && s_clock_follow.valid && rtc4513_skip(rtc, s_clock_skip)) {
+    s_clock_follow.distance += (int64_t)s_clock_skip;
+    s_clock_skip = 0;
+  }
+}
+
+int64_t RtlCartClockNow(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  return rtc ? rtc4513_calendar(rtc) : -1;
+}
+
+bool RtlCartClockSkip(uint64_t seconds) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  if (!rtc || !seconds || seconds > 3660ull * 86400u) return false;
+  if (rtc->stop || rtc->hold || rtc->pause || !rtc->calendar) return false;
+  s_clock_skip += seconds;
+  RtlCartClockUpdate();
+  return true;
+}
+
+bool RtlCartClockSetToHost(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  if (!rtc || !rtc4513_idle(rtc)) return false;
+  s_clock_skip = 0;
+  rtc4513_set_time(rtc, rtc4513_host_time());
+  s_clock_follow.valid = false;
+  RtlCartClockUpdate();
+  return true;
+}
+
+static void rtl_read_clock(void) {
+  Rtc4513 *rtc = rtl_cart_clock();
+  s_clock_follow.valid = false;
+  char path[RTL_SAVE_PATH_MAX];
+  if (!rtc || !rtl_clock_path(path, sizeof(path))) return;
+  FILE *f = fopen(path, "rb");
+  if (!f) return; /* first run: the board already shows host time */
+  uint8 blob[RTC4513_BLOB_SIZE];
+  if (fread(blob, 1, sizeof(blob), f) == sizeof(blob))
+    rtc4513_restore(rtc, blob, rtc4513_host_time());
+  else
+    fprintf(stderr, "Error reading %s\n", path);
+  fclose(f);
+}
+
+size_t RtlCartClockImage(char *path, size_t path_size, uint8 out[RTL_CART_CLOCK_SIZE]) {
+  typedef char fits[RTC4513_BLOB_SIZE == RTL_CART_CLOCK_SIZE ? 1 : -1];
+  (void)sizeof(fits);
+  Rtc4513 *rtc = rtl_cart_clock();
+  if (!rtc || !rtl_clock_path(path, path_size)) return 0;
+  spc7110_sync(g_snes->cart->spc7110, g_cpu.master_cycles);
+  if (s_clock_follows) RtlCartClockUpdate();   /* the file is stamped with now */
+  rtc4513_store(rtc, out, rtc4513_host_time());
+  return RTC4513_BLOB_SIZE;
+}
+
+static int rtl_write_clock(void) {
+  if (!rtl_cart_clock()) return 1;
+  char path[RTL_SAVE_PATH_MAX];
+  uint8 blob[RTC4513_BLOB_SIZE];
+  const size_t size = RtlCartClockImage(path, sizeof(path), blob);
+  return size && RtlWriteSramImage(path, blob, size);
+}
+
 void RtlReadSram(void) {
+  rtl_read_clock();
   if (!g_sram || g_sram_size <= 0)
     return;
   char path[RTL_SAVE_PATH_MAX];
@@ -3703,8 +3839,13 @@ int RtlWriteSramImage(const char *path, const uint8 *bytes, size_t size) {
 }
 
 int RtlTryWriteSram(void) {
+  int clock_ok = 1;
+  if (rtl_cart_clock()) {
+    RtlEnsureSaveDir();
+    clock_ok = rtl_write_clock();
+  }
   if (!g_sram || g_sram_size <= 0)
-    return 1;
+    return clock_ok;
   char path[RTL_SAVE_PATH_MAX];
   if (s_sram_file_hook) s_sram_file_hook();
   RtlEnsureSaveDir();
@@ -3713,7 +3854,7 @@ int RtlTryWriteSram(void) {
     fprintf(stderr, "[saves] Battery save write FAILED\n");
     return 0;
   }
-  return RtlWriteSramImage(path, g_sram, (size_t)g_sram_size);
+  return RtlWriteSramImage(path, g_sram, (size_t)g_sram_size) && clock_ok;
 }
 
 int RtlWriteSram(void) { return RtlTryWriteSram(); }

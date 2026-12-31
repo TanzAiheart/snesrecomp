@@ -564,6 +564,7 @@ bool (*g_snes_dma_edge_hook)(uint16_t adr, SnesDmaEdge *edge);
 static SnesDmaEdge g_dma_edge;
 static int g_dma_edge_ok = -1;
 void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {
+    if (addr == 0x420D && (bank & 0x7F) < 0x40) g_memsel = v & 1;
     (void)cpu; probe_access(addr); RAM[(((uint32)bank << 16) | addr) & 0xFFFFFF] = v;
     if (bank == 0 && addr == 0x0420) g_write_site_pc24 = g_interp_wlog_pc24;
     if ((bank & 0x7F) < 0x40 && addr == 0x420B && g_snes_dma_edge_hook)
@@ -660,9 +661,11 @@ static RecompReturn s8r_variant(CpuState *cpu) {
         return interp_bridge_lle_yield_unwind(cpu, S8R_PC + 1);
     abort();   /* the IRQ is due: the poll after the instruction takes it */
 }
-/* S_IO cases: LDA $2140 (m=1), STA $2100 (m=1), STA $2116 (m=0, a claimed word). */
+/* S_IO cases: LDA $2140 (m=1), STA $2100 (m=1), STA $2116 (m=0, a claimed word),
+ * STA $420B (m=1), whose DMA is placed by the instruction after it. */
 static const struct { uint8_t op; uint16_t adr; int write, word; } k_io_cases[] = {
     {0xAD, 0x2140, 0, 0}, {0x8D, 0x2100, 1, 0}, {0x8D, 0x2116, 1, 1},
+    {0x8D, 0x420B, 1, 0},
 };
 /* What region-paced emission does for one such instruction: open the window,
  * precharge fetch (+ internal clocks, none for these), access the bus through
@@ -674,6 +677,7 @@ static void fake_compiled_io(CpuState *cpu) {
     const int driving = g_interp_apu_driving;
     g_io_opened = interp_bridge_aot_io_begin(cpu, fetch, 3);
     if (!g_io_opened) return;
+    cpu_aot_insn_begin(cpu, FAKE_IO);
     g_io_driving_in = g_interp_apu_driving;
     cpu_add_aot_master_cycles(cpu, fetch);
     const uint64_t writes = g_interp_bridge_write_epoch;
@@ -1946,7 +1950,7 @@ static void compiled_io_cases(void) {
           "no bridge owns the code: the window stays shut");
     for (int c = 0; c < (int)(sizeof k_io_cases / sizeof k_io_cases[0]); c++) {
         const int m16 = k_io_cases[c].word;
-        uint32_t lead[2][2]; int driving[2][2], n[2]; uint64_t charge[2], writes[2], reads[2][3];
+        uint32_t lead[2][2]; int driving[2][2], n[2]; SnesDmaEdge edge[2]; int edge_ok[2]; uint64_t charge[2], writes[2], reads[2][3];
         for (int tier = 0; tier < 2; tier++) {
             memset(RAM, 0, MEMSZ); init_cpu();
             g_c.emulation = 0; g_c.m_flag = m16 ? 0 : 1; cpu_mirrors_to_p(&g_c);
@@ -1983,7 +1987,9 @@ static void compiled_io_cases(void) {
             } else {
                 g_io_case = c; g_aot_called = 0; g_io_opened = 0;
                 load(0x8000, call, sizeof call);
+                load(FAKE_IO, insn, sizeof insn);
                 cpu_push_jsr_return_frame(&g_c);
+                g_dma_edge_ok = -1;
                 CHECK(interp_bridge_run(&g_c, 0x008000) == 1, "io %d: bounced run returns", c);
                 CHECK(g_aot_called == 1 && g_io_opened, "io %d: compiled body ran in the window", c);
                 CHECK(g_io_driving_in == 1 && g_io_driving_restored,
@@ -1994,6 +2000,7 @@ static void compiled_io_cases(void) {
                 g_io_case = -1;
             }
             n[tier] = g_probe_n;
+            edge[tier] = g_dma_edge; edge_ok[tier] = g_dma_edge_ok;
             for (int b = 0; b < 2; b++) { lead[tier][b] = g_probe_lead[b]; driving[tier][b] = g_probe_driving[b]; }
             g_probe_adr = 0;
         }
@@ -2001,6 +2008,12 @@ static void compiled_io_cases(void) {
                (unsigned)k_io_cases[c].adr, (unsigned long long)charge[0],
                (unsigned long long)charge[1], (unsigned)lead[0][0], (unsigned)lead[1][0],
                (unsigned long long)writes[0], (unsigned long long)writes[1]);
+        if (k_io_cases[c].adr == 0x420B)
+            CHECK(edge_ok[0] == 1 && edge_ok[1] == 1 && edge[0].write_end == edge[1].write_end &&
+                  edge[0].next == edge[1].next && edge[0].preempted == edge[1].preempted,
+                  "io %d: DMA edge interpreted %d %u/%u/%u compiled %d %u/%u/%u", c,
+                  edge_ok[0], edge[0].write_end, edge[0].next, edge[0].preempted,
+                  edge_ok[1], edge[1].write_end, edge[1].next, edge[1].preempted);
         CHECK(charge[0] == charge[1], "io %d: clocks interpreted %llu compiled %llu", c,
               (unsigned long long)charge[0], (unsigned long long)charge[1]);
         CHECK(n[0] == 1 + m16 && n[1] == n[0], "io %d: bytes seen %d/%d", c, n[0], n[1]);
@@ -4237,6 +4250,7 @@ int main(int argc, char **argv) {
           uint16_t X, Y, D, S; uint8_t z; uint8_t code[8]; int len;
           uint32_t data_at; uint8_t data[3]; int dlen;
           uint16_t S1; uint8_t e1, m1, x1;  /* what the instruction leaves */
+          uint8_t toggles_memsel;           /* it stores the other speed to $420D */
       } progs[] = {
         { "STZ abs,X", 0x008000, 0, 0, 1, 1, 1, 0, 0, 0x01FD, 0, {0x9E,0x48,0x7F, 0xCA, 0x60}, 5, 0, {0}, 0, 0x01FD, 0, 1, 1 },
         { "LDA (dp),Y crossing", 0x008000, 0, 0, 1, 1, 0, 1, 0, 0x01FD, 0, {0xB1,0x10, 0xEA, 0x60}, 4, 0x10, {0xFF,0x80}, 2, 0x01FD, 0, 1, 1 },
@@ -4262,6 +4276,9 @@ int main(int argc, char **argv) {
         { "TSB dp", 0x008000, 0, 0, 1, 1, 0, 0, 0, 0x01FD, 0, {0x04,0xAC, 0x60}, 3, 0, {0}, 0, 0x01FD, 0, 1, 1 },
         { "JSL fast ROM", 0xC08000, 1, 0, 1, 1, 0, 0, 0, 0x01FD, 0, {0x22,0x05,0x80,0xC0, 0x60, 0x6B}, 6, 0, {0}, 0, 0x01FA, 0, 1, 1 },
         { "STA long,X 16-bit to $71", 0x03B8AB, 0, 0, 0, 1, 6, 0, 0, 0x01FD, 0, {0x9F,0x2C,0x1A,0x71, 0xE8, 0x60}, 6, 0, {0}, 0, 0x01FD, 0, 0, 1 },
+        /* the store that changes the ROM speed itself runs at the old one; only what follows is at the new */
+        { "STZ $420D, fast to slow", 0xC08000, 1, 0, 1, 1, 0, 0, 0, 0x01FD, 0, {0x9C,0x0D,0x42, 0xE8, 0x6B}, 5, 0, {0}, 0, 0x01FD, 0, 1, 1, 1 },
+        { "STX $420D, slow to fast", 0xC08000, 0, 0, 1, 1, 1, 0, 0, 0x01FD, 0, {0x8E,0x0D,0x42, 0xE8, 0x6B}, 5, 0, {0}, 0, 0x01FD, 0, 1, 1, 1 },
       };
       static const uint64_t refresh_at[] = {UINT64_MAX, 10};
       printf("S33 HDMA edge inside a compiled instruction agrees with the interpreter\n");
@@ -4308,6 +4325,7 @@ int main(int argc, char **argv) {
                   } else {
                       g_c.PB = (uint8)(progs[p].pc >> 16);
                       cpu_aot_insn_begin(&g_c, progs[p].pc & 0xFFFF);
+                      if (progs[p].toggles_memsel) g_memsel = !progs[p].memsel;
                       g_c.S = progs[p].S1; g_c.emulation = progs[p].e1;
                       g_c.m_flag = progs[p].m1; g_c.x_flag = progs[p].x1; cpu_mirrors_to_p(&g_c);
                       g_c.master_cycles = end;           /* the instruction's charge */

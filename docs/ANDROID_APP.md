@@ -64,12 +64,22 @@ Call `stopGame()` before changing a file the game has open.
 | Method | For |
 |---|---|
 | the `has…()` methods of `GameMenu.Host` | rows of the menu, such as 16:9 ([APP_MENU.md](APP_MENU.md)) |
+| `rumbleEvents()` | rumble from the game's sound effects ([RUMBLE.md](RUMBLE.md)) |
+| `gameOptions()`, `gameOption()` | the title's own choices, on the Game tab |
+| `hasCornerMap()` | the map in the corner, below |
 | `fourWay()` | true where the game itself only goes four ways: the joystick becomes a circle cut in four |
 | `belowPad()`, `abovePad()` | views of the game's own, such as a map |
 | `pageOpen()`, `closePage()` | a page that keeps the game paused |
 | `newPad()` | a `TouchPad` of its own, for something else to touch |
 | `mapAllowed()` | false while the map button should not be there: someone speaks, a scene plays |
 | `controlsChanged()` | call `super` first, then `pad.setOnMap()` or `pad.setOnReport()` for those buttons |
+
+**The corner map.** The title gives a picture of the area, one pixel per tile, the player's place and up to 128
+markers (entrances, chests, hidden things) with `SnesAreaMapSetSource` (`runner/src/desktop/area_map.h`), and
+returns true from `hasCornerMap()`. The framework draws it in the corner of the picture and opens the full map
+on a tap. Read the map from the game's own data in RAM, average each tile's colours, and clear
+`kSnesAreaMap_Visible` in battles, menus and fades. A port that draws its own map uses `hasAreaMap()` instead.
+A port that overrides `pageOpen()` or `closePage()` calls `super` for this one.
 
 Changed art, its names and its settings belong in a pack the player adds, not in the
 APK: without the pack, nothing of it shows ([GPU_HD_MODE7.md](GPU_HD_MODE7.md),

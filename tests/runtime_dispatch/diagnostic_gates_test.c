@@ -126,7 +126,13 @@ void tier2_capture_set_build_digest(const char *digest) { (void)digest; abort();
  * the coprocessors, none linked here): the PE linker keeps them too. */
 uint8 g_cpu_dma_pending;
 uint64_t g_snes_dma_charged, g_cpu_aot_fetch_dma;
-uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) { (void)cpu; (void)bank; (void)addr; return 0; }
+int g_interp_apu_driving;
+static int s_fetch_driving = -1;
+uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {
+  (void)cpu; (void)bank; (void)addr;
+  s_fetch_driving = g_interp_apu_driving;
+  return 0;
+}
 void snes_grant_dma(Snes *snes) { (void)snes; abort(); }
 struct InterpIdleFfStats;
 void interp_bridge_idle_ff_stats(struct InterpIdleFfStats *out) { (void)out; abort(); }
@@ -288,6 +294,15 @@ static int json_matches_stack_balance_mode(void) {
 }
 
 int main(void) {
+  /* A DMA that a compiled fetch runs is timed by its own slots: the synthetic
+   * $4212 beam step and per-touch APU catch-up stay off, and only for it. */
+  g_interp_apu_driving = 0;
+  cpu_aot_fetch_dma(&g_cpu, 0x8000);
+  if (s_fetch_driving != 1 || g_interp_apu_driving != 0) {
+    fprintf(stderr, "compiled DMA fetch: driving %d inside, %d after\n",
+            s_fetch_driving, g_interp_apu_driving);
+    return 1;
+  }
   int failures = 0;
 
   memset(&g_cpu, 0, sizeof(g_cpu));

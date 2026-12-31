@@ -335,6 +335,9 @@ where a wall ends early or gets a hole about 12 tiles out and one left side with
 an extra dark band; at every width, two left sides where a wall or fence bends.
 So choose the method per side, and per width where it matters.
 
+`tools/picture_sides` solves offline, and can also finish an object that the edge cuts in half
+(flipped tiles) and leave out a figure painted into the picture.
+
 ### P2f. Check the margin source against what is on screen, every frame
 
 Inside the native 256 pixels VRAM holds the right answer, so a resolver can be
@@ -434,6 +437,33 @@ changes or a filled cell comes on or goes off screen. Use large cells on a large
   own picture needs. Far rows of a wider one reach past it and show the other side of
   the tilemap. `PpuSetWidescreenMode7Source` asks the title for those tiles; it is
   only asked about dots in the side margins.
+
+### P2i. A picture one screen wide is enlarged evenly, at twice the density
+
+Battle scenery is often exactly 256 pixels wide: there is no more of it to show.
+Mirroring shows seams and stretching sideways makes flat pixels. Tengai Makyou Zero
+draws it 1.5 times its size both ways, which fills 384 columns and reaches the box
+below it, and leaves monsters, party and menus at theirs.
+
+- 1.5 is only even at twice the density: the picture is 768x448, a scenery pixel is
+  3x3 dots and every other 2x2. Hand it over through `present_frame`.
+- Draw each line four times with the PPU itself, so layer order, windows and colour
+  math hold: `PpuSetWidescreenLayerStretchBand` for the width,
+  `PpuSetWidescreenStretchHalf` for the odd columns, and the layer's vertical scroll
+  moved for the height. Put the scroll back.
+- A CRT shader draws a scanline per row. Give it the 224 rows, each pair averaged.
+- A layer that carries spells fills the sides only if it fills most of its map, and
+  never beside a box: menus use the same layer.
+- Look for the frames that leave mode 1. A sword's cut switched to mode 2.
+
+### P2j. The margin source can be the map in work RAM
+
+Video memory may hold exactly the 256 columns on screen. If the game keeps its whole
+map in work RAM, draw the sides from there (`WsShadowSetWorldProvider`) and use P2f's
+idea as the gate: compare the visible cells with that map each frame, and stay at 4:3
+where they differ. Menus, titles and battles then need no list of scenes. Try the two
+layers both ways round, since single maps can swap them, and expect the game to hide
+its outer 8 columns with a window.
 
 ### P3. Periodic layers fold; world-anchored layers use history
 

@@ -32,6 +32,10 @@ int snesrecomp_android_commands(bool *running,uint8_t *paused) {
   return slot==0;
 }
 
+static _Atomic int64_t clock_now = -1;
+void snesrecomp_android_set_clock(int64_t seconds) { atomic_store(&clock_now,seconds); }
+int64_t snesrecomp_android_clock(void) { return atomic_load(&clock_now); }
+
 #define ANDROID_QUEUE 32
 static pthread_mutex_t queue_lock = PTHREAD_MUTEX_INITIALIZER;
 static SnesAndroidRequest queue[ANDROID_QUEUE];

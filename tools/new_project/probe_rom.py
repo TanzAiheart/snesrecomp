@@ -84,20 +84,20 @@ COPROCESSORS = {
     0xF3: "CX4",
     0xF5: "SPC7110 / ST018",
     0xF6: "ST010 / ST011",
-    0xF9: "SPC7110",
+    0xF9: "SPC7110 + RTC",
 }
 
 
 def header_base(raw: bytes, mapping: str) -> int:
     """Byte offset of the cartridge header for a de-headered image.
 
-    Only HiROM keeps its header in the upper half of bank $00 ($FFC0). LoROM,
+    HiROM and SPC7110 keep the header in the upper half of bank $00 ($FFC0). LoROM,
     SA-1 and S-DD1 ExLoROM map $00:FFC0 to offset $7FC0, as
     snes65816.vector_table_offset does for the vector table.
     """
     if mapping == "exhirom":
         return 0x40FFC0
-    return 0xFFC0 if mapping == "hirom" else 0x7FC0
+    return 0xFFC0 if mapping in ("hirom", "spc7110") else 0x7FC0
 
 
 def read_u16(raw: bytes, offset: int) -> int:

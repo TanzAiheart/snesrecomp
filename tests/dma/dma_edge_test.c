@@ -82,8 +82,11 @@ static uint64_t s_hdma_trigger;
 static uint64_t s_hdma_start;
 static uint32_t s_hdma_cc;
 static bool s_hdma_known;
+static uint64_t s_hdma_refresh;  /* the refresh point the host sees from the request */
+static Snes *s_hdma_snes;
 static bool hdma_hook(uint64_t trigger, uint64_t *start, uint32_t *preempted) {
   s_hdma_trigger = trigger;
+  s_hdma_refresh = snes_next_refresh(s_hdma_snes, trigger - 40u);
   if (!s_hdma_known) return false;
   *start = trigger + s_hdma_start;
   *preempted = s_hdma_cc;
@@ -133,6 +136,13 @@ static void hdma_cases(void) {
       assert(s_hdma_trigger == s_line + 1104u && got == want);
     }
   }
+  /* The host reads the refresh points around the instruction while the beam is
+   * mid-walk. They are the same however long the walk is: a compiled block's
+   * takes in most of a line, an interpreted opcode's a few clocks. */
+  for (unsigned h = 0; h < 1104u; h += 92u) {
+    assert(hdma_run(10, h, 1200u - h) == snes_dma_halt_clocks(s_line + 1104u + s_hdma_start, 16, s_hdma_cc, NULL, NULL));
+    assert(s_hdma_refresh == s_line + 1364u + 538u - ((s_line + 1364u) & 7u));
+  }
   /* The field's set-up (one table load, 8): from line 261 into line 0, at
    * each phase of line 0's start. Without a host to place it, the old charge
    * is made at the line's start. */
@@ -156,6 +166,7 @@ static void hdma_cases(void) {
 int main(void) {
   snes_set_master_clock_charge_hook(charge);
   g_snes_dma_edge_hook = edge_hook;
+  s_hdma_snes = &s;
   static const struct { const char *what; bool known; SnesDmaEdge edge; } cases[] = {
     /* STA $420B in fast ROM (6+6+6, then the 6-clock write), fast operand next */
     { "fast ROM", true, {24, 6, 6} },

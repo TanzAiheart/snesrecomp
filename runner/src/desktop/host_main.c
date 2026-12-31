@@ -14,6 +14,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <stdint.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -432,6 +433,15 @@ int snesrecomp_desktop_set_title_speed(int multiplier) {
 int snesrecomp_desktop_title_speed(void) { return g_title_speed; }
 /* The guest runs fast: the player's Turbo or the title's own speed. */
 static bool FastForward(void) { return g_turbo || g_title_fast; }
+/* Fast transitions (see host_main.h). -1: follow [General] FastTransitions. */
+static volatile int g_fast_transitions_override = -1;
+void snesrecomp_set_fast_transitions(bool on) { g_fast_transitions_override = on ? 1 : 0; }
+static bool FastTransitionsEnabled(void) {
+  int o = g_fast_transitions_override;
+  return o >= 0 ? o != 0 : g_config.fast_transitions;
+}
+/* PCM quieter than this (of 32768) counts as silence: -60 dB. */
+#define FAST_TRANSITION_SILENCE 32
 
 static double MonotonicSeconds(void) {
 #if defined(__linux__)
@@ -2130,6 +2140,14 @@ static void LoadScript(const char *path) {
       e->host_command = kKeys_Screenshot;
       e->wait_frames = pending_wait;
       pending_wait = 0;
+    } else if (strcmp(cmd, "clock") == 0) {   /* clock <seconds forward> */
+      const long seconds = sscanf(line, "%*s %63s", arg1) == 1 ? strtol(arg1, NULL, 0) : 0;
+      ScriptEntry *e = NewScriptEntry(&cap);
+      e->mask = kScriptHostControl;
+      e->host_command = kKeys_ClockSkipHour;
+      e->poke_count = (int)seconds;
+      e->wait_frames = pending_wait;
+      pending_wait = 0;
     } else if (strcmp(cmd, "renderer") == 0) {
       if (sscanf(line, "%*s %63s", arg1) != 1 || strcmp(arg1, "toggle")) {
         fprintf(stderr, "script: expected 'renderer toggle': %s", line);
@@ -2436,6 +2454,9 @@ static uint32 TickScript(void) {
     } else if (e->mask & kScriptHostControl) {
       if (e->mouse_kind) {
         ScriptMouseEvent(e, frame);
+      } else if (e->host_command == kKeys_ClockSkipHour) {
+        fprintf(stderr, "script f=%u clock +%d s: %s\n", frame, e->poke_count,
+                RtlCartClockSkip((uint64_t)e->poke_count) ? "ok" : "refused");
       } else if (e->host_command) {
         HandleCommand(e->host_command, true);
         if (e->host_command == kKeys_Screenshot)
@@ -3352,6 +3373,15 @@ static void DrawPpuFrameWithPerfImpl(void) {
         if (g_hd_osd_active) GlesSetHd(hd, g_hd_osd);
 #endif
         g_hd_osd_active = false;
+        /* The backdrop of an overlay opened now: the title's own surface may
+         * be any size, so the field it was made from. */
+        const int field_width = g_game->native_widescreen ? g_snes_width : 256;
+        const size_t field_bytes = (size_t)field_width * g_snes_height * 4;
+        if (field_bytes <= sizeof(g_frozen_frame)) {
+          memcpy(g_frozen_frame, g_my_pixels, field_bytes);
+          g_frozen_w = field_width;
+          g_frozen_h = g_snes_height;
+        }
         debug_server_note_composed_frame(destination, (unsigned)pitch,
             surface.width, surface.height);
         FrameDump_Present(g_present_frame, destination, pitch, surface.width, surface.height);
@@ -8742,8 +8772,10 @@ static int desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) 
   if (game->settings_menu) ConfigUseSettingsMenuDefaults();
   if (game->problem_report) ConfigUseProblemReportDefaults();
   ConfigSetOldRewindKey(game->old_rewind_key);
+  if (game->cart_clock_skip) ConfigUseClockSkipDefaults();
   /* Before parsing: default [GamepadMap] rows exist for each routed seat. */
   ConfigSetPadSeats(HostConfiguredSeats());
+  g_config.fast_transitions = game->fast_transitions_default != 0;
   ParseConfigFile(config_file);
   g_active_config_file = config_file;
   /* Local overrides (gitignored). Last parser to set a key wins. */
@@ -9636,6 +9668,9 @@ error_reading:;
   const double run_cpu_start = ProcessCpuSeconds();
   uint8 audiopaused = true;
   bool resumed = false;   /* paused since the last frame, SnesDesktopHostFrameStats */
+  bool clock_follows = !capture_mode && !g_script_count && !SnesReplaySessionPlaying() &&
+                       !getenv("SNESRECOMP_RTC_EPOCH");
+  if (HostGetenv("RTC_FOLLOW")) clock_follows = atoi(HostGetenv("RTC_FOLLOW")) != 0;
   SnesHostClock video_clock;
   g_observation_clock=&video_clock;
   double presentation_hz = WantedPresentationHz(DisplayRefresh());
@@ -9878,6 +9913,9 @@ error_reading:;
       }
     }
 
+    /* Real time goes on while the game is paused or slow. Not in runs that
+     * have to repeat: scripts, captures, replays, netplay, a fixed clock. */
+    if (clock_follows && !g_netplay_session) RtlCartClockUpdate();
 #if SNES_HOST_ANDROID_REQUESTS
     {
       const bool was_paused = g_paused;
@@ -9888,6 +9926,7 @@ error_reading:;
     }
     if(!running) { exit_reason="Android return to launcher"; break; }
     RunAndroidRequests();
+    snesrecomp_android_set_clock(RtlCartClockNow());
 #endif
     ProfileEnd(kProfileEvents, event_profile_start);
     lua_bridge_poll();
@@ -10410,6 +10449,11 @@ error_reading:;
      * backlog never becomes latency once it ends. */
     RtlAudioSetFastForward(FastForward() && !prepare_frame && !capture_mode);
     g_audio_producer_active = paced_realtime && g_audio_device != 0;
+    /* Fast transitions decide after the frame; mark where its PCM starts. */
+    const bool ft_active = paced_realtime && !paced_custom && !prepare_frame &&
+                           !capture_mode && !FastForward() && !g_netplay_session &&
+                           FastTransitionsEnabled();
+    const uint32_t ft_mark = ft_active ? RtlAudioWriteMark() : 0;
     /* A title speed draws only the frame it will present, decided before the
      * frame runs so that frame has its own picture. */
     if (g_title_fast && !g_turbo)
@@ -10508,6 +10552,36 @@ error_reading:;
       g_snes->disableRender = false;
     }
     snes_osd_set_turbo(g_turbo);   /* the player's only: a title speed shows nothing */
+    /* Fast transitions. A frame that started and ended black (forced blank or
+     * brightness 0) and whose own PCM is all silence is not shown and not
+     * waited for, and its silence is taken back out of the audio queue. A
+     * silent fade shows every other frame. Anything audible runs normally,
+     * so music fades and starts are never touched. At least one frame is
+     * shown every 100 ms to keep the window and input alive. */
+    bool ft_fast = false;
+    {
+      static bool ft_prev_black;
+      static unsigned ft_phase;
+      static double ft_last_shown;
+      if (ft_active && g_snes->ppu) {
+        const uint8 ini = g_snes->ppu->inidisp;
+        const bool black = (ini & 0x80) || (ini & 0x0F) == 0;
+        const bool dim = !black && (ini & 0x0F) < 15;
+        const bool silent = (black || dim) &&
+            RtlAudioDropSilentSince(ft_mark, FAST_TRANSITION_SILENCE);
+        const double now = MonotonicSeconds();
+        if (silent && black && ft_prev_black) ft_fast = true;
+        else if (silent && dim) ft_fast = (++ft_phase & 1) != 0;
+        else ft_phase = 0;
+        if (ft_fast && now - ft_last_shown > 0.1) ft_fast = false;
+        if (ft_fast) g_snes->disableRender = true;
+        else ft_last_shown = now;
+        ft_prev_black = black;
+      } else {
+        ft_prev_black = false;
+        ft_phase = 0;
+      }
+    }
 
     profile_start = ProfileStart();
     /* Run-ahead already did this, from the speculated frame, before it
@@ -10541,7 +10615,9 @@ error_reading:;
      * reading: stay on the trimming path there too, or the surplus queues up
      * and normal play afterwards waits for it to drain. */
     RtlAudioSetFastForward(stalled || (paced_turbo && !prepare_frame));
-    if (paced_turbo) {
+    if (ft_fast) {
+      /* Not shown and not waited for: the next frame runs at once. */
+    } else if (paced_turbo) {
       /* Capped turbo keeps a few turbo periods of debt, so timer overshoot
        * and the turbo present do not shave the rate; no long burst. */
       snes_host_clock_turbo_done(&video_clock, MonotonicSeconds(),
@@ -10896,6 +10972,15 @@ static void PollLocalControls(const uint8_t *keys) {
         ? keybinds_read_player_desktop(keys, g_mouse_buttons, seat + 1) : 0;
 }
 
+/* 0 = back to real time */
+static void SkipCartClock(int seconds) {
+  if (!(seconds ? RtlCartClockSkip((uint64_t)seconds) : RtlCartClockSetToHost())) return;
+  const time_t now = (time_t)RtlCartClockNow();
+  const struct tm *tm = gmtime(&now);
+  char text[64];
+  if (tm && strftime(text, sizeof text, "GAME TIME %Y-%m-%d %H:%M", tm)) snes_osd_push(text, 2500);
+}
+
 static void HandleCommand(uint32 j, bool pressed) {
   static const uint8 kKbdRemap[] = { 4, 5, 6, 7, 2, 3, 8, 0, 9, 1, 10, 11 };
   if (j < kKeys_Controls)
@@ -11026,6 +11111,9 @@ static void HandleCommand(uint32 j, bool pressed) {
       snesrecomp_set_run_ahead(
           g_config.run_ahead < SNES_RUNAHEAD_MAX ? g_config.run_ahead + 1 : 0);
       break;
+    case kKeys_ClockSkipHour:
+    case kKeys_ClockSkipDay: SkipCartClock(j == kKeys_ClockSkipDay ? 86400 : 3600); break;
+    case kKeys_ClockRealTime: SkipCartClock(0); break;
     case kKeys_VolumeUp:
     case kKeys_VolumeDown: HandleVolumeAdjustment(j == kKeys_VolumeUp ? 1 : -1); break;
     default: assert(0);
@@ -11413,6 +11501,12 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
     g_config.volume = r->value;
     ApplyVolume();
     return true;
+  case kSnesAndroid_FastTransitions:
+    snesrecomp_set_fast_transitions(r->value != 0);
+    return true;
+  case kSnesAndroid_ClockSkip:
+    return r->value ? r->value > 0 && RtlCartClockSkip((uint64_t)r->value)
+                    : RtlCartClockSetToHost();
   case kSnesAndroid_ShowFps:
     snes_osd_set_fps_visible(r->value != 0);
     return true;

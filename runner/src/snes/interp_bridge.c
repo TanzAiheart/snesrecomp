@@ -316,19 +316,32 @@ static unsigned bridge_second_cycle_speed(uint32_t pc) {
  * last cycle, except the low byte of a word store, whose high byte follows;
  * then comes the next instruction: its opcode fetch, and its operand fetch or,
  * for a one-byte instruction, an internal cycle (6 clocks). */
+static uint64_t s_aot_io_fetch;     /* compiled window: its opcode and operand clocks */
+static unsigned s_aot_io_bytes;     /* and how many bytes they are */
+static uint32_t bridge_aot_pc(void);
 static bool bridge_dma_edge(uint16_t adr, SnesDmaEdge *edge) {
-    if (!s_interp_bus_timing_active || !s_access_adr || !s_interp_running) return false;
+    const bool compiled = g_cpu_aot_io != NULL;
+    if (!s_interp_bus_timing_active || !s_access_adr || (!compiled && !s_interp_running)) return false;
+    /* A compiled store reports no internal cycles; it credited all of them,
+     * with its fetch, before the write. */
+    const uint32_t idle = !compiled ? s_access_idle
+                        : g_cpu_aot_io_deferred > s_aot_io_fetch
+                        ? (uint32_t)(g_cpu_aot_io_deferred - s_aot_io_fetch) : 0u;
     uint32_t after[3];
     unsigned n = 0;
     if (adr == s_access_adr) {
-        edge->write_end = s_access_lead_lo - 2u + s_access_speed_lo + s_access_idle;
+        edge->write_end = s_access_lead_lo - 2u + s_access_speed_lo + idle;
         if (s_access_speed_hi) after[n++] = s_access_speed_hi;
     } else if (s_access_speed_hi && adr == (uint16_t)(s_access_adr + 1)) {
-        edge->write_end = s_access_lead_hi - 2u + s_access_speed_hi + s_access_idle;
+        edge->write_end = s_access_lead_hi - 2u + s_access_speed_hi + idle;
     } else {
         return false;
     }
-    const uint32_t pc = ((uint32_t)s_interp_running->k << 16) | s_interp_running->pc;
+    /* The next instruction. A compiled one is not in any interpreter context:
+     * s_interp_running is then the paused caller, or none. */
+    const uint32_t at = compiled ? bridge_aot_pc() : 0u;
+    const uint32_t pc = compiled ? (at & 0xff0000u) | (uint16_t)(at + s_aot_io_bytes)
+                      : ((uint32_t)s_interp_running->k << 16) | s_interp_running->pc;
     after[n++] = bridge_region_speed(pc);
     if (n < 2) after[n++] = bridge_second_cycle_speed(pc);
     edge->next = after[0];
@@ -421,13 +434,17 @@ static bool bridge_hdma_place(uint64_t i0, const BridgeCycle *cycles, unsigned n
  * cpu_aot_insn_begin reports it: where it is, its start clock and the CPU it
  * runs on. Set (`cpu` non-null) while it is the latest instruction: an
  * interpreted step clears it, and it supersedes the interpreter's s_last_insn.
- * Every compiled instruction pays these three stores; the beam walk that
- * places an event in it rebuilds its cycles (bridge_aot_cycles). */
+ * Every compiled instruction pays these four stores; the beam walk that
+ * places an event in it rebuilds its cycles (bridge_aot_cycles). `memsel` is
+ * the FastROM bit its cycles run at: a store to $420D has changed the live one
+ * by the time the walk runs. */
 static struct {
     uint32_t pc24;
+    uint8_t memsel;
     uint64_t start;
     const CpuState *cpu;
 } s_aot_insn;
+static uint32_t bridge_aot_pc(void) { return s_aot_insn.pc24; }
 
 static void sync_cpu_to_interp(const CpuState *c, Interp816 *in);
 
@@ -484,6 +501,8 @@ static bool bridge_aot_cycles(uint64_t now, BridgeReplay *r, uint32_t *next_pc) 
     const CpuState *c = s_aot_insn.cpu;
     if (!c || !g_snes || now <= s_aot_insn.start) return false;
     Interp816 in;
+    const uint8_t memsel_now = g_memsel;
+    g_memsel = s_aot_insn.memsel;
     bridge_replay_once(c, s_aot_insn.pc24, c->S, r, &in);
     const uint16_t moved = (uint16_t)(in.sp - c->S);
     if (moved) {
@@ -491,6 +510,7 @@ static bool bridge_aot_cycles(uint64_t now, BridgeReplay *r, uint32_t *next_pc) 
         if (c->emulation) sp = (uint16_t)(0x100u | (sp & 0xffu));
         bridge_replay_once(c, s_aot_insn.pc24, sp, r, &in);
     }
+    g_memsel = memsel_now;  /* the next instruction's fetches use the live one */
     if (!r->n || r->n > kBridgeCycleMax) return false;
     const uint64_t i0 = s_aot_insn.start, charged = now - i0;
     if (charged != r->clock) {
@@ -619,6 +639,9 @@ static int bridge_continuous_read(uint32_t adr) {
          * mistaking the S-DD1 decompression inner loop for a stable spin. */
         if (g_snes && g_snes->cart && g_snes->cart->type == CART_SDD1)
             return 1;
+        /* $50 is the SPC7110 decompression stream. */
+        if (bank == 0x50 && g_snes && cart_has_spc7110(g_snes->cart))
+            return 1;
         return 0;
     }
     /* Devices in these windows advance from CPU/master time or from the read
@@ -631,6 +654,7 @@ static int bridge_continuous_read(uint32_t adr) {
     if (a>=0x2134 && a<0x2180) return 1;       /* PPU counters + APU ports */
     if (a>=0x3000 && a<0x3300) return 1;       /* GSU registers/cache */
     if (a==0x4016 || a==0x4017 || a==0x4212) return 1;
+    if (g_snes && cart_is_spc7110_register(g_snes->cart, a)) return 1;
     return 0;
 }
 
@@ -879,7 +903,6 @@ static void bridge_aot_io_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16
 static const CpuAotIoBus s_aot_io_bus = {
     bridge_aot_io_read8, bridge_aot_io_read16, bridge_aot_io_write8, bridge_aot_io_write16,
 };
-static uint64_t s_aot_io_fetch;
 static int s_interp_bridge_depth;   /* defined with the bridge state below */
 static int s_aot_io_apu_driving;
 
@@ -907,6 +930,7 @@ int interp_bridge_aot_io_begin(CpuState *cpu, uint32_t fetch, unsigned fetch_byt
     s_access_adr = 0;
     s_interp_bus_timing_active = 1;
     s_aot_io_fetch = fetch;
+    s_aot_io_bytes = fetch_bytes;
     g_cpu_aot_io_deferred = 0;
     g_cpu_aot_io = &s_aot_io_bus;
     return 1;
@@ -2827,6 +2851,9 @@ void interp_bridge_set_master_deadline(uint64_t master_clock) {
 void interp_bridge_set_event_deadline(uint64_t master_clock) {
     s_lle_event_deadline = master_clock;
 }
+int interp_bridge_master_deadline_armed(void) {
+    return s_lle_master_deadline != 0;
+}
 void interp_bridge_set_irq_deadline(uint64_t (*next_latch)(void)) {
     s_irq_next_latch = next_latch;
     s_aot_boundary_marked = 0;
@@ -3342,6 +3369,7 @@ SNESRECOMP_NOINLINE void cpu_aot_insn_begin(const CpuState *cpu, uint32_t pc16) 
     const uint32_t pc24 = ((uint32_t)cpu->PB << 16) | (pc16 & 0xFFFF);
     /* The latest instruction now, for an event the next beam walk places. */
     s_aot_insn.pc24 = pc24;
+    s_aot_insn.memsel = g_memsel;
     s_aot_insn.start = cpu->master_cycles;
     s_aot_insn.cpu = cpu;
     if (s_cyc_watch) {

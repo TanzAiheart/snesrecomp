@@ -15,8 +15,11 @@ flags=(-std=c11 -O2 -ffunction-sections -fdata-sections -I"$engine/runner/src" -
 "$cc" "${flags[@]}" -c "$engine/tests/exhirom/contract.c" -o "$out/contract.o"
 "$cc" "${flags[@]}" -c "$engine/runner/src/snes/cart.c" -o "$out/cart.o"
 "$cc" "${flags[@]}" -c "$engine/runner/src/snes/snes_other.c" -o "$out/loader.o"
+"$cc" "${flags[@]}" -c "$engine/runner/src/snes/spc7110.c" -o "$out/spc7110.o"
+"$cc" "${flags[@]}" -c "$engine/runner/src/snes/rtc4513.c" -o "$out/rtc4513.o"
 rustc --edition 2021 -O "$engine/tests/exhirom/contract.rs" \
     --extern "snesrecomp_analyzer=$lib/libsnesrecomp_analyzer.rlib" -L "dependency=$lib/deps" \
     -C "link-arg=$out/contract.o" -C "link-arg=$out/cart.o" -C "link-arg=$out/loader.o" \
+    -C "link-arg=$out/spc7110.o" -C "link-arg=$out/rtc4513.o" \
     -o "$out/contract"
 "$out/contract"

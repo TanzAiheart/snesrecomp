@@ -17,6 +17,10 @@ JNIEXPORT jint JNICALL JFN(nativeResult)(JNIEnv *env, jclass cls, jint sequence)
   (void)env; (void)cls;
   return snesrecomp_android_result(sequence);
 }
+JNIEXPORT jlong JNICALL JFN(nativeClock)(JNIEnv *env, jclass cls) {
+  (void)env; (void)cls;
+  return snesrecomp_android_clock();
+}
 /* A save state's file, relative to the data directory. */
 JNIEXPORT jstring JNICALL JFN(nativeStatePath)(JNIEnv *env, jclass cls, jint slot) {
   (void)cls;

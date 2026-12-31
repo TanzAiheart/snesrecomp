@@ -85,6 +85,7 @@ doing anything. **Opt-in** means the port or the player turns it on.
 | RetroAchievements (casual mode) | Opt-in | [`snes_ra.h`](runner/src/achievements/snes_ra.h) |
 | Mouse in the game's menus, title panels, HUD layer and fonts | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
 | The save-state panel asks before it loads a state or saves over one | Opt-in per game | [`snes_savestate_menu.h`](runner/src/snes_savestate_menu.h) (`snes_savestate_menu_set_confirm`) |
+| A cartridge clock that keeps real time through pauses and save states, and a menu tab to skip a game's waits | On, the tab opt-in per game | [Cartridge clock](docs/CART_CLOCK.md) |
 | Loading a save state keeps the saves made in the game | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md#keeping-in-game-saves-when-a-state-is-loaded) |
 | A sound output that cannot be opened is tried again (on Android in other ways too), and the reason is on screen | On | [Audio output](docs/AUDIO_OUTPUT.md) |
 | A sound device that plays too slowly no longer slows the game | On | [Audio backpressure](docs/audio-producer-backpressure.md#a-device-that-plays-too-slowly) |
@@ -298,7 +299,7 @@ repositories are authoritative for supported ROM regions and revisions.
 | Other custom mappings | **Not supported yet** | See the specific S-DD1 entry below for its ExLoROM board. |
 | Nintendo DSP-2, DSP-3, and DSP-4 | **Not supported yet** | These cartridge DSP firmwares use the same NEC family interface but need per-title board/firmware validation before being advertised. |
 | S-DD1 | **Experimental** | Cartridge register/MMC mapping and decompression hooks are present for Star Ocean validation. Treat as title-gated until provenance, savestate, and cross-title behavior are reviewed. |
-| SPC7110 and SPC7110 RTC | **Not supported yet** | No data-decompression, mapping, or RTC model is present. |
+| SPC7110, with or without RTC-4513 | **Experimental** | Mapping, decompression, data port, arithmetic, battery RAM and the clock are implemented and match ares on synthetic images. *Tengai Makyou Zero* (Japan) passes its built-in chip check and has been played from the start to the Crane Nation; no game has been played through. Code in the bankable data ROM is interpreted. See [`runner/src/snes/SPC7110_NOTES.md`](runner/src/snes/SPC7110_NOTES.md). |
 | OBC-1, ST010, ST011, ST018, and S-RTC | **Not supported yet** | Their register windows and coprocessor behavior are not modeled. |
 | BS-X, Sufami Turbo, and Super Game Boy cartridge adapters | **Not supported yet** | Their special cartridge or subsystem behavior is outside the current mapper model. |
 

@@ -29,12 +29,17 @@ static SDL_Thread *s_thread;
 static uint8_t *s_image;
 static size_t s_image_size;
 static char s_image_path[RTL_SAVE_PATH_MAX];
+static char s_clock_path[RTL_SAVE_PATH_MAX];
+static uint8_t s_clock[RTL_CART_CLOCK_SIZE];
+static size_t s_clock_size;   /* 0: the cartridge has no clock */
 static SaveAtomic s_done;
 static bool s_failing;   /* the last write failed */
 
 static int SaveThread(void *unused) {
   (void)unused;
-  const int ok = RtlWriteSramImage(s_image_path, s_image, s_image_size);
+  int ok = RtlWriteSramImage(s_image_path, s_image, s_image_size);
+  /* A clock set in the same session belongs to that save. */
+  if (s_clock_size && !RtlWriteSramImage(s_clock_path, s_clock, s_clock_size)) ok = 0;
   SaveSet(&s_done, 1);
   return ok;
 }
@@ -85,6 +90,7 @@ static void StartSave(void) {
   if (!s_image) { sram_watch_failed(&s_watch); return; }
   memcpy(s_image, s_watch.seen, s_image_size);
   memcpy(s_image_path, s_path, sizeof(s_image_path));
+  s_clock_size = RtlCartClockImage(s_clock_path, sizeof(s_clock_path), s_clock);
   RtlEnsureSaveDir();
   SaveSet(&s_done, 0);
   s_thread = SDL_CreateThread(SaveThread, "battery-save", NULL);

@@ -613,6 +613,10 @@ def discover_host_roots(parsed, source_roots: Iterable[pathlib.Path],
             if any(part.lower() in {"build", ".git", "generated", "gen"}
                    for part in resolved.parts):
                 continue
+            # A killed regeneration leaves its staging tree (atomic_output.py)
+            # beside the output, half written and without a manifest.
+            if any(".snesrecomp-staging-" in part for part in resolved.parts):
+                continue
             # Renaming an output tree does not make its calls host inputs.
             generated = False
             for parent in resolved.parents:

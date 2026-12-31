@@ -24,7 +24,9 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
   kSnesAndroid_SoundTiming, /* value = 0 or 1, text = the output's name */
   kSnesAndroid_AudioOutput, /* the sound moved; text = the new output's name */
   kSnesAndroid_Music,       /* value = 1: recordings (MSU-1), 0: the game's own */
-  kSnesAndroid_Mode7        /* Mode 7 scenes: 0 = as the console draws them, or a look of
+  kSnesAndroid_ClockSkip = 40, /* the cartridge's clock: value = seconds forward, 0 = back to real time */
+  kSnesAndroid_FastTransitions = 41, /* value = 0 or 1: skip black, silent frames */
+  kSnesAndroid_Mode7 = 11   /* Mode 7 scenes: 0 = as the console draws them, or a look of
                              * the pack in the file `text`. The pack's menu has the
                              * values (docs/GPU_HD_MODE7.md): bits 0-3 map, 4-7 the art's
                              * soft variant, 8-11 sky, 12-15 sprites (see SnesHdLook),
@@ -38,6 +40,9 @@ typedef struct SnesAndroidRequest {
 } SnesAndroidRequest;
 /* The request's sequence number (1, 2, ...), or 0 when the queue is full or
  * the text is too long. */
+/* The cartridge clock (RtlCartClockNow), for the UI thread. */
+void snesrecomp_android_set_clock(int64_t seconds);
+int64_t snesrecomp_android_clock(void);
 int snesrecomp_android_post(int command, int value, const char *text);
 /* -1 = still waiting (or older than the last 64), 0 = failed, 1 = done. */
 int snesrecomp_android_result(int sequence);

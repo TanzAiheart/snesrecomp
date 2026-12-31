@@ -6,6 +6,7 @@
 #include "recomp_persistence/atomic_file.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -27,6 +28,13 @@ void RtlSramFilePath(char *buf, size_t size) { snprintf(buf, size, "%s", SAVE); 
 int RtlWriteSramImage(const char *path, const uint8 *bytes, size_t size) {
   ++s_writes;
   return recomp_atomic_file_store(path, bytes, size);
+}
+#define CLOCK "sram_autosave_test.rtc"
+static uint8 s_time;   /* 0: a cartridge without a clock */
+size_t RtlCartClockImage(char *path, size_t size, uint8 out[RTL_CART_CLOCK_SIZE]) {
+  snprintf(path, size, "%s", CLOCK);
+  memset(out, s_time, RTL_CART_CLOCK_SIZE);
+  return s_time ? RTL_CART_CLOCK_SIZE : 0;
 }
 void snes_osd_push(const char *text, int ms) { (void)text; (void)ms; ++s_messages; }
 
@@ -75,8 +83,19 @@ int main(void) {
   const int writes = s_writes;  /* and then it is left alone */
   looks(2 * kSramWatchLimit);
   CHECK(s_writes == writes);
+
+  FILE *clock = fopen(CLOCK, "rb");
+  CHECK(!clock);
+  s_time = 42;                 /* a clock goes to the disk with the save */
+  memory[0] = 8;
+  looks(kSramWatchSettle + 2);
+  CHECK(on_disk() == 8);
+  clock = fopen(CLOCK, "rb");
+  CHECK(clock && fgetc(clock) == 42);
+  fclose(clock);
   SnesHostSramAutosaveStop();
   remove(SAVE);
+  remove(CLOCK);
   puts("battery save: a failed write is tried again until it works");
   return 0;
 }

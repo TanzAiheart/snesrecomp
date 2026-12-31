@@ -34,11 +34,18 @@ public class SnesGameActivity extends SDLActivity implements InputManager.InputD
     private static native void nativeInput(int buttons);
     private static native void nativePauseGame(boolean paused);
     private static native void nativeQuitGame();
+    private static native void nativeRumble(int level, int events);
+    private static native void nativeRumblePreview();
+    private static native String nativeRumbleRecent();
+    private static native int nativeAreaMap(int[] info, int[] pixels, int[] markers, int known);
 
     protected TouchPad pad;     // null until the game's own screen exists
     protected GameMenu menu;
     private InputManager inputManager;
     private boolean nativeReady;
+    private AreaMap areaMap;    // only with hasCornerMap()
+    private AreaMap.Corner cornerMap;
+    private AreaMap.Full fullMap;
 
     // ---- For the port ----
 
@@ -53,15 +60,16 @@ public class SnesGameActivity extends SDLActivity implements InputManager.InputD
     /** May the map button be there right now? Asked ten times a second. */
     protected boolean mapAllowed() { return true; }
     /** A page of the port's own is open and keeps the game paused. */
-    protected boolean pageOpen() { return false; }
+    protected boolean pageOpen() { return fullMap != null; }
     /** Back, while pageOpen(). */
-    protected void closePage() { }
+    protected void closePage() { closeMap(); }
 
     protected final void addFull(View v) {
         mLayout.addView(v, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
     protected final SharedPreferences controls() { return getSharedPreferences("overlay", MODE_PRIVATE); }
     protected final void pauseGame(boolean paused) {
+        if (paused) Haptics.stopRumble();
         if (!nativeReady) return;
         try { nativePauseGame(paused); } catch (UnsatisfiedLinkError ignored) { }
     }
@@ -81,6 +89,7 @@ public class SnesGameActivity extends SDLActivity implements InputManager.InputD
         hideSystemBars();
         keepSystemBarsHidden();
         nativeReady = !mBrokenLibraries;
+        Haptics.init(this);
         if (mLayout == null || !nativeReady) return;
         belowPad();
         pad = newPad();
@@ -90,6 +99,13 @@ public class SnesGameActivity extends SDLActivity implements InputManager.InputD
         pad.setOnMenu(this::openMenu);
         pad.setFourWaySource(this::fourWay);
         pad.setMapSource(this::mapAllowed);
+        if (hasCornerMap()) {
+            areaMap = new AreaMap();
+            cornerMap = new AreaMap.Corner(this, areaMap, this::openMap);
+            cornerMap.controlsEnd = pad::shoulderEnd;
+            addFull(cornerMap);
+            cornerMap.post(mapPoll);
+        }
         abovePad();
         controlsChanged();
         menu = new GameMenu(this, this);
@@ -196,10 +212,64 @@ public class SnesGameActivity extends SDLActivity implements InputManager.InputD
         SharedPreferences prefs = controls();
         pad.setUserChoice(prefs.contains("visible") ? prefs.getBoolean("visible", true) : null);
         pad.setStyle(prefs.getInt("size", 100) / 100f, prefs.getInt("opacity", 60) / 100f,
-                prefs.getBoolean("haptics", true));
+                GameMenu.touchTick(prefs));
+    }
+
+    // ---- Rumble (docs/RUMBLE.md) ----
+
+    /** From the emulation thread, by way of android_app.c. */
+    @SuppressWarnings("unused")
+    public static void onNativeRumble(int low, int high, int ms) { Haptics.rumble(low, high, ms); }
+
+    @Override
+    public void rumble(int level, int events) {
+        if (nativeReady) nativeRumble(level, events);
+        if (level == 0) Haptics.stopRumble();
+    }
+    @Override
+    public void rumblePreview() { if (nativeReady) nativeRumblePreview(); }
+    /** The last effects the game asked for, and what the table said: for a page or a log. */
+    protected final String recentRumble() { return nativeReady ? nativeRumbleRecent() : ""; }
+
+    // ---- The corner map (area_map.h) ----
+
+    private static final int MAP_POLL_MS = 100;
+    private final Runnable mapPoll = new Runnable() {
+        @Override public void run() {
+            if (areaMap == null) return;
+            if (areaMap.update((info, pixels, markers, known) -> nativeAreaMap(info, pixels, markers, known))) {
+                cornerMap.invalidate();
+                if (fullMap != null) fullMap.invalidate();
+            }
+            cornerMap.postDelayed(this, MAP_POLL_MS);
+        }
+    };
+
+    @Override
+    public void cornerMapChanged() {
+        if (cornerMap == null || menu == null) return;
+        float shape = menu.pictureAspect();
+        cornerMap.pictureAspect = shape > 0 ? shape : 100;   // the box starts at the screen's own edge
+        cornerMap.setStyle(menu.cornerMap() > 0, menu.cornerMap() - 1);
+    }
+
+    private void openMap() {
+        if (fullMap != null || menuOpen()) return;
+        pad.letGo();
+        pauseGame(true);
+        fullMap = new AreaMap.Full(this, areaMap, this::closeMap);
+        addFull(fullMap);
+    }
+
+    private void closeMap() {
+        if (fullMap == null) return;
+        mLayout.removeView(fullMap);
+        fullMap = null;
+        pauseGame(false);
     }
 
     private void updateGamepadState() {
+        Haptics.refreshGamepad();
         if (pad == null) return;
         boolean found = false;
         for (int id : InputDevice.getDeviceIds()) {

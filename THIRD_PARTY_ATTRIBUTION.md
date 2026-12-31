@@ -372,6 +372,28 @@ MIT-licensed LakeSnes-derived `interp816` core.
   the runner's saveload and observability interfaces.
 - No title-specific address, command shortcut, or firmware data is present.
 
+## ares — SPC7110 and Epson RTC-4513
+
+`runner/src/snes/spc7110.{c,h}` and `runner/src/snes/rtc4513.{c,h}` are derived
+from **ares**, which is ISC-licensed. ares credits the decompressor to neviksti
+(original implementation) and talarubi (optimized implementation).
+
+- Upstream: https://github.com/ares-emulator/ares
+- Reference revision: `99a40a48677075c4b6b120ef69c656fe48fbed98`
+- Files of origin: `ares/sfc/coprocessor/spc7110/*`,
+  `ares/sfc/coprocessor/epsonrtc/*`
+- License: ISC (see the ares license text above)
+
+### Derivation / modifications
+
+- C++ components on a cooperative thread became C11 state advanced on demand by
+  the runner's pull synchronization, streamed as one fixed-width block.
+- Reading a result completes a pending operation; ares returns stale data.
+- Signed division cannot trap the host on `$80000000 / -1`.
+- The RTC's hourly period is 3600 seconds and its sub-second events recur
+  through the second.
+- Loaded snapshots and clock files are range-checked.
+
 ## S-DD1 decompression implementation
 
 `runner/src/snes/sdd1.{c,h}` was extracted from the StarOceanSNESRecomp vendored

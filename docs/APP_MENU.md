@@ -29,7 +29,7 @@ new port; don't trim or restyle it per game.
 | Tab | Rows, with their first value |
 |---|---|
 | Display | Aspect ratio: 4:3 (TV) · Shader: Off |
-| Controls | Touch controls: Auto · Button size: 100% · Button opacity: 60% · Vibrate on press: On · Reset touch controls |
+| Controls | Touch controls: Auto · Button size: 100% · Button opacity: 60% · Vibrate on press: Light · Reset touch controls |
 | Audio | Volume: 100% |
 | Saves | Quick save · Quick load · Slot: 1 · Save to slot · Load slot |
 | System | Game speed: Normal · Show FPS: Off · Reset game · Return to launcher |
@@ -42,6 +42,10 @@ says it has it:
 | `hasWidescreen()`, `hasFullScreen()` | Display, Aspect ratio: 16:9 (widescreen), Full screen |
 | `pack()`, `titlePacks()` | the Enhancements tab, with the pack's own settings |
 | `hasAreaMap()` | Controls: Map button |
+| `gameOptions()`, `gameOption()` | the Game tab, with the title's own choices (tweaks) |
+| `rumbleEvents()` | Controls: Rumble, and a switch for each event ([RUMBLE.md](RUMBLE.md)) |
+| `hasCornerMap()` | Display: Mini map (Off, Small, Medium, Large) |
+| `hasFastTransitions()` | System: Fast transitions |
 | `hasMusicPack()` | Audio: Music |
 | `hasSoundTiming()`, `hasReports()` | System: Sound timing test, Report button |
 
@@ -64,9 +68,14 @@ visible. `resumeGame()` is the reverse. Keep the game paused when the app comes
 back with the menu open.
 
 The Controls tab writes the `overlay` preferences: `visible` (absent = automatic),
-`size` and `opacity` in percent, `haptics`. The title applies them in
+`size` and `opacity` in percent, `tick` (0 to 3; `haptics` in older versions). The title applies them in
 `controlsChanged()`. **Reset touch controls** removes these four and calls `resetPlaces()`, where
 the title forgets buttons the player has moved. Everything else is in the `menu` preferences.
+
+A choice of the title itself is a `GameMenu.Option`: a key, a name, a line of help, the place of the first
+choice and the choices. `gameOption(key, choice)` gets each one at the start and after a change, on the UI
+thread. The game is paused then, but the first call may come before it runs: keep the value, and apply
+it in `on_machine_ready` too.
 
 A port with a map of its own returns true from `hasAreaMap()`. The tab then has **Map
 button** (`overlay` preference `map`), off until the player turns it on. The title draws the
@@ -80,7 +89,8 @@ true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)** as an as
 `widescreen_off_by_default` too, or a new `config.ini` starts wide. If it also returns true
 from `hasFullScreen()`, there is **Full screen** as well, which sets
 `g_config.widescreen_fill` too: `prepare_frame` then picks a width that fits the
-drawable size it is given, and `compute_viewport` places it.
+drawable size it is given, and `compute_viewport` places it. A title that has no use for
+**Stretched** then returns false from `hasStretched()`.
 
 A port can let the player add a pack with looks for its Mode 7 scenes, and returns that file
 from `pack()`. The menu then has an **Enhancements** tab with the settings that are in the pack, and explains the
@@ -95,6 +105,18 @@ before them skip the choices, and last in the menu.
 A port that plays an MSU-1 music pack returns true from `hasMusicPack()` once one is
 installed. The Audio tab then offers **Music: MSU-1 / Original**, which calls
 `SnesDesktopHostGame.choose_music`.
+
+A title whose cartridge has a clock returns true from `hasClock()` and gets a Time
+tab: the game's date, a skip by an amount, a jump to an hour, Sunday or one of the
+title's own `clockDays()`, and back to real time. A skip moves the cartridge clock
+(`RtlCartClockSkip`), as if the console had been off that long. On a PC
+`cart_clock_skip` in the host descriptor binds Ctrl+T (an hour), Alt+T (a day) and Shift+T (back to real time), and
+an input script has `clock <seconds>`.
+
+The host keeps such a clock at real time (`RtlCartClockUpdate`): time spent paused, in
+slow frames or lost to a save state is added, and a loaded state never puts it back.
+Scripts, captures, replays, netplay and `SNESRECOMP_RTC_EPOCH` leave it on emulated
+time, so those runs repeat; `SNESRECOMP_RTC_FOLLOW=0` or `1` overrides that.
 
 Set `RtlGameInfo.battery_has_save` if loading a save state must not replace the
 in-game saves.

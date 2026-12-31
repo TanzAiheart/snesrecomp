@@ -77,6 +77,9 @@ enum {
   kKeys_SettingsMenu,
   /* "Report a problem" (SnesDesktopHostGame.problem_report). */
   kKeys_ReportProblem,
+  kKeys_ClockSkipHour,
+  kKeys_ClockSkipDay,
+  kKeys_ClockRealTime,
   kKeys_Total,
 };
 
@@ -138,7 +141,8 @@ typedef struct Config {
   // This is host presentation state, not emulated game state.
   bool widescreen;
   /* With widescreen: fill the output's shape instead of 16:9 (the Android menu's
-   * Full screen). A port reads it in its prepare_frame. Not in config.ini. */
+   * Full screen). A port reads it in its prepare_frame. Read from config.ini
+   * (WidescreenFill), but never written there. */
   bool widescreen_fill;
   bool display_perf_title;
   /* [General] RetroAchievements: Casual achievements. On by default; the host
@@ -155,6 +159,7 @@ typedef struct Config {
    * rate, 2..16; 0 (the default) is as fast as possible, as before.
    * snesrecomp_desktop_set_turbo_speed() changes it for this session. */
   uint8 turbo_speed;
+  bool fast_transitions;   /* [General] FastTransitions, host_main.h */
 
   /* [Graphics] ShaderWarmup (default 1): build and draw every GPU program the
    * presentation settings can use before the frame that needs it; 0 restores
@@ -314,6 +319,7 @@ extern bool g_config_dirty;
 
 void ConfigUsePresentationDebugDefaults(void);
 /* Opt in before parsing: binds [KeyMap] OpenLauncher to Ctrl+L by default. */
+void ConfigUseClockSkipDefaults(void);
 void ConfigUseInGameLauncherDefaults(void);
 /* Escape opens the in-game settings (SnesDesktopHostGame.settings_menu). */
 void ConfigUseSettingsMenuDefaults(void);

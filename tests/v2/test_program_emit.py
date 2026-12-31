@@ -387,6 +387,18 @@ def test_host_call_roots_are_inferred_from_handwritten_source(tmp_path):
     assert VariantKey(0x008456, 1, 1) not in roots
 
 
+def test_leftover_staging_tree_does_not_seed_host_roots(tmp_path):
+    cfg = tmp_path / "bank00.cfg"
+    cfg.write_text("bank = 00\nfunc Guest 8123 entry_mx:1,1\n", encoding="utf-8")
+    parsed = [(0, cfg, load_bank_cfg(str(cfg)))]
+    source = tmp_path / "src"
+    left = source / ".gen.snesrecomp-staging-abc"
+    left.mkdir(parents=True)
+    (source / "host.c").write_text("void f(void) { Guest_M1X1(&g_cpu); }\n")
+    (left / "bank00_v2.c").write_text("void g(void) { Guest_M0X0(&g_cpu); }\n")
+    assert set(discover_host_roots(parsed, (source,))) == {VariantKey(0x008123, 1, 1)}
+
+
 def test_archived_generated_tree_does_not_seed_host_roots(tmp_path):
     cfg = tmp_path / "bank00.cfg"
     cfg.write_text("bank = 00\nfunc Guest 8123 entry_mx:1,1\n", encoding="utf-8")

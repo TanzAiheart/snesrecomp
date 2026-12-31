@@ -394,6 +394,7 @@ static inline void PpuResetLayerPolicies(Ppu *ppu) {
   memset(ppu->wsRepeatY1, 0, sizeof(ppu->wsRepeatY1));
   memset(ppu->wsStretchY0, 0, sizeof(ppu->wsStretchY0));
   memset(ppu->wsStretchY1, 0, sizeof(ppu->wsStretchY1));
+  ppu->wsStretchHalf = 0;
   memset(ppu->wsAnchorY0, 0, sizeof(ppu->wsAnchorY0));
   memset(ppu->wsAnchorY1, 0, sizeof(ppu->wsAnchorY1));
   memset(ppu->wsAnchorLeftEnd, 0, sizeof(ppu->wsAnchorLeftEnd));
@@ -670,6 +671,10 @@ void PpuSetWidescreenLayerStretchBand(Ppu *ppu, uint8_t layer, uint8_t y0,
     ppu->wsStretchY0[layer] = y0;
     ppu->wsStretchY1[layer] = y1;
   }
+}
+
+void PpuSetWidescreenStretchHalf(Ppu *ppu, bool half) {
+  ppu->wsStretchHalf = half;
 }
 
 void PpuSetWidescreenLayerAnchorBand(Ppu *ppu, uint8_t layer, uint8_t y0,
@@ -2093,7 +2098,8 @@ static void PpuCaptureBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer) {
  * has separate horizontal and vertical rows: BG3VOFS-1 selects the horizontal
  * row and BG3VOFS+7 the vertical row.  Bit 13 enables BG1, bit 14 enables BG2.
  * The first visible tile column cannot be offset on hardware. */
-static void PpuDrawBackground_4bpp_opt(Ppu *ppu, uint y, bool sub, uint layer,
+static void PpuDrawBackground_4bpp_opt(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
+                                      uint y, bool sub, uint layer,
                                       PpuZbufType zhi, PpuZbufType zlo) {
   uint8_t *capture = NULL;
   uint8_t *bg1_palette = NULL;
@@ -2139,7 +2145,7 @@ static void PpuDrawBackground_4bpp_opt(Ppu *ppu, uint y, bool sub, uint layer,
     const int right = win.edges[windex + 1];
     const int sample_bias = ws_bias[windex];
     PpuZbufType *dstz =
-        ppu->bgBuffers[sub].data + left + kPpuLineBorder;
+        dstbuf->data + left + kPpuLineBorder;
     /* OPT values apply to a rendered segment, not independently to every
      * screen pixel.  The selected horizontal offset determines where the
      * next eight-pixel source-tile boundary lies; only there does the PPU
@@ -2582,12 +2588,26 @@ static void PpuMergeStretchedBackground(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
 
   for (int x = -left_extra; x < kPpuXPixels + right_extra; x++) {
     int di = x + kPpuLineBorder;
-    int sx = ((x + left_extra) * kPpuXPixels) / out_width;
+    int sx = ((2 * (x + left_extra) + ppu->wsStretchHalf) * kPpuXPixels) / (2 * out_width);
     if (sx < 0) sx = 0;
     if (sx >= kPpuXPixels) sx = kPpuXPixels - 1;
     int si = sx + kPpuLineBorder;
     if (src[si] > dst[di]) dst[di] = src[si];
   }
+}
+
+/* Mode 2 knows one margin policy, the stretch band. */
+static void PpuDrawBackground_4bpp_opt_policy(Ppu *ppu, uint y, bool sub,
+                                              uint layer, PpuZbufType zhi,
+                                              PpuZbufType zlo) {
+  if (!PpuWidescreenLayerStretchBandActive(ppu, layer, (int)y)) {
+    PpuDrawBackground_4bpp_opt(ppu, &ppu->bgBuffers[sub], y, sub, layer, zhi, zlo);
+    return;
+  }
+  PpuPixelPrioBufs layerbuf;
+  ClearBackdrop(ppu, &layerbuf);
+  PpuDrawBackground_4bpp_opt(ppu, &layerbuf, y, sub, layer, zhi, zlo);
+  PpuMergeStretchedBackground(ppu, &ppu->bgBuffers[sub], &layerbuf);
 }
 
 static void PpuDrawBackground_4bpp_policy(Ppu *ppu, PpuPixelPrioBufs *dstbuf,
@@ -3098,8 +3118,8 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
   } else if (PPU_mode(ppu) == 2) {
     if (ppu->lineHasSprites)
       PpuDrawSprites(ppu, y, sub, true);
-    PpuDrawBackground_4bpp_opt(ppu, y, sub, 0, kMode23Bg1Hi, kMode23Bg1Lo);
-    PpuDrawBackground_4bpp_opt(ppu, y, sub, 1, kMode23Bg2Hi, kMode23Bg2Lo);
+    PpuDrawBackground_4bpp_opt_policy(ppu, y, sub, 0, kMode23Bg1Hi, kMode23Bg1Lo);
+    PpuDrawBackground_4bpp_opt_policy(ppu, y, sub, 1, kMode23Bg2Hi, kMode23Bg2Lo);
   } else if (PPU_mode(ppu) == 3) {
     if (ppu->lineHasSprites) { PPU_T0; PpuDrawSprites(ppu, y, sub, true); PPU_ACC(g_ppu_sec_spr_ms); }
     PpuDrawBackground_8bpp(ppu, y, sub, 0, kMode23Bg1Hi, kMode23Bg1Lo);

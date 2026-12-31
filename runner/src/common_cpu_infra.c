@@ -1415,6 +1415,16 @@ SNESRECOMP_COLD static void watchdog_frame_timeout_check(void) {
    * the very first NMI only fires after I_RESET returns and frame 1
    * starts. */
   if (snes_frame_counter == 0) return;
+  if (elapsed > 5.0 && interp_bridge_master_deadline_armed()) {
+    /* A run with a master-clock deadline cannot loop forever, so this frame is
+     * slow, not stuck: a starved emulator or phone, or a host that slept in the
+     * middle of it (clock() is wall time on Windows). Abandoning it would leave
+     * the bridge and the guest's stack half unwound, which crashes. */
+    g_watchdog_enabled = 0;
+    fprintf(stderr, "[watchdog] frame %d took over %.1fs; it is bounded, so it goes on\n",
+            snes_frame_counter, elapsed);
+    return;
+  }
   if (elapsed > 5.0) {
     fprintf(stderr,
       "\n=== WATCHDOG: Frame %d exceeded %.1fs ===\n"
@@ -1580,7 +1590,8 @@ Snes *SnesInit(const uint8 *data, int data_size) {
       const SnesProgramModule *module = snes_program_module_active();
       if (!module) module = snes_program_module_find("main");
       static const char *mappers[] = {"unknown","lorom","hirom","superfx","cx4",
-                                     "dsp1","dsp1_hirom","sa1","sdd1","exhirom"};
+                                     "dsp1","dsp1_hirom","sa1","sdd1","exhirom",
+                                     "spc7110"};
       unsigned type = g_snes->cart->type;
       tier2_capture_set_identity(hex, module ? module->id : "main",
           module ? module->program_digest : "",
@@ -1634,7 +1645,14 @@ Snes *SnesInit(const uint8 *data, int data_size) {
 
 /* cpu_state.h, cpu_aot_fetch. */
 void cpu_aot_fetch_dma(CpuState *cpu, uint16 pc) {
+    extern int g_interp_apu_driving;
     const uint64_t before = g_snes_dma_charged;
+    /* The DMA's own accesses are timed by its slots, as under an interpreted
+     * fetch: no synthetic beam step for a $4212 it copies, no per-touch APU
+     * catch-up. */
+    const int driving = g_interp_apu_driving;
+    g_interp_apu_driving = 1;
     (void)cpu_read8(cpu, cpu->PB, pc);
+    g_interp_apu_driving = driving;
     g_cpu_aot_fetch_dma = g_snes_dma_charged - before;
 }

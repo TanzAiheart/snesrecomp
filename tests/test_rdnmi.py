@@ -15,5 +15,5 @@ def test_rdnmi_latch_and_snapshot_contract(tmp_path):
         '-ffunction-sections', '-fdata-sections', '-Irunner/src',
         '-Irunner/src/snes', '-Itests/dma', 'tests/dma/rdnmi_test.c',
         'runner/src/snes/snes.c', 'runner/src/snes/dma.c',
-        'runner/src/snes/sdd1.c', '-lm', '-o', str(exe)], cwd=ROOT, check=True)
+        'runner/src/snes/sdd1.c', 'runner/src/snes/spc7110.c', 'runner/src/snes/rtc4513.c', '-lm', '-o', str(exe)], cwd=ROOT, check=True)
     subprocess.run([str(exe)], check=True)

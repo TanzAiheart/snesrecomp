@@ -153,6 +153,8 @@ explains how to compare execution with an independent emulator.
 
 ## 6. Keep the stock game working as you add features
 
+[NEW_GAME_GUIDE.md](NEW_GAME_GUIDE.md) has the order that worked, with a check for each step.
+
 [What this fork adds](../README.md#what-this-fork-adds) lists the widescreen,
 presentation and menu features a port can turn on, each with its guide.
 
